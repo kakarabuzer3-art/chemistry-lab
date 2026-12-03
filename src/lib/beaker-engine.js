@@ -1,0 +1,10511 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import {
+  LAB_BURNER_GASES,
+  PERIODIC_FLAME_ELEMENTS,
+  ALL_BURNER_FLAME_SPECS,
+  getBurnerFlameSpecById
+} from "./burner-spectra";
+import {
+  GAS_CHAMBER_GASES,
+  GAS_CHAMBER_ELEMENTS,
+  ALL_GAS_CHAMBER_SPECS,
+  getGasChamberSpecById,
+  computeGasChamberState
+} from "./gas-chamber-data";
+import {
+  BALANCE_UNITS,
+  BALANCE_SUBSTANCES,
+  getBalanceSubstanceById,
+  getBalanceUnitDef,
+  parseChemicalFormula,
+  computeBalanceTelemetry
+} from "./analytical-balance-data";
+
+// Lab Global Toast Notification System (Hoisted & Safe under all HMR / Event Listeners)
+let toastTimeoutId = null;
+let loadingTimeoutId = null;
+let sceneResizeObserver = null;
+let labAbortController = null;
+export function showToast(msg, durationMs = 2600) {
+  if (typeof document === "undefined") return;
+  const el = document.getElementById("toast") || document.querySelector("#toast");
+  if (!el) {
+    console.log("[Lab Toast]:", msg);
+    return;
+  }
+  el.textContent = msg;
+  el.classList.add("is-visible");
+  if (toastTimeoutId) clearTimeout(toastTimeoutId);
+  toastTimeoutId = setTimeout(() => {
+    el.classList.remove("is-visible");
+  }, durationMs);
+}
+if (typeof window !== "undefined") {
+  window.showToast = showToast;
+}
+
+function roundVolumeMl(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 1e-4) return 0;
+  return Math.round(num * 10000) / 10000;
+}
+
+/**
+ * Chemistry 3D Virtual Lab · Advanced Apparatus Engine v4.0
+ * Working Graduated Pipette Dropper Tool with Metric Aspirate / Dispense Liquid Physics
+ * Physical Borosilicate 3.3 Glassware · Aqueous Solution Refraction (IOR 1.333) · Chemical Color Mixing
+ */
+
+// --- PRESETS & STANDARDS ---
+const BEAKER_PRESETS = Object.freeze([
+  { type: "beaker", capacityMl: 0.5, label: "0.5 mL", diameterMm: 10, heightMm: 14, graduationMl: 0.05, standard: "DIN Micro / ISO 3819" },
+  { type: "beaker", capacityMl: 1, label: "1 mL", diameterMm: 12, heightMm: 18, graduationMl: 0.1, standard: "DIN Micro / ISO 3819" },
+  { type: "beaker", capacityMl: 2, label: "2 mL", diameterMm: 14, heightMm: 22, graduationMl: 0.2, standard: "DIN Micro / ISO 3819" },
+  { type: "beaker", capacityMl: 5, label: "5 mL", diameterMm: 18, heightMm: 28, graduationMl: 0.5, standard: "DIN Micro / ISO 3819" },
+  { type: "beaker", capacityMl: 10, label: "10 mL", diameterMm: 25, heightMm: 35, graduationMl: 1, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 25, label: "25 mL", diameterMm: 30, heightMm: 45, graduationMl: 5, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 50, label: "50 mL", diameterMm: 38, heightMm: 55, graduationMl: 5, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 100, label: "100 mL", diameterMm: 48, heightMm: 70, graduationMl: 10, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 250, label: "250 mL", diameterMm: 70, heightMm: 95, graduationMl: 25, standard: "DIN 12331 / ISO 3819 (Ref)" },
+  { type: "beaker", capacityMl: 500, label: "500 mL", diameterMm: 85, heightMm: 115, graduationMl: 50, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 1000, label: "1 L", diameterMm: 105, heightMm: 145, graduationMl: 100, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 2000, label: "2 L", diameterMm: 130, heightMm: 185, graduationMl: 200, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 5000, label: "5 L", diameterMm: 190, heightMm: 260, graduationMl: 500, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 10000, label: "10 L", diameterMm: 230, heightMm: 320, graduationMl: 1000, standard: "DIN 12331 / ISO 3819" },
+  { type: "beaker", capacityMl: 15000, label: "15 L", diameterMm: 264, heightMm: 365, graduationMl: 1000, standard: "DIN 12331 / Heavy Reactor" }
+]);
+
+const FLASK_PRESETS = Object.freeze([
+  { type: "flask", capacityMl: 0.5, label: "0.5 mL", diameterMm: 11, neckDiameterMm: 7, heightMm: 18, graduationMl: 0.05, standard: "DIN Micro / ISO 1773" },
+  { type: "flask", capacityMl: 1, label: "1 mL", diameterMm: 14, neckDiameterMm: 8, heightMm: 22, graduationMl: 0.1, standard: "DIN Micro / ISO 1773" },
+  { type: "flask", capacityMl: 2, label: "2 mL", diameterMm: 18, neckDiameterMm: 9, heightMm: 28, graduationMl: 0.2, standard: "DIN Micro / ISO 1773" },
+  { type: "flask", capacityMl: 5, label: "5 mL", diameterMm: 24, neckDiameterMm: 11, heightMm: 40, graduationMl: 0.5, standard: "DIN Micro / ISO 1773" },
+  { type: "flask", capacityMl: 10, label: "10 mL", diameterMm: 30, neckDiameterMm: 14, heightMm: 52, graduationMl: 1, standard: "DIN Micro / ISO 1773" },
+  { type: "flask", capacityMl: 25, label: "25 mL", diameterMm: 42, neckDiameterMm: 18, heightMm: 75, graduationMl: 5, standard: "DIN 12380 / ISO 1773" },
+  { type: "flask", capacityMl: 50, label: "50 mL", diameterMm: 51, neckDiameterMm: 22, heightMm: 85, graduationMl: 10, standard: "DIN 12380 / ISO 1773" },
+  { type: "flask", capacityMl: 100, label: "100 mL", diameterMm: 64, neckDiameterMm: 22, heightMm: 105, graduationMl: 25, standard: "DIN 12380 / ISO 1773" },
+  { type: "flask", capacityMl: 250, label: "250 mL", diameterMm: 85, neckDiameterMm: 34, heightMm: 140, graduationMl: 50, standard: "DIN 12380 / ISO 1773 (Ref)" },
+  { type: "flask", capacityMl: 500, label: "500 mL", diameterMm: 105, neckDiameterMm: 34, heightMm: 175, graduationMl: 100, standard: "DIN 12380 / ISO 1773" },
+  { type: "flask", capacityMl: 1000, label: "1 L", diameterMm: 131, neckDiameterMm: 42, heightMm: 220, graduationMl: 200, standard: "DIN 12380 / ISO 1773" },
+  { type: "flask", capacityMl: 2000, label: "2 L", diameterMm: 166, neckDiameterMm: 50, heightMm: 280, graduationMl: 400, standard: "DIN 12380 / ISO 1773" },
+  { type: "flask", capacityMl: 5000, label: "5 L", diameterMm: 220, neckDiameterMm: 52, heightMm: 365, graduationMl: 500, standard: "DIN 12380 / ISO 1773" },
+  { type: "flask", capacityMl: 10000, label: "10 L", diameterMm: 270, neckDiameterMm: 60, heightMm: 425, graduationMl: 1000, standard: "DIN 12380 / Heavy Scale" },
+  { type: "flask", capacityMl: 15000, label: "15 L", diameterMm: 304, neckDiameterMm: 66, heightMm: 470, graduationMl: 1000, standard: "DIN 12380 / Heavy Reactor" }
+]);
+
+// Borosilicate 3.3 Round-Bottom Test Tubes (Wider Prominent Body for Crisp Highlighted mL Markings · ISO 4142)
+const TESTTUBE_PRESETS = Object.freeze([
+  { type: "testtube", capacityMl: 5, label: "5 mL", diameterMm: 20, heightMm: 85, graduationMl: 1, standard: "ISO 4142 / Micro Tube" },
+  { type: "testtube", capacityMl: 10, label: "10 mL", diameterMm: 24, heightMm: 108, graduationMl: 2, standard: "ISO 4142 / Culture Tube" },
+  { type: "testtube", capacityMl: 15, label: "15 mL", diameterMm: 27, heightMm: 125, graduationMl: 2.5, standard: "ISO 4142 / Assay Tube" },
+  { type: "testtube", capacityMl: 20, label: "20 mL", diameterMm: 30, heightMm: 142, graduationMl: 5, standard: "ISO 4142 / Standard Tube" },
+  { type: "testtube", capacityMl: 25, label: "25 mL", diameterMm: 34, heightMm: 158, graduationMl: 5, standard: "ISO 4142 / Boro 3.3 (Ref)" },
+  { type: "testtube", capacityMl: 50, label: "50 mL", diameterMm: 42, heightMm: 190, graduationMl: 10, standard: "ISO 4142 / Macro Tube" },
+  { type: "testtube", capacityMl: 100, label: "100 mL", diameterMm: 52, heightMm: 225, graduationMl: 10, standard: "ISO 4142 / Boiling Tube" },
+  { type: "testtube", capacityMl: 150, label: "150 mL", diameterMm: 58, heightMm: 250, graduationMl: 25, standard: "ISO 4142 / Heavy Reaction" },
+  { type: "testtube", capacityMl: 250, label: "250 mL", diameterMm: 66, heightMm: 285, graduationMl: 25, standard: "ISO 4142 / Giant Tube" }
+]);
+
+// Borosilicate 3.3 Round-Bottom Boiling Flasks (DIN 12347 / ISO 1773 · Spherical Body w/ Stabilizing Collar)
+const ROUNDFLASK_PRESETS = Object.freeze([
+  { type: "roundflask", capacityMl: 0.5, label: "0.5 mL", diameterMm: 12, neckDiameterMm: 7, heightMm: 22, graduationMl: 0.05, standard: "DIN Micro / ISO 1773" },
+  { type: "roundflask", capacityMl: 1, label: "1 mL", diameterMm: 15, neckDiameterMm: 8, heightMm: 27, graduationMl: 0.1, standard: "DIN Micro / ISO 1773" },
+  { type: "roundflask", capacityMl: 2, label: "2 mL", diameterMm: 19, neckDiameterMm: 9, heightMm: 34, graduationMl: 0.2, standard: "DIN Micro / ISO 1773" },
+  { type: "roundflask", capacityMl: 5, label: "5 mL", diameterMm: 26, neckDiameterMm: 11, heightMm: 45, graduationMl: 0.5, standard: "DIN Micro / ISO 1773" },
+  { type: "roundflask", capacityMl: 10, label: "10 mL", diameterMm: 32, neckDiameterMm: 14, heightMm: 58, graduationMl: 1, standard: "DIN 12347 / ISO 1773" },
+  { type: "roundflask", capacityMl: 25, label: "25 mL", diameterMm: 42, neckDiameterMm: 18, heightMm: 80, graduationMl: 5, standard: "DIN 12347 / ISO 1773" },
+  { type: "roundflask", capacityMl: 50, label: "50 mL", diameterMm: 51, neckDiameterMm: 22, heightMm: 96, graduationMl: 10, standard: "DIN 12347 / ISO 1773" },
+  { type: "roundflask", capacityMl: 100, label: "100 mL", diameterMm: 64, neckDiameterMm: 24, heightMm: 118, graduationMl: 25, standard: "DIN 12347 / ISO 1773" },
+  { type: "roundflask", capacityMl: 250, label: "250 mL", diameterMm: 85, neckDiameterMm: 34, heightMm: 150, graduationMl: 50, standard: "DIN 12347 / ISO 1773 (Ref)" },
+  { type: "roundflask", capacityMl: 500, label: "500 mL", diameterMm: 105, neckDiameterMm: 34, heightMm: 182, graduationMl: 100, standard: "DIN 12347 / ISO 1773" },
+  { type: "roundflask", capacityMl: 1000, label: "1 L", diameterMm: 131, neckDiameterMm: 42, heightMm: 226, graduationMl: 200, standard: "DIN 12347 / ISO 1773" },
+  { type: "roundflask", capacityMl: 2000, label: "2 L", diameterMm: 166, neckDiameterMm: 48, heightMm: 280, graduationMl: 400, standard: "DIN 12347 / ISO 1773" },
+  { type: "roundflask", capacityMl: 5000, label: "5 L", diameterMm: 223, neckDiameterMm: 54, heightMm: 358, graduationMl: 500, standard: "DIN 12347 / ISO 1773" },
+  { type: "roundflask", capacityMl: 10000, label: "10 L", diameterMm: 279, neckDiameterMm: 62, heightMm: 425, graduationMl: 1000, standard: "DIN 12347 / Heavy Scale" },
+  { type: "roundflask", capacityMl: 15000, label: "15 L", diameterMm: 318, neckDiameterMm: 68, heightMm: 475, graduationMl: 1000, standard: "DIN 12347 / Heavy Reactor" }
+]);
+
+// Pressure-Sealed Quartz-Borosilicate Gas Containment & Ionization Chambers (DIN 12463 / Geissler Cell)
+const GASCHAMBER_PRESETS = Object.freeze([
+  { type: "gaschamber", capacityMl: 50, label: "50 mL", diameterMm: 46, heightMm: 118, graduationMl: 5, standard: "DIN 12463 / Micro Quartz Cell" },
+  { type: "gaschamber", capacityMl: 100, label: "100 mL", diameterMm: 56, heightMm: 138, graduationMl: 10, standard: "DIN 12463 / Analytical Cell" },
+  { type: "gaschamber", capacityMl: 250, label: "250 mL", diameterMm: 74, heightMm: 172, graduationMl: 25, standard: "DIN 12463 / Quartz Gas Cell (Ref)" },
+  { type: "gaschamber", capacityMl: 500, label: "500 mL", diameterMm: 92, heightMm: 206, graduationMl: 50, standard: "DIN 12463 / Plasma Chamber" },
+  { type: "gaschamber", capacityMl: 1000, label: "1 L", diameterMm: 116, heightMm: 248, graduationMl: 100, standard: "DIN 12463 / High-Pressure 1L" },
+  { type: "gaschamber", capacityMl: 2000, label: "2 L", diameterMm: 144, heightMm: 292, graduationMl: 200, standard: "DIN 12463 / Spectroscopy 2L" },
+  { type: "gaschamber", capacityMl: 5000, label: "5 L", diameterMm: 194, heightMm: 368, graduationMl: 500, standard: "DIN 12463 / Reactor Gas Cell" }
+]);
+
+// Digital Analytical Precision Balances / Laboratory Tarazo (OIML R76 / ASTM E617)
+const SCALE_PRESETS = Object.freeze([
+  { type: "scale", capacityMl: 500, label: "500 g", diameterMm: 156, heightMm: 210, graduationMl: 0.0001, readabilityG: 0.0001, panRadiusFrac: 0.34, standard: "OIML R76 Class I · Micro Draft Shield" },
+  { type: "scale", capacityMl: 2200, label: "2200 g", diameterMm: 196, heightMm: 96, graduationMl: 0.001, readabilityG: 0.001, panRadiusFrac: 0.38, standard: "OIML R76 Class II · Analytical (Ref)" },
+  { type: "scale", capacityMl: 5000, label: "5 kg", diameterMm: 240, heightMm: 102, graduationMl: 0.01, readabilityG: 0.01, panRadiusFrac: 0.40, standard: "ASTM E617 Class II · Precision Bench" },
+  { type: "scale", capacityMl: 15000, label: "15 kg", diameterMm: 310, heightMm: 112, graduationMl: 0.1, readabilityG: 0.1, panRadiusFrac: 0.42, standard: "DIN 12600 · High-Capacity Macro Scale" }
+]);
+
+// Electric-Gas Hybrid Lab Burner presets (Balanced Pro Lab Footprint · Raised Tripod Grate)
+const BURNER_PRESETS = Object.freeze([
+  { type: "burner", capacityMl: 800, label: "800 W", diameterMm: 155, heightMm: 136, graduationMl: 0, standard: "DIN EN 61010 / Compact" },
+  { type: "burner", capacityMl: 1200, label: "1200 W", diameterMm: 180, heightMm: 152, graduationMl: 0, standard: "DIN EN 61010 / Hybrid (Ref)" },
+  { type: "burner", capacityMl: 1800, label: "1800 W", diameterMm: 210, heightMm: 170, graduationMl: 0, standard: "DIN EN 61010 / High-Output" },
+  { type: "burner", capacityMl: 2500, label: "2500 W", diameterMm: 245, heightMm: 190, graduationMl: 0, standard: "DIN EN 61010 / 10L–15L Reactor" }
+]);
+
+const BURNER_THERMAL_MODEL = Object.freeze({
+  ambientC: 21.5,
+  waterCp: 4.18,
+  minEfficiency: 0.28,
+  maxEfficiency: 0.48,
+  heatLossWPerC: 2.0,
+  boilingPointC: 100.0
+});
+
+const SCALE_FACTOR = 0.012; // 1 mm = 0.012 Three.js units
+const CLEARANCE_PAD = 0.44;
+
+// ── Real Borosilicate 3.3 Thermal Limits (ISO 3819 / ISO 1773 / ISO 4142) ──
+// Source: Schott Borosilicate 3.3 technical datasheet + DIN 12331 / ASTM E438
+const GLASS_THERMAL_LIMITS = Object.freeze({
+  beaker:     { minC: -18, warnC: 460, burstC: 505, shockDeltaC: 160 },
+  flask:      { minC: -18, warnC: 440, burstC: 485, shockDeltaC: 160 },
+  roundflask: { minC: -18, warnC: 455, burstC: 500, shockDeltaC: 160 },
+  testtube:   { minC: -18, warnC: 410, burstC: 455, shockDeltaC: 160 },
+  gaschamber: { minC: -273, warnC: 980, burstC: 1150, shockDeltaC: 280 },
+});
+
+/** Persistent glass shard meshes that remain on bench until page reload or clearBench. */
+const activeShards = [];
+const MAX_DEVICE_PIXEL_RATIO = 1.5; // Razor-sharp HD edges + locked 60 FPS GPU fill-rate
+let lastLiveTexUploadMs = 0;
+
+function markShadowMapDirty() {
+  if (renderer?.shadowMap) {
+    renderer.shadowMap.needsUpdate = true;
+  }
+}
+
+// Color Palette
+const COLOR_MINT = 0x80cfac;
+const COLOR_RED = 0xff283c;
+const COLOR_HOVER = 0xf59e0b;
+
+// Chemical Solutions Colors (Realistic aqueous laboratory solutions)
+const CHEMICAL_BLUE = 0x0284c7;  // Copper(II) Sulfate CuSO4
+const CHEMICAL_PINK = 0xe11d48;  // Phenolphthalein / KMnO4
+
+let activeApparatusType = "beaker";
+let beakerSeq = 1;
+let flaskSeq = 1;
+let roundflaskSeq = 1;
+let testtubeSeq = 1;
+let gaschamberSeq = 1;
+let burnerSeq = 1;
+let scaleSeq = 1;
+
+const defaultGasChamberSettings = {
+  specId: "gas:nitrogen",
+  fillMult: 1.0,
+  hvIonizerOn: false
+};
+
+const defaultScaleSettings = {
+  unitId: "g",
+  substanceId: "sub:h2o",
+  formula: "H2O",
+  substanceName: "Water (Pure Distilled)",
+  molarMassG: 18.015,
+  densityGml: 0.998,
+  addedMassG: 0,
+  tareOffsetG: 0,
+  hold: false
+};
+
+function isLiquidVesselType(type) {
+  return type === "beaker" || type === "flask" || type === "roundflask" || type === "testtube";
+}
+
+function isBurnerMountableType(type) {
+  return isLiquidVesselType(type) || type === "gaschamber";
+}
+let lastRenderTimeMs = typeof performance !== "undefined" ? performance.now() : 0;
+
+let burnerTempUnit = "C"; // Active Lab Display Unit: "C" (°C) | "F" (°F) | "K" (Kelvin)
+
+function getActiveLabTempUnit() {
+  return burnerTempUnit === "F" || burnerTempUnit === "K" ? burnerTempUnit : "C";
+}
+
+function getThermalZoneInfo(tempC, hasLiquid = true) {
+  const t = Number(tempC);
+  if (!Number.isFinite(t) || t <= 0.05) {
+    return { label: "FREEZING", colorHex: "#38bdf8", glowHex: 0x38bdf8, bgTint: "rgba(14, 116, 144, 0.34)" };
+  }
+  if (t < 15.0) {
+    return { label: "COLD", colorHex: "#60a5fa", glowHex: 0x60a5fa, bgTint: "rgba(37, 99, 235, 0.30)" };
+  }
+  if (t <= 35.0) {
+    return { label: "ROOM TEMP", colorHex: "#4ade80", glowHex: 0x22c55e, bgTint: "rgba(21, 128, 61, 0.30)" };
+  }
+  if (t < 99.2) {
+    return { label: "WARM", colorHex: "#fbbf24", glowHex: 0xf59e0b, bgTint: "rgba(180, 83, 9, 0.34)" };
+  }
+  if (t < 450) {
+    return {
+      label: hasLiquid ? "BOILING" : "HOT GLASS",
+      colorHex: "#f97316",
+      glowHex: 0xf97316,
+      bgTint: "rgba(194, 65, 12, 0.38)"
+    };
+  }
+  // 450–510°C: Thermal Stress zone (approaching borosilicate strain/burst point)
+  if (t < 510) {
+    return { label: "THERMAL STRESS", colorHex: "#ff4500", glowHex: 0xff4500, bgTint: "rgba(220, 38, 38, 0.44)" };
+  }
+  return { label: "EXTREME", colorHex: "#ef4444", glowHex: 0xef4444, bgTint: "rgba(185, 28, 28, 0.42)" };
+}
+
+function convertBurnerTemp(tempC, unit = burnerTempUnit) {
+  if (unit === "K") return tempC + 273.15;
+  if (unit === "F") return (tempC * 9) / 5 + 32;
+  return tempC;
+}
+
+function formatBurnerTemp(tempC, unit = burnerTempUnit, decimals = 0, compact = false) {
+  const val = convertBurnerTemp(tempC, unit);
+  const numStr = decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
+  const suffix = unit === "K" ? "K" : `°${unit}`;
+  return compact ? `${numStr}${suffix}` : `${numStr} ${suffix}`;
+}
+
+function setBurnerTempUnit(unit, { syncThermometer = true, announce = true } = {}) {
+  if (unit !== "C" && unit !== "F" && unit !== "K") return;
+  burnerTempUnit = unit;
+  if (syncThermometer) {
+    thermometerUnitMode = unit;
+  }
+  const nowSec = performance.now() / 1000;
+  for (const burner of getActiveBurners()) {
+    syncBurner3DVisuals(burner, nowSec);
+  }
+  syncAllVesselThermalBadges(true);
+  updateThermometerVisuals(true);
+  updateThermometerHud();
+  syncBurnerControlRoomUI();
+  populateBurnerSpectraSelect($("#burner-element-search")?.value || "");
+  if (announce) {
+    const label = unit === "K" ? "Kelvin (K)" : (unit === "F" ? "Fahrenheit (°F)" : "Centigrade (°C)");
+    showToast(`Lab Temperature Scale: ${label}`);
+  }
+}
+
+const defaultBurnerSettings = {
+  lit: false,
+  intensity: 68,
+  fuelValve: 75,
+  airValve: 70,
+  fuelSpecId: "gas:methane"
+};
+
+// --- PIPETTE & LIQUID TRANSFER STATE ---
+let isPipetteToolActive = false;
+let isPipetteHeld = false;              // true when being moved/carried by pointer, false when placed on bench/container
+let pipetteMountedContainerId = null;   // ID of container when resting inside/over it, or null
+let pipetteBenchPos = new THREE.Vector3(0, 0, 0); // Position when resting on ground
+let pipetteBenchRotZ = 0.12;
+let selectedTransferDoseMl = 1.0;     // Current dose step: 1, 5, 10, 25, 50, 100, 250, 500, 1000, or "all"
+let pipetteMaxCapacityMl = 5.0;       // Dynamic tool capacity: 5.0, 25.0, 100.0, 500.0, 1000.0 mL
+let pipetteVolumeMl = 0.0;
+let pipetteLiquidColor = new THREE.Color(CHEMICAL_BLUE);
+let pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
+let pipette3DGroup = null;
+let pipetteBulbMesh = null;
+let pipetteInternalLiquidMesh = null;
+let pipetteGraduationMesh = null;
+let pipetteTargetApparatus = null;     // Currently targeted glassware under pipette
+let lastAspiratedFromId = null;        // Source container from which liquid was picked
+const activeDroplets = [];             // Falling droplet particles
+
+// --- THERMOMETER & THERMAL MEASUREMENT STATE ---
+let isThermometerToolActive = false;
+let isThermometerHeld = false;              // true when actively carried by pointer, false when placed on ground/container
+let thermometerMountedContainerId = null;   // ID of container when resting inside/over it, or null
+let thermometerBenchPos = new THREE.Vector3(0, 0, 0); // Position when resting on ground
+let thermometerBenchRotZ = 0.15;
+let thermometerGroundReticle = null;        // Glowing circular ground target (Goal Daira) when thermometer is held
+let thermometer3DGroup = null;
+let thermometerLiquidColumn = null;
+let thermometerBulbMesh = null;
+let thermometerStemMesh = null;
+let thermometerTipMesh = null;
+let thermometerGraduationMesh = null;
+let thermometerPointerCollar = null;
+let thermometerTargetApparatus = null;
+let currentMeasuredTempC = 21.5;       // Standard Laboratory Ambient (SATP 21.5°C / 70.7°F)
+let displayTempC = 21.5;               // Smooth physical liquid thermal expansion
+let thermometerUnitMode = "C";         // "C" (°C Centigrade), "F" (°F Fahrenheit), "K" (Kelvin)
+let currentSensorModule = "mod_b";     // "mod_a", "mod_b", "mod_c", "mod_d"
+
+const MODULE_SPECS = {
+  mod_a: {
+    id: "mod_a",
+    tag: "MOD A: CRYO",
+    name: "Module A: Cryogenic Range (-273.15°C to 0°C)",
+    range: [-273.15, 0],
+    sensor: "Rhodium-Iron Resistance Thermometer (RIRT) / Cryo Pt1000",
+    sheath: "Stainless Steel 316L Vacuum-Jacketed Sheath",
+    conditioning: "24-bit ADC ADS124S08 · 4-Wire Kelvin AC Bridge",
+    metallurgy: "Austenitic Stainless Steel 316L (18% Cr, 12% Ni, 2.5% Mo)",
+    pill: "Mod A: Cryo Pt1000 · SS 316L",
+    accuracy: "ITS-90 Traceable ±0.015 K",
+    colorHex: 0xcbd5e1,
+    metalness: 0.85,
+    roughness: 0.28,
+  },
+  mod_b: {
+    id: "mod_b",
+    tag: "MOD B: STD",
+    name: "Module B: Standard Lab & Metallurgy Range (0°C to 1000°C)",
+    range: [0, 1000],
+    sensor: "High-Precision Platinum RTD (Pt1000 Class 1/3B 4-Wire)",
+    sheath: "Inconel 600 / Hastelloy C-276 Corrosion-Resistant Thermowell",
+    conditioning: "ADS124S08 24-bit Delta-Sigma · Precision Current Excitation",
+    metallurgy: "Inconel 600 (72% Ni, 16% Cr, 8% Fe) / Hastelloy C-276",
+    pill: "Mod B: Pt1000 · Inconel 600",
+    accuracy: "ITS-90 Traceable ±0.03 °C",
+    colorHex: 0x94a3b8,
+    metalness: 0.75,
+    roughness: 0.35,
+  },
+  mod_c: {
+    id: "mod_c",
+    tag: "MOD C: NOBLE",
+    name: "Module C: High-Temp Noble Metals (1000°C to 1800°C)",
+    range: [1000, 1800],
+    sensor: "Type B Noble Metal Thermocouple (Pt-30%Rh / Pt-6%Rh)",
+    sheath: "High-Purity Recrystallized Alumina (Al₂O₃ 99.8%) Ceramic Sheath",
+    conditioning: "Cold-Junction Compensation MAX31723 · Sub-microvolt Low-Noise Amp",
+    metallurgy: "Alumina Ceramic (Al₂O₃) + Platinum-Rhodium Thermocouple",
+    pill: "Mod C: Type B Pt-Rh · Alumina",
+    accuracy: "NIST / ITS-90 Traceable ±0.5 °C",
+    colorHex: 0xf8fafc,
+    metalness: 0.05,
+    roughness: 0.6,
+  },
+  mod_d: {
+    id: "mod_d",
+    tag: "MOD D: ULTRA",
+    name: "Module D: Ultra-High Refractory (1800°C to 3500°C+)",
+    range: [1800, 3650],
+    sensor: "Tungsten-Rhenium (Type C W-5%Re/W-26%Re) & Optical Pyrometer",
+    sheath: "Tungsten / Molybdenum Refractory Sheath & Quartz Window",
+    conditioning: "Dual-Wavelength Optical Ratio Pyrometry & CJC Linearized Amp",
+    metallurgy: "Pure Tungsten (W 3422°C MP) / Molybdenum (Mo 2623°C MP)",
+    pill: "Mod D: W-Re / Spectropyrometer",
+    accuracy: "NIST Pyrometry Traceable ±1.5 °C",
+    colorHex: 0x475569,
+    metalness: 0.95,
+    roughness: 0.22,
+  }
+};
+
+// Turntable Apparatus In-Place Rotation State (Key 'R')
+let isRKeyDown = false;
+let isShiftKeyDown = false;
+let isMouseRotatingId = null;
+let currentRotVelocity = 0;
+let lastRotatedTargetId = null;
+
+function formatVolume(val, includeDropDetail = true) {
+  const raw = Number(val);
+  if (!Number.isFinite(raw) || raw <= 1e-4) return "0 mL";
+  const num = roundVolumeMl(raw);
+  if (num <= 0) return "0 mL";
+  if (num === 0.05) return includeDropDetail ? "0.05 mL (1 Drop)" : "0.05 mL";
+  if (num === 0.1) return includeDropDetail ? "0.1 mL (2 Drops)" : "0.1 mL";
+  if (num === 0.15) return includeDropDetail ? "0.15 mL (3 Drops)" : "0.15 mL";
+  if (num === 0.2) return includeDropDetail ? "0.2 mL (4 Drops)" : "0.2 mL";
+  if (num === 0.25) return includeDropDetail ? "0.25 mL (5 Drops)" : "0.25 mL";
+  if (num === 0.5) return includeDropDetail ? "0.5 mL (10 Drops)" : "0.5 mL";
+  if (num >= 1000 && num % 1000 === 0) return `${num / 1000} L`;
+  if (num % 1 === 0) return `${num.toLocaleString("en-US")} mL`;
+  return `${Number(num.toFixed(4))} mL`;
+}
+
+const THERMO_BULB_HEIGHT = 0.36;
+const THERMO_COL_HEIGHT = 1.88;
+
+function getApparatusDisplayName(item) {
+  if (!item || !item.preset) return "Apparatus";
+  if (item.type === "burner") return `${item.preset.label} Electric Burner`;
+  if (item.type === "scale") return `${item.preset.label} Digital Balance`;
+  if (item.type === "gaschamber") {
+    const gSpec = getGasChamberSpecById(item.gasState?.specId);
+    return `${item.preset.label} Gas Chamber (${gSpec.symbol})`;
+  }
+  const kind = item.type === "flask"
+    ? "Flask"
+    : (item.type === "roundflask"
+      ? "Round Flask"
+      : (item.type === "testtube" ? "Test Tube" : "Beaker"));
+  return `${item.preset.label} ${kind}`;
+}
+
+function getPreset(type, capacity) {
+  const list = type === "flask"
+    ? FLASK_PRESETS
+    : (type === "roundflask"
+      ? ROUNDFLASK_PRESETS
+      : (type === "testtube"
+        ? TESTTUBE_PRESETS
+        : (type === "gaschamber"
+          ? GASCHAMBER_PRESETS
+          : (type === "scale"
+            ? SCALE_PRESETS
+            : (type === "burner" ? BURNER_PRESETS : BEAKER_PRESETS)))));
+  return list.find(p => p.capacityMl === Number(capacity)) || list[0];
+}
+
+function getApparatusWorldRadius(preset) {
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  if (preset.type === "testtube") {
+    return Math.max(r * 1.65, r + 0.085);
+  }
+  if (preset.type === "gaschamber") {
+    return r * 1.18;
+  }
+  return r * 1.12;
+}
+
+function checkClearance(candidatePos, candidateRadius, items, padding = CLEARANCE_PAD) {
+  return items.every(item => {
+    if (item.deleted || !item.position) return true;
+    const dx = candidatePos.x - item.position.x;
+    const dz = candidatePos.z - item.position.z;
+    const minDist = candidateRadius + item.radiusWorld + padding;
+    return dx * dx + dz * dz >= minDist * minDist;
+  });
+}
+
+function findOpenSpot(items, radius, padding = CLEARANCE_PAD, maxSteps = 1200) {
+  const rEff = Math.max(0.08, Number(radius) || 0.08);
+  const spiralStep = Math.max(padding * 0.9, rEff * 1.5 + padding * 0.4);
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+  for (let t = 0; t < maxSteps; t++) {
+    const dist = spiralStep * Math.sqrt(t);
+    const theta = t * goldenAngle;
+    const pos = { x: Math.cos(theta) * dist, z: Math.sin(theta) * dist };
+    if (checkClearance(pos, rEff, items, padding)) {
+      return pos;
+    }
+  }
+
+  const maxR = items.reduce((max, it) => {
+    if (it.deleted || !it.position) return max;
+    const d = Math.hypot(it.position.x, it.position.z) + it.radiusWorld;
+    return Math.max(max, d);
+  }, 0);
+  return { x: maxR + rEff + padding + 1, z: 0 };
+}
+
+function solveSlidingCollision(startPos, targetPos, radius, obstacles, padding = 0.06) {
+  const dx = targetPos.x - startPos.x;
+  const dz = targetPos.z - startPos.z;
+  const distSq = dx * dx + dz * dz;
+  if (distSq < 1e-12) return { x: startPos.x, z: startPos.z, collidingObstacle: null };
+
+  let alpha = 1;
+  const rEff = Math.max(0.04, Number(radius) || 0.04);
+  let collidedWith = null;
+
+  const isSpotFree = (cx, cz) => {
+    for (const obs of obstacles) {
+      if (obs.deleted || !obs.position) continue;
+      const dynPad = Math.min(0.08, Math.max(0.02, rEff * 0.25));
+      const minD = rEff + obs.radiusWorld + dynPad;
+      const vx = cx - obs.position.x;
+      const vz = cz - obs.position.z;
+      if (vx * vx + vz * vz < (minD - 0.004) * (minD - 0.004)) return false;
+    }
+    return true;
+  };
+
+  for (const obs of obstacles) {
+    if (obs.deleted || !obs.position) continue;
+    const dynPad = Math.min(0.08, Math.max(0.02, rEff * 0.25));
+    const combinedR = rEff + obs.radiusWorld + dynPad;
+    const ox = startPos.x - obs.position.x;
+    const oz = startPos.z - obs.position.z;
+    const currentDistSq = ox * ox + oz * oz;
+
+    if (currentDistSq < combinedR * combinedR) {
+      const dot = dx * ox + dz * oz;
+      if (dot <= 0) {
+        collidedWith = obs;
+        alpha = 0;
+        break;
+      }
+      continue;
+    }
+
+    const b = 2 * (ox * dx + oz * dz);
+    const c = currentDistSq - combinedR * combinedR;
+    const disc = b * b - 4 * distSq * c;
+    if (disc < 0) continue;
+
+    const sqrtDisc = Math.sqrt(disc);
+    const tHit = (-b - sqrtDisc) / (2 * distSq);
+    if ((-b + sqrtDisc) / (2 * distSq) < 0 || tHit > 1) continue;
+
+    const buffer = 0.008 / Math.sqrt(distSq);
+    if (tHit >= 0 && tHit - buffer < alpha) {
+      alpha = Math.max(0, tHit - buffer);
+      collidedWith = obs;
+    }
+  }
+
+  let outX = startPos.x + dx * alpha;
+  let outZ = startPos.z + dz * alpha;
+
+  // Smooth tangential slide around cylindrical obstacles so vessels never stick when grazed
+  if (collidedWith && alpha < 0.99) {
+    const nx = outX - collidedWith.position.x;
+    const nz = outZ - collidedWith.position.z;
+    const nLen = Math.hypot(nx, nz);
+    if (nLen > 1e-5) {
+      const rx = nx / nLen;
+      const rz = nz / nLen;
+      const remDx = dx * (1 - alpha);
+      const remDz = dz * (1 - alpha);
+      const radialComp = remDx * rx + remDz * rz;
+      const slideDx = remDx - radialComp * rx;
+      const slideDz = remDz - radialComp * rz;
+      if (slideDx * slideDx + slideDz * slideDz > 1e-8) {
+        const candX = outX + slideDx;
+        const candZ = outZ + slideDz;
+        if (isSpotFree(candX, candZ)) {
+          outX = candX;
+          outZ = candZ;
+        }
+      }
+    }
+  }
+
+  return {
+    x: outX,
+    z: outZ,
+    collidingObstacle: alpha < 0.99 ? collidedWith : null
+  };
+}
+
+// --- PROCEDURAL 3D MESH GENERATION ---
+const modelAssetCache = new Map();
+const graduationTextureCache = new Map();
+
+/**
+ * 4K Ultra-Sharp Cinematic Graduation Texture Generator
+ * Full 1024x2048 supersampled canvas, sRGB color space, 16x anisotropic filtering.
+ * High-contrast laboratory aesthetic: Gold #FFD166 / #FFF2C9 major volume ticks & numbers,
+ * Porcelain White #F1FAF7 minor subdivisions, Mint #9FE7D1 specification labels.
+ */
+function createBeakerGraduationTexture(preset, renderer) {
+  const cacheKey = `beaker_grad_${preset.capacityMl}`;
+  if (graduationTextureCache.has(cacheKey)) {
+    return graduationTextureCache.get(cacheKey);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 2048;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.textBaseline = "middle";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.shadowColor = "rgba(3, 11, 10, 0.98)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetX = 2;
+  ctx.shadowOffsetY = 2;
+
+  const cap = preset.capacityMl;
+  const logFactor = Math.max(0, Math.min(1, Math.log2(cap / 10) / 10));
+  const fontSize = Math.round((68 - logFactor * 17) * 2);
+
+  // 10 Graduation lines (10% to 100% capacity)
+  for (let e = 1; e <= 10; e++) {
+    const yPos = 220 + ((10 - e) / 10) * 1540;
+    const isMajor = e % 2 === 0 || e === 10;
+    const lineEnd = isMajor ? 876 : 720;
+    const lineStart = 444;
+
+    ctx.beginPath();
+    ctx.moveTo(lineStart, yPos);
+    ctx.lineTo(lineEnd, yPos);
+    ctx.strokeStyle = isMajor ? "#38BDF8" : "#FFFFFF";
+    ctx.lineWidth = isMajor ? 20 : 12;
+    ctx.stroke();
+
+    if (isMajor) {
+      const rawVal = (cap * e) / 10;
+      let textVal;
+      if (rawVal >= 1000 && rawVal % 1000 === 0) {
+        textVal = `${rawVal / 1000}L`;
+      } else if (cap <= 0.5) {
+        textVal = rawVal.toFixed(2);
+      } else if (cap <= 2) {
+        textVal = rawVal % 1 === 0 ? rawVal.toFixed(0) : rawVal.toFixed(1);
+      } else if (rawVal % 1 === 0) {
+        textVal = String(rawVal);
+      } else {
+        textVal = rawVal.toFixed(1);
+      }
+
+      ctx.textAlign = "right";
+      ctx.font = `800 ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.lineWidth = 16;
+      ctx.strokeStyle = "rgba(2, 8, 16, 0.98)";
+      ctx.strokeText(textVal, 404, yPos);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(textVal, 404, yPos);
+    }
+  }
+
+  // Label at bottom: e.g. "250 ML" in luminous Solar Amber + subtle footer spec (keeps upper rim clear for collar display)
+  ctx.textAlign = "right";
+  ctx.font = '800 78px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = "rgba(2, 8, 16, 0.98)";
+  ctx.strokeText(preset.label.toUpperCase(), 876, 1915);
+  ctx.fillStyle = "#FBBF24";
+  ctx.fillText(preset.label.toUpperCase(), 876, 1915);
+  ctx.shadowBlur = 0;
+
+  ctx.textAlign = "left";
+  ctx.font = '800 44px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = "#38BDF8";
+  ctx.fillText("VOLTA LAB", 140, 1898);
+
+  ctx.font = '600 30px ui-monospace, Consolas, monospace';
+  ctx.fillStyle = "rgba(226, 232, 240, 0.90)";
+  ctx.fillText("BORO 3.3", 140, 1944);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  if (renderer && renderer.capabilities) {
+    texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  }
+  texture.needsUpdate = true;
+
+  graduationTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+function createFlaskGraduationTexture(preset, renderer) {
+  const cacheKey = `flask_grad_${preset.capacityMl}`;
+  if (graduationTextureCache.has(cacheKey)) {
+    return graduationTextureCache.get(cacheKey);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 2048;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.textBaseline = "middle";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.shadowColor = "rgba(3, 11, 10, 0.98)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetX = 2;
+  ctx.shadowOffsetY = 2;
+
+  const cap = preset.capacityMl;
+  const logFactor = Math.max(0, Math.min(1, Math.log2(cap / 10) / 10));
+  const fontSize = Math.round((66 - logFactor * 16) * 2);
+
+  // 10 Graduation lines for Conical Flask
+  for (let e = 1; e <= 10; e++) {
+    const yPos = 240 + ((10 - e) / 10) * 1520;
+    const isMajor = e % 2 === 0 || e === 10;
+    const lineEnd = isMajor ? 876 : 720;
+    const lineStart = 444;
+
+    ctx.beginPath();
+    ctx.moveTo(lineStart, yPos);
+    ctx.lineTo(lineEnd, yPos);
+    ctx.strokeStyle = isMajor ? "#38BDF8" : "#FFFFFF";
+    ctx.lineWidth = isMajor ? 20 : 12;
+    ctx.stroke();
+
+    if (isMajor) {
+      const rawVal = (cap * e) / 10;
+      let textVal;
+      if (rawVal >= 1000 && rawVal % 1000 === 0) {
+        textVal = `${rawVal / 1000}L`;
+      } else if (cap <= 0.5) {
+        textVal = rawVal.toFixed(2);
+      } else if (cap <= 2) {
+        textVal = rawVal % 1 === 0 ? rawVal.toFixed(0) : rawVal.toFixed(1);
+      } else if (rawVal % 1 === 0) {
+        textVal = String(rawVal);
+      } else {
+        textVal = rawVal.toFixed(1);
+      }
+
+      ctx.textAlign = "right";
+      ctx.font = `800 ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.lineWidth = 16;
+      ctx.strokeStyle = "rgba(2, 8, 16, 0.98)";
+      ctx.strokeText(textVal, 404, yPos);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(textVal, 404, yPos);
+    }
+  }
+
+  // Label at bottom: e.g. "250 ML" in luminous Solar Amber
+  ctx.textAlign = "right";
+  ctx.font = '800 78px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = "rgba(2, 8, 16, 0.98)";
+  ctx.strokeText(preset.label.toUpperCase(), 876, 1920);
+  ctx.fillStyle = "#FBBF24";
+  ctx.fillText(preset.label.toUpperCase(), 876, 1920);
+  ctx.shadowBlur = 0;
+
+  // Laboratory specification brand at top
+  ctx.textAlign = "right";
+  ctx.font = '800 50px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = "#38BDF8";
+  ctx.fillText("VOLTA LAB", 876, 120);
+
+  ctx.font = '600 34px ui-monospace, Consolas, monospace';
+  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.fillText("ISO 1773 · FLASK", 876, 168);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  if (renderer && renderer.capabilities) {
+    texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  }
+  texture.needsUpdate = true;
+
+  graduationTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+/**
+ * 3D Calibrated Pipette / Dropper Stem Graduation Texture Generator
+ * Physical markings: major ticks, minor subdivs, bold numerical volume in mL, laboratory standard
+ * 1024x2048 Ultra-HD high contrast layout for 4K crisp visibility without zooming
+ */
+function createPipetteGraduationTexture(maxCapacityMl = 5.0, renderer = null) {
+  const cap = Number(maxCapacityMl) || 5.0;
+  const cacheKey = `pipette_grad_${cap}`;
+  if (graduationTextureCache.has(cacheKey)) {
+    return graduationTextureCache.get(cacheKey);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 2048;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.textBaseline = "middle";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.shadowColor = "rgba(1, 8, 7, 0.98)";
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetX = 3;
+  ctx.shadowOffsetY = 3;
+
+  // Header Brand & Specs in Golden Amber & Mint
+  ctx.textAlign = "center";
+  ctx.font = '850 50px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = "rgba(1, 8, 7, 0.98)";
+  ctx.strokeText("VOLTA LAB", 512, 110);
+  ctx.fillStyle = "#FFD166"; // Gold
+  ctx.fillText("VOLTA LAB", 512, 110);
+
+  ctx.font = '700 32px ui-monospace, Consolas, monospace';
+  ctx.fillStyle = "#9FE7D1"; // Mint
+  ctx.fillText(cap <= 1.0 ? "BORO 3.3 · 1 DROP ≈ 0.05 mL" : "BOROSILICATE 3.3 · DIN ISO 7712", 512, 170);
+
+  // Active Graduation lines & numbers
+  const yTop = 300;      // 100% capacity position
+  const yBottom = 1780;  // 0% capacity position
+  const numSteps = cap <= 1.0 ? 5 : (cap <= 5 ? 5 : 5);
+
+  for (let s = 1; s <= numSteps; s++) {
+    const ratio = s / numSteps;
+    const yPos = yBottom - ratio * (yBottom - yTop);
+    const val = (cap * s) / numSteps;
+
+    // Major horizontal tick (thick high-contrast gold bar)
+    ctx.beginPath();
+    ctx.moveTo(320, yPos);
+    ctx.lineTo(680, yPos);
+    ctx.strokeStyle = "#FFD166";
+    ctx.lineWidth = 20;
+    ctx.stroke();
+
+    // Value text in mL (Large bold font with dark stroke for maximum readability)
+    let textVal;
+    if (val >= 1000 && val % 1000 === 0) {
+      textVal = `${val / 1000}L`;
+    } else if (cap <= 1.0) {
+      textVal = `${val.toFixed(1)} mL`;
+    } else if (val >= 10) {
+      textVal = `${Math.round(val)} mL`;
+    } else {
+      textVal = `${val % 1 === 0 ? val.toFixed(0) : val.toFixed(1)} mL`;
+    }
+
+    ctx.textAlign = "left";
+    ctx.font = '850 74px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.lineWidth = 16;
+    ctx.strokeStyle = "rgba(1, 8, 7, 0.98)";
+    ctx.strokeText(textVal, 710, yPos);
+    ctx.fillStyle = "#FFF2C9";
+    ctx.fillText(textVal, 710, yPos);
+
+    // Minor intermediate ticks (subdivisions)
+    if (s < numSteps) {
+      const halfY = yPos - 0.5 * ((yBottom - yTop) / numSteps);
+      ctx.beginPath();
+      ctx.moveTo(410, halfY);
+      ctx.lineTo(600, halfY);
+      ctx.strokeStyle = "#F1FAF7";
+      ctx.lineWidth = 12;
+      ctx.stroke();
+    }
+  }
+
+  // 0 mL baseline tick
+  ctx.beginPath();
+  ctx.moveTo(360, yBottom);
+  ctx.lineTo(640, yBottom);
+  ctx.strokeStyle = "#9FE7D1";
+  ctx.lineWidth = 16;
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.font = '750 54px ui-monospace, Consolas, monospace';
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = "rgba(1, 8, 7, 0.98)";
+  ctx.strokeText("0 mL", 710, yBottom);
+  ctx.fillStyle = "#9FE7D1";
+  ctx.fillText("0 mL", 710, yBottom);
+
+  // Footer spec
+  ctx.textAlign = "center";
+  ctx.font = '600 32px ui-monospace, Consolas, monospace';
+  ctx.fillStyle = "rgba(241, 250, 247, 0.85)";
+  ctx.fillText(cap <= 1.0 ? "MICRO CALIBRATED ±0.005 mL · Ex 20°C" : "CALIBRATED ±0.01 mL · Ex 20°C", 512, 1920);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  if (renderer && renderer.capabilities) {
+    texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  }
+  texture.needsUpdate = true;
+
+  graduationTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+function createThermometerGraduationTexture(renderer = null) {
+  const cacheKey = "thermometer_grad_texture";
+  if (graduationTextureCache.has(cacheKey)) {
+    return graduationTextureCache.get(cacheKey);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 2048;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.textBaseline = "middle";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.shadowColor = "rgba(1, 8, 7, 0.98)";
+  ctx.shadowBlur = 12;
+
+  // Brand header & Standards:
+  ctx.textAlign = "center";
+  ctx.font = '850 44px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = "#FFD166"; // Gold
+  ctx.fillText("THERMO-LAB", 512, 100);
+
+  ctx.font = '700 28px ui-monospace, Consolas, monospace';
+  ctx.fillStyle = "#FDA4AF"; // Thermal Coral
+  ctx.fillText("ISO 1770 · ASTM 1C · BORO 3.3", 512, 150);
+
+  // Column Headers: °C (Left) and °F (Right)
+  ctx.textAlign = "right";
+  ctx.font = '900 68px Inter, sans-serif';
+  ctx.fillStyle = "#FF4B6E"; // Vivid Spirit Red
+  ctx.fillText("°C", 440, 230);
+
+  ctx.textAlign = "left";
+  ctx.font = '900 68px Inter, sans-serif';
+  ctx.fillStyle = "#38BDF8"; // Sky Blue
+  ctx.fillText("°F", 584, 230);
+
+  // Vertical Capillary Guide Track down the center
+  ctx.beginPath();
+  ctx.moveTo(512, 270);
+  ctx.lineTo(512, 1850);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+  ctx.lineWidth = 6;
+  ctx.stroke();
+
+  // Range: -10 °C (y = 1780) to +110 °C (y = 300)
+  const yTop = 300;
+  const yBottom = 1780;
+  const minTemp = -10;
+  const maxTemp = 110;
+  const tempSpan = maxTemp - minTemp; // 120
+
+  // 1. Celsius Scale on Left Side (ticks every 1°C, 5°C, 10°C)
+  for (let t = minTemp; t <= maxTemp; t++) {
+    const ratio = (t - minTemp) / tempSpan;
+    const yPos = yBottom - ratio * (yBottom - yTop);
+    const isMajor = t % 10 === 0;
+    const isMedium = t % 5 === 0 && !isMajor;
+
+    ctx.beginPath();
+    if (isMajor) {
+      ctx.moveTo(330, yPos);
+      ctx.lineTo(495, yPos);
+      ctx.strokeStyle = t === 0 ? "#38BDF8" : (t === 100 ? "#EF4444" : "#FFD166");
+      ctx.lineWidth = 14;
+      ctx.stroke();
+
+      // Number text
+      ctx.textAlign = "right";
+      ctx.font = '850 54px Inter, sans-serif';
+      ctx.fillStyle = t === 0 ? "#7DD3FC" : (t === 100 ? "#FCA5A5" : "#FFF8DE");
+      ctx.fillText(`${t}`, 310, yPos);
+
+      // Special chemical labels at phase transition points
+      if (t === 0) {
+        ctx.font = '700 24px ui-monospace, monospace';
+        ctx.fillStyle = "#38BDF8";
+        ctx.fillText("FREEZE", 310, yPos + 34);
+      } else if (t === 100) {
+        ctx.font = '700 24px ui-monospace, monospace';
+        ctx.fillStyle = "#EF4444";
+        ctx.fillText("BOIL", 310, yPos - 34);
+      }
+    } else if (isMedium) {
+      ctx.moveTo(380, yPos);
+      ctx.lineTo(495, yPos);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.lineWidth = 9;
+      ctx.stroke();
+    } else {
+      ctx.moveTo(420, yPos);
+      ctx.lineTo(495, yPos);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.lineWidth = 5;
+      ctx.stroke();
+    }
+  }
+
+  // 2. Fahrenheit Scale on Right Side (14°F to 230°F)
+  const minF = 14;
+  const maxF = 230;
+  for (let f = minF; f <= maxF; f += 2) {
+    const cEquivalent = (f - 32) * 5 / 9;
+    const ratio = (cEquivalent - minTemp) / tempSpan;
+    if (ratio < 0 || ratio > 1) continue;
+    const yPos = yBottom - ratio * (yBottom - yTop);
+
+    const isMajorF = f % 20 === 0 || f === 32 || f === 212;
+    const isMediumF = f % 10 === 0 && !isMajorF;
+
+    ctx.beginPath();
+    if (isMajorF) {
+      ctx.moveTo(529, yPos);
+      ctx.lineTo(694, yPos);
+      ctx.strokeStyle = f === 32 ? "#38BDF8" : (f === 212 ? "#EF4444" : "#67E8F9");
+      ctx.lineWidth = 14;
+      ctx.stroke();
+
+      ctx.textAlign = "left";
+      ctx.font = '850 54px Inter, sans-serif';
+      ctx.fillStyle = f === 32 ? "#7DD3FC" : (f === 212 ? "#FCA5A5" : "#E0F2FE");
+      ctx.fillText(`${f}°`, 714, yPos);
+    } else if (isMediumF) {
+      ctx.moveTo(529, yPos);
+      ctx.lineTo(644, yPos);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.lineWidth = 9;
+      ctx.stroke();
+    } else {
+      ctx.moveTo(529, yPos);
+      ctx.lineTo(604, yPos);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.lineWidth = 5;
+      ctx.stroke();
+    }
+  }
+
+  // Immersion Depth Line (Standard 76 mm)
+  ctx.beginPath();
+  ctx.moveTo(200, 1820);
+  ctx.lineTo(824, 1820);
+  ctx.strokeStyle = "#F43F5E";
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.font = '700 32px ui-monospace, monospace';
+  ctx.fillStyle = "#FDA4AF";
+  ctx.fillText("▲ IMMERSION LINE (76 mm) ▲", 512, 1865);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  if (renderer && renderer.capabilities) {
+    texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  }
+  texture.needsUpdate = true;
+
+  graduationTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+function createBeakerLabelStrip(radius, height, angleOffset = 0, arcRad = 1.0, yMinFrac = 0.14, yMaxFrac = 0.83) {
+  const yMin = height * yMinFrac;
+  const yMax = height * yMaxFrac;
+  const rOff = radius + Math.max(0.003, radius * 0.008);
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let row = 0; row <= 2; row++) {
+    const v = row / 2;
+    const y = yMax - (yMax - yMin) * v;
+    for (let col = 0; col <= 48; col++) {
+      const u = col / 48;
+      const angle = angleOffset + (u - 0.5) * arcRad;
+      positions.push(Math.sin(angle) * rOff, y, Math.cos(angle) * rOff);
+      uvs.push(u, 1 - v);
+    }
+  }
+
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 48; col++) {
+      const a = row * 49 + col;
+      const b = (row + 1) * 49 + col;
+      const c = a + 1;
+      const d = b + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createFlaskLabelStrip(rBase, rNeck, hBase, hNeck, angleOffset = 0) {
+  const yMin = hBase;
+  const yMax = hNeck;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let row = 0; row <= 4; row++) {
+    const v = row / 4;
+    const y = yMax - (yMax - yMin) * v;
+    const tCone = (y - hBase) / (hNeck - hBase);
+    const rAtY = (rBase + tCone * (rNeck - rBase)) + Math.max(0.003, rBase * 0.008);
+
+    for (let col = 0; col <= 48; col++) {
+      const u = col / 48;
+      const angle = angleOffset + (u - 0.5) * 0.88;
+      positions.push(Math.sin(angle) * rAtY, y, Math.cos(angle) * rAtY);
+      uvs.push(u, 1 - v);
+    }
+  }
+
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 48; col++) {
+      const a = row * 49 + col;
+      const b = (row + 1) * 49 + col;
+      const c = a + 1;
+      const d = b + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createBeakerSpoutGeometry(radius, height, angleOffset = 0) {
+  const r = Math.max(0.001, Number(radius) || 0.001);
+  const h = Math.max(0.001, Number(height) || 0.001);
+  const w = r * 0.18;
+  const shape = new THREE.Shape();
+  shape.moveTo(-w * 0.78, r * 0.945);
+  shape.quadraticCurveTo(-w * 0.86, r * 0.995, -w * 0.48, r * 1.045);
+  shape.quadraticCurveTo(-w * 0.22, r * 1.09, 0, r * 1.12);
+  shape.quadraticCurveTo(w * 0.22, r * 1.09, w * 0.48, r * 1.045);
+  shape.quadraticCurveTo(w * 0.86, r * 0.995, w * 0.78, r * 0.945);
+  shape.quadraticCurveTo(0, r * 0.97, -w * 0.78, r * 0.945);
+
+  const geo = new THREE.ShapeGeometry(shape, 12);
+  const pos = geo.getAttribute("position");
+  const s = Math.sin(angleOffset);
+  const c = Math.cos(angleOffset);
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const yW = h * (0.98 - THREE.MathUtils.clamp((py - r * 0.945) / (r * 0.175), 0, 1) * 0.01);
+    pos.setXYZ(i, s * py + c * px, yW, c * py - s * px);
+  }
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createBeakerSpoutEdges(radius, height, angleOffset = 0) {
+  const r = Math.max(0.001, Number(radius) || 0.001);
+  const h = Math.max(0.001, Number(height) || 0.001);
+  const w = r * 0.18;
+  const s = Math.sin(angleOffset);
+  const c = Math.cos(angleOffset);
+  const tubeR = Math.max(0.0025, r * 0.008);
+  const mapPt = (x, y, z) => new THREE.Vector3(s * y + c * x, h * z, c * y - s * x);
+
+  return [-1, 1].map(side => {
+    const curve = new THREE.CatmullRomCurve3([
+      mapPt(side * w * 0.78, r * 0.95, 0.981),
+      mapPt(side * w * 0.72, r * 1.005, 0.978),
+      mapPt(side * w * 0.43, r * 1.065, 0.973),
+      mapPt(0, r * 1.12, 0.97)
+    ]);
+    const tube = new THREE.TubeGeometry(curve, 24, tubeR, 6, false);
+    tube.computeBoundingBox();
+    tube.computeBoundingSphere();
+    return tube;
+  });
+}
+
+function createBorosilicateGlassMaterials(radius = 0.4) {
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdff8f5,
+    metalness: 0.06,
+    roughness: 0.015,
+    ior: 1.474, // Borosilicate 3.3 Optical Index
+    reflectivity: 1.0,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    envMapIntensity: 2.8,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.012,
+    specularIntensity: 1.0,
+    specularColor: new THREE.Color(0xffffff)
+  });
+
+  // Zero-Lag Optical Schlick-Fresnel Glass Shader: crystal-clear center + gleaming aqua-white silhouette rims at 60–120 FPS!
+  glassMat.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <dithering_fragment>",
+      `#include <dithering_fragment>
+      vec3 gV = normalize(vViewPosition);
+      vec3 gN = normalize(vNormal);
+      float gFresnel = pow(1.0 - clamp(abs(dot(gN, gV)), 0.0, 1.0), 2.1);
+      gl_FragColor.rgb += mix(vec3(0.01, 0.04, 0.05), vec3(0.46, 0.84, 0.90), gFresnel) * 0.62;
+      gl_FragColor.a = clamp(mix(0.08, 0.78, gFresnel), 0.07, 0.86);`
+    );
+  };
+  glassMat.customProgramCacheKey = () => "boro_fresnel_glass_v1";
+
+  return { glassMat, edgeMat: glassMat };
+}
+
+function buildBeakerModelAssets(preset, camera, renderer) {
+  const cacheKey = `beaker_${preset.capacityMl}`;
+  if (modelAssetCache.has(cacheKey)) return modelAssetCache.get(cacheKey);
+
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+
+  // True Single-Layer Continuous Borosilicate 3.3 Griffin Beaker Shell (ZERO nested double-wall rings!)
+  const points = [
+    new THREE.Vector2(0, 0.005),
+    new THREE.Vector2(r * 0.84, 0.006),
+    new THREE.Vector2(r * 0.92, 0.011),
+    new THREE.Vector2(r * 0.975, h * 0.028),
+    new THREE.Vector2(r, h * 0.065),
+    new THREE.Vector2(r, h * 0.89),
+    new THREE.Vector2(r * 1.022, h * 0.948),
+    new THREE.Vector2(r * 1.040, h * 0.974),
+    new THREE.Vector2(r * 1.024, h * 0.992),
+    new THREE.Vector2(r * 0.988, h * 0.986)
+  ];
+
+  const glassGeo = new THREE.LatheGeometry(points, 72);
+  glassGeo.computeVertexNormals();
+
+  const { glassMat, edgeMat } = createBorosilicateGlassMaterials(r);
+
+  const camAngle = Math.atan2(camera.position.x, camera.position.z);
+  const texture = createBeakerGraduationTexture(preset, renderer);
+  const labelGeo = createBeakerLabelStrip(r, h, camAngle);
+  const spoutGeo = createBeakerSpoutGeometry(r, h, camAngle);
+
+  const assets = {
+    type: "beaker",
+    radius: r,
+    height: h,
+    glassGeometry: glassGeo,
+    glassMaterial: glassMat,
+    edgeMaterial: edgeMat,
+    labelGeometry: labelGeo,
+    labelMaterial: new THREE.MeshBasicMaterial({
+      map: texture,
+      color: 0xffffff,
+      transparent: true,
+      alphaTest: 0.025,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    }),
+    spoutGeometry: spoutGeo,
+    selectionGeometry: new THREE.RingGeometry(1, 1.14, 64)
+  };
+
+  modelAssetCache.set(cacheKey, assets);
+  return assets;
+}
+
+function buildFlaskModelAssets(preset, camera, renderer) {
+  const cacheKey = `flask_${preset.capacityMl}`;
+  if (modelAssetCache.has(cacheKey)) return modelAssetCache.get(cacheKey);
+
+  const rBase = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const rNeck = (preset.neckDiameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const hCone = h * 0.72;
+
+  // True Single-Layer Continuous Borosilicate 3.3 Erlenmeyer Conical Flask Shell (ZERO nested inner wall layers!)
+  const coneSlopeR = rNeck + (rBase - rNeck) * 0.14;
+  const points = [
+    new THREE.Vector2(0, 0.005),
+    new THREE.Vector2(rBase * 0.84, 0.006),
+    new THREE.Vector2(rBase * 0.94, 0.012),
+    new THREE.Vector2(rBase * 0.992, h * 0.036),
+    new THREE.Vector2(rBase, h * 0.072),
+    new THREE.Vector2(coneSlopeR, hCone - h * 0.055),
+    new THREE.Vector2(rNeck * 1.12, hCone - h * 0.008),
+    new THREE.Vector2(rNeck * 1.03, hCone + h * 0.035),
+    new THREE.Vector2(rNeck, h * 0.935),
+    new THREE.Vector2(rNeck * 1.11, h * 0.968),
+    new THREE.Vector2(rNeck * 1.155, h * 0.985),
+    new THREE.Vector2(rNeck * 1.115, h * 0.998),
+    new THREE.Vector2(rNeck * 1.02, h * 0.990)
+  ];
+
+  const glassGeo = new THREE.LatheGeometry(points, 72);
+  glassGeo.computeVertexNormals();
+
+  const { glassMat, edgeMat } = createBorosilicateGlassMaterials(rBase);
+
+  const camAngle = Math.atan2(camera.position.x, camera.position.z);
+  const texture = createFlaskGraduationTexture(preset, renderer);
+  const labelGeo = createFlaskLabelStrip(rBase, rNeck * 1.14, h * 0.14, hCone, camAngle);
+
+  const assets = {
+    type: "flask",
+    radius: rBase,
+    neckRadius: rNeck,
+    height: h,
+    glassGeometry: glassGeo,
+    glassMaterial: glassMat,
+    edgeMaterial: edgeMat,
+    labelGeometry: labelGeo,
+    labelMaterial: new THREE.MeshBasicMaterial({
+      map: texture,
+      color: 0xffffff,
+      transparent: true,
+      alphaTest: 0.025,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    }),
+    selectionGeometry: new THREE.RingGeometry(1, 1.14, 64)
+  };
+
+  modelAssetCache.set(cacheKey, assets);
+  return assets;
+}
+
+function createTestTubeGraduationTexture(preset, renderer) {
+  const cacheKey = `testtube_grad_${preset.capacityMl}`;
+  if (graduationTextureCache.has(cacheKey)) {
+    return graduationTextureCache.get(cacheKey);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 2048;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.textBaseline = "middle";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.shadowColor = "rgba(3, 11, 10, 0.98)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetX = 2;
+  ctx.shadowOffsetY = 2;
+
+  const cap = preset.capacityMl;
+  const fontSize = Math.round(cap >= 100 ? 132 : 148);
+
+  for (let e = 1; e <= 10; e++) {
+    const yPos = 240 + ((10 - e) / 10) * 1520;
+    const isMajor = e % 2 === 0 || e === 10;
+    const lineEnd = isMajor ? 896 : 750;
+    const lineStart = 434;
+
+    ctx.beginPath();
+    ctx.moveTo(lineStart, yPos);
+    ctx.lineTo(lineEnd, yPos);
+    ctx.strokeStyle = isMajor ? "#38BDF8" : "#FFFFFF";
+    ctx.lineWidth = isMajor ? 28 : 15;
+    ctx.stroke();
+
+    if (isMajor) {
+      const rawVal = (cap * e) / 10;
+      const textVal = rawVal % 1 === 0 ? String(rawVal) : rawVal.toFixed(1);
+      ctx.textAlign = "right";
+      ctx.font = `900 ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.lineWidth = 22;
+      ctx.strokeStyle = "rgba(2, 8, 16, 0.99)";
+      ctx.strokeText(textVal, 398, yPos);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(textVal, 398, yPos);
+    }
+  }
+
+  ctx.textAlign = "right";
+  ctx.font = '900 94px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.lineWidth = 20;
+  ctx.strokeStyle = "rgba(2, 8, 16, 0.99)";
+  ctx.strokeText(preset.label.toUpperCase(), 896, 1915);
+  ctx.fillStyle = "#FBBF24";
+  ctx.fillText(preset.label.toUpperCase(), 896, 1915);
+  ctx.shadowBlur = 0;
+
+  ctx.textAlign = "left";
+  ctx.font = '900 48px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = "#38BDF8";
+  ctx.fillText("VOLTA LAB", 120, 1898);
+
+  ctx.font = '700 32px ui-monospace, Consolas, monospace';
+  ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+  ctx.fillText("ISO 4142", 120, 1944);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  if (renderer && renderer.capabilities) {
+    texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  }
+  texture.needsUpdate = true;
+
+  graduationTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+function buildTestTubeModelAssets(preset, camera, renderer) {
+  const cacheKey = `testtube_${preset.capacityMl}`;
+  if (modelAssetCache.has(cacheKey)) return modelAssetCache.get(cacheKey);
+
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const footElevation = Math.max(0.025, r * 0.16);
+  const hemiR = r;
+
+  // Single-Wall Hemispherical U-Bottom Borosilicate 3.3 Test Tube Shell + Rolled Lip
+  const points = [];
+  const hemiSteps = 10;
+  for (let i = 0; i <= hemiSteps; i++) {
+    const theta = (i / hemiSteps) * (Math.PI / 2); // 0 (bottom pole) -> PI/2 (equator)
+    const px = Math.sin(theta) * hemiR;
+    const py = footElevation + hemiR * (1 - Math.cos(theta));
+    points.push(new THREE.Vector2(px, py));
+  }
+  points.push(
+    new THREE.Vector2(r, h * 0.91),
+    new THREE.Vector2(r * 1.12, h * 0.962),
+    new THREE.Vector2(r * 1.18, h * 0.984),
+    new THREE.Vector2(r * 1.13, h * 0.998),
+    new THREE.Vector2(r * 1.03, h * 0.990)
+  );
+
+  const glassGeo = new THREE.LatheGeometry(points, 64);
+  glassGeo.computeVertexNormals();
+
+  const { glassMat, edgeMat } = createBorosilicateGlassMaterials(r);
+  const camAngle = Math.atan2(camera.position.x, camera.position.z);
+  const texture = createTestTubeGraduationTexture(preset, renderer);
+  const minTubeLabelFrac = Math.min(0.32, Math.max(0.16, (footElevation + r * 1.02) / Math.max(0.1, h)));
+  const labelGeo = createBeakerLabelStrip(r, h, camAngle, 1.38, minTubeLabelFrac, 0.82);
+
+  // Compact brushed titanium pedestal holder collar (anchors round-bottom tube stably on bench/burner)
+  const collarR = Math.max(r * 1.56, r + 0.075);
+  const holderPts = [
+    new THREE.Vector2(0, 0.004),
+    new THREE.Vector2(collarR, 0.004),
+    new THREE.Vector2(collarR, footElevation * 0.9),
+    new THREE.Vector2(collarR * 0.92, footElevation * 1.15 + r * 0.35),
+    new THREE.Vector2(r * 1.08, footElevation + r * 0.65),
+    new THREE.Vector2(r * 1.01, footElevation + r * 0.55),
+    new THREE.Vector2(r * 0.98, footElevation * 0.65),
+    new THREE.Vector2(0, footElevation * 0.45)
+  ];
+  const holderGeo = new THREE.LatheGeometry(holderPts, 48);
+  holderGeo.computeVertexNormals();
+
+  const holderMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    metalness: 0.78,
+    roughness: 0.28
+  });
+
+  const assets = {
+    type: "testtube",
+    radius: r,
+    standRadius: collarR,
+    height: h,
+    glassGeometry: glassGeo,
+    glassMaterial: glassMat,
+    edgeMaterial: edgeMat,
+    holderGeometry: holderGeo,
+    holderMaterial: holderMat,
+    labelGeometry: labelGeo,
+    labelMaterial: new THREE.MeshBasicMaterial({
+      map: texture,
+      color: 0xffffff,
+      transparent: true,
+      alphaTest: 0.025,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    }),
+    selectionGeometry: new THREE.RingGeometry(1, 1.14, 64)
+  };
+
+  modelAssetCache.set(cacheKey, assets);
+  return assets;
+}
+
+function createRoundFlaskGraduationTexture(preset, renderer) {
+  const cacheKey = `roundflask_grad_${preset.capacityMl}`;
+  if (graduationTextureCache.has(cacheKey)) {
+    return graduationTextureCache.get(cacheKey);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 2048;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.textBaseline = "middle";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.shadowColor = "rgba(3, 11, 10, 0.98)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetX = 2;
+  ctx.shadowOffsetY = 2;
+
+  const cap = preset.capacityMl;
+  const logFactor = Math.max(0, Math.min(1, Math.log2(cap / 10) / 10));
+  const fontSize = Math.round((66 - logFactor * 16) * 2);
+
+  // 10 Exact Calibrated Graduation Ticks across spherical bulb (10% to 100%)
+  for (let e = 1; e <= 10; e++) {
+    const yPos = 240 + ((10 - e) / 10) * 1500;
+    const isMajor = e % 2 === 0 || e === 10;
+    const lineEnd = isMajor ? 876 : 720;
+    const lineStart = 444;
+
+    ctx.beginPath();
+    ctx.moveTo(lineStart, yPos);
+    ctx.lineTo(lineEnd, yPos);
+    ctx.strokeStyle = isMajor ? "#C084FC" : "#FFFFFF";
+    ctx.lineWidth = isMajor ? 20 : 12;
+    ctx.stroke();
+
+    if (isMajor) {
+      const rawVal = (cap * e) / 10;
+      let textVal;
+      if (rawVal >= 1000 && rawVal % 1000 === 0) {
+        textVal = `${rawVal / 1000}L`;
+      } else if (cap <= 0.5) {
+        textVal = rawVal.toFixed(2);
+      } else if (cap <= 2) {
+        textVal = rawVal % 1 === 0 ? rawVal.toFixed(0) : rawVal.toFixed(1);
+      } else if (rawVal % 1 === 0) {
+        textVal = String(rawVal);
+      } else {
+        textVal = rawVal.toFixed(1);
+      }
+
+      ctx.textAlign = "right";
+      ctx.font = `800 ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.lineWidth = 16;
+      ctx.strokeStyle = "rgba(2, 8, 16, 0.98)";
+      ctx.strokeText(textVal, 404, yPos);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(textVal, 404, yPos);
+    }
+  }
+
+  // Bottom capacity readout in Solar Amber
+  ctx.textAlign = "right";
+  ctx.font = '800 78px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = "rgba(2, 8, 16, 0.98)";
+  ctx.strokeText(preset.label.toUpperCase(), 876, 1900);
+  ctx.fillStyle = "#FBBF24";
+  ctx.fillText(preset.label.toUpperCase(), 876, 1900);
+  ctx.shadowBlur = 0;
+
+  ctx.textAlign = "right";
+  ctx.font = '800 50px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = "#C084FC";
+  ctx.fillText("VOLTA LAB", 876, 118);
+
+  ctx.font = '600 34px ui-monospace, Consolas, monospace';
+  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.fillText("DIN 12347 · ROUND", 876, 166);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  if (renderer && renderer.capabilities) {
+    texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  }
+  texture.needsUpdate = true;
+
+  graduationTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+function createRoundFlaskLabelStrip(rSphere, cy, yMin, yMax, angleOffset = 0) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const rows = 8;
+  const cols = 48;
+  const radialOffset = Math.max(0.003, rSphere * 0.012);
+
+  for (let row = 0; row <= rows; row++) {
+    const v = row / rows;
+    const y = yMax - (yMax - yMin) * v;
+    const dy = y - cy;
+    const rAtY = Math.sqrt(Math.max(0.0001, rSphere * rSphere - dy * dy)) + radialOffset;
+
+    for (let col = 0; col <= cols; col++) {
+      const u = col / cols;
+      const angle = angleOffset + (u - 0.5) * 0.92;
+      positions.push(Math.sin(angle) * rAtY, y, Math.cos(angle) * rAtY);
+      uvs.push(u, 1 - v);
+    }
+  }
+
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const a = row * (cols + 1) + col;
+      const b = (row + 1) * (cols + 1) + col;
+      const c = a + 1;
+      const d = b + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function buildRoundFlaskModelAssets(preset, camera, renderer) {
+  const cacheKey = `roundflask_${preset.capacityMl}`;
+  if (modelAssetCache.has(cacheKey)) return modelAssetCache.get(cacheKey);
+
+  const rSphere = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const rNeck = Math.min(rSphere * 0.58, (preset.neckDiameterMm / 2) * SCALE_FACTOR);
+  const h = Math.max(preset.heightMm * SCALE_FACTOR, rSphere * 2.25);
+
+  const footElevation = Math.max(0.016, rSphere * 0.14);
+  const cy = footElevation + rSphere;
+
+  // Spherical bottom pole -> upper shoulder where sphere meets neck fillet
+  const shoulderTargetR = Math.min(rSphere * 0.88, rNeck * 1.24);
+  const thetaMax = Math.acos(THREE.MathUtils.clamp(shoulderTargetR / rSphere, 0.25, 0.85));
+  const points = [];
+  const sphereSteps = 20;
+  for (let i = 0; i <= sphereSteps; i++) {
+    const t = i / sphereSteps;
+    const phi = -Math.PI / 2 + t * (Math.PI / 2 + thetaMax);
+    const px = Math.cos(phi) * rSphere;
+    const py = cy + Math.sin(phi) * rSphere;
+    points.push(new THREE.Vector2(Math.max(0, px), py));
+  }
+
+  const shoulderY = cy + Math.sin(thetaMax) * rSphere;
+  const neckStartY = Math.min(h * 0.84, Math.max(shoulderY + rSphere * 0.18, cy + rSphere * 1.06));
+  points.push(
+    new THREE.Vector2(rNeck * 1.08, (shoulderY + neckStartY) * 0.52),
+    new THREE.Vector2(rNeck, neckStartY),
+    new THREE.Vector2(rNeck, h * 0.935),
+    new THREE.Vector2(rNeck * 1.12, h * 0.968),
+    new THREE.Vector2(rNeck * 1.17, h * 0.985),
+    new THREE.Vector2(rNeck * 1.12, h * 0.998),
+    new THREE.Vector2(rNeck * 1.02, h * 0.990)
+  );
+
+  const glassGeo = new THREE.LatheGeometry(points, 72);
+  glassGeo.computeVertexNormals();
+
+  const { glassMat, edgeMat } = createBorosilicateGlassMaterials(rSphere);
+  const camAngle = Math.atan2(camera.position.x, camera.position.z);
+  const texture = createRoundFlaskGraduationTexture(preset, renderer);
+
+  // Curved graduation strip hugging the spherical body from 15% up to shoulder
+  const labelYMin = cy - rSphere * 0.72;
+  const labelYMax = cy + rSphere * 0.70;
+  const labelGeo = createRoundFlaskLabelStrip(rSphere, cy, labelYMin, labelYMax, camAngle);
+
+  // Compact brushed-titanium stabilizing cork/bench ring so round-bottom flask sits upright on bench & burner grate
+  const ringOuterR = Math.max(rSphere * 0.64, rNeck * 1.15);
+  const ringInnerR = Math.max(ringOuterR * 0.68, rSphere * 0.42);
+  const contactY = cy - Math.sqrt(Math.max(0.0001, rSphere * rSphere - ringInnerR * ringInnerR));
+  const holderPts = [
+    new THREE.Vector2(ringInnerR * 0.95, 0.004),
+    new THREE.Vector2(ringOuterR, 0.004),
+    new THREE.Vector2(ringOuterR * 1.03, Math.max(0.020, contactY * 0.55)),
+    new THREE.Vector2(ringOuterR * 0.96, contactY + rSphere * 0.09),
+    new THREE.Vector2(ringInnerR * 1.04, contactY + rSphere * 0.08),
+    new THREE.Vector2(ringInnerR * 0.96, Math.max(0.012, contactY * 0.45)),
+    new THREE.Vector2(ringInnerR * 0.95, 0.004)
+  ];
+  const holderGeo = new THREE.LatheGeometry(holderPts, 48);
+  holderGeo.computeVertexNormals();
+
+  const holderMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    metalness: 0.78,
+    roughness: 0.28
+  });
+
+  const assets = {
+    type: "roundflask",
+    radius: rSphere,
+    standRadius: Math.max(rSphere, ringOuterR),
+    neckRadius: rNeck,
+    footElevation,
+    height: h,
+    glassGeometry: glassGeo,
+    glassMaterial: glassMat,
+    edgeMaterial: edgeMat,
+    holderGeometry: holderGeo,
+    holderMaterial: holderMat,
+    labelGeometry: labelGeo,
+    labelMaterial: new THREE.MeshBasicMaterial({
+      map: texture,
+      color: 0xffffff,
+      transparent: true,
+      alphaTest: 0.025,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    }),
+    selectionGeometry: new THREE.RingGeometry(1, 1.14, 64)
+  };
+
+  modelAssetCache.set(cacheKey, assets);
+  return assets;
+}
+
+// --- LIQUID SIMULATION & CAPILLARY CONCAVE MENISCUS GEOMETRY ---
+function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
+  const isFlask = preset.type === "flask";
+  const isRoundFlask = preset.type === "roundflask";
+  const isTestTube = preset.type === "testtube";
+  const rBase = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const fillRatio = Math.max(0, Math.min(1.0, volumeMl / preset.capacityMl));
+
+  const liquidMat = existingMaterial || new THREE.MeshPhysicalMaterial({
+    color: colorHex,
+    roughness: 0.02,
+    ior: 1.333, // Pure Aqueous Chemistry Refractive Index
+    reflectivity: 0.98,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.012,
+    specularIntensity: 1.0,
+    specularColor: new THREE.Color(0xffffff),
+    envMapIntensity: 2.5,
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+
+  if (existingMaterial) {
+    existingMaterial.color.set(colorHex);
+    if (existingMaterial.attenuationColor) {
+      existingMaterial.attenuationColor.set(colorHex);
+    }
+  }
+
+  const liquidGroup = new THREE.Group();
+  liquidGroup.name = "ApparatusLiquidGroup";
+
+  if (isRoundFlask) {
+    // Round-Bottom Flask Spherical Segment Liquid + Concave Capillary Meniscus
+    const rLiq = rBase * 0.94;
+    const footElevation = Math.max(0.016, rBase * 0.14);
+    const cy = footElevation + rBase;
+    const yBottom = cy - rLiq;
+    const yFull = cy + rBase * 0.70;
+    const curY = yBottom + Math.max(0.003, (yFull - yBottom) * fillRatio);
+    const sinTop = THREE.MathUtils.clamp((curY - cy) / rLiq, -0.96, 0.88);
+    const thetaTop = Math.asin(sinTop);
+    const rTop = Math.max(0.008, Math.cos(thetaTop) * rLiq);
+    const topY = cy + Math.sin(thetaTop) * rLiq;
+    const meniscusRise = Math.min((topY - yBottom) * 0.35, Math.max(0.003, rTop * 0.075));
+
+    const liqPoints = [];
+    const steps = 14;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const phi = -Math.PI / 2 + t * (thetaTop + Math.PI / 2);
+      liqPoints.push(new THREE.Vector2(Math.max(0, Math.cos(phi) * rLiq), cy + Math.sin(phi) * rLiq));
+    }
+    liqPoints.push(
+      new THREE.Vector2(rTop, topY + meniscusRise),
+      new THREE.Vector2(rTop * 0.88, topY + meniscusRise * 0.35),
+      new THREE.Vector2(rTop * 0.65, topY + meniscusRise * 0.06),
+      new THREE.Vector2(0, topY)
+    );
+    const geo = new THREE.LatheGeometry(liqPoints, 64);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, liquidMat);
+    mesh.renderOrder = 2.5;
+    liquidGroup.add(mesh);
+  } else if (isTestTube) {
+    // Test Tube Liquid with Hemispherical U-Bottom + Concave Meniscus
+    const rLiq = rBase * 0.92;
+    const footElevation = Math.max(0.025, rBase * 0.16);
+    const baseLiqY = footElevation + rBase * 0.04;
+    const fullLiqH = (h * 0.82) - baseLiqY;
+    const curH = Math.max(0.002, fullLiqH * fillRatio);
+    const topY = baseLiqY + curH;
+    const meniscusRise = Math.min(curH * 0.35, Math.max(0.003, rLiq * 0.11));
+
+    const liqPoints = [];
+    const capH = Math.min(curH, rLiq);
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8;
+      const theta = t * (Math.PI / 2);
+      const px = Math.sin(theta) * rLiq * Math.min(1, curH / Math.max(0.004, rLiq));
+      const py = baseLiqY + capH * (1 - Math.cos(theta));
+      liqPoints.push(new THREE.Vector2(px, py));
+    }
+    if (curH > capH + 0.001) {
+      liqPoints.push(new THREE.Vector2(rLiq, topY + meniscusRise));
+    } else {
+      liqPoints[liqPoints.length - 1] = new THREE.Vector2(rLiq, topY + meniscusRise);
+    }
+    liqPoints.push(
+      new THREE.Vector2(rLiq * 0.85, topY + meniscusRise * 0.35),
+      new THREE.Vector2(rLiq * 0.62, topY + meniscusRise * 0.06),
+      new THREE.Vector2(0, topY)
+    );
+    const geo = new THREE.LatheGeometry(liqPoints, 48);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, liquidMat);
+    mesh.renderOrder = 2.5;
+    liquidGroup.add(mesh);
+  } else if (!isFlask) {
+    // Beaker Liquid with real concave capillary meniscus
+    const rLiq = rBase * 0.94;
+    const baseLiqY = h * 0.062;
+    const fullLiqH = (h * 0.76) - baseLiqY;
+    const curH = Math.max(0.002, fullLiqH * fillRatio);
+    const topY = baseLiqY + curH;
+    const meniscusRise = Math.min(curH * 0.35, Math.max(0.004, rLiq * 0.065));
+
+    const liqPoints = [
+      new THREE.Vector2(0, baseLiqY),
+      new THREE.Vector2(rLiq * 0.95, baseLiqY),
+      new THREE.Vector2(rLiq, baseLiqY + Math.min(curH * 0.2, 0.01)),
+      new THREE.Vector2(rLiq, topY + meniscusRise),
+      new THREE.Vector2(rLiq * 0.92, topY + meniscusRise * 0.35),
+      new THREE.Vector2(rLiq * 0.72, topY + meniscusRise * 0.06),
+      new THREE.Vector2(0, topY)
+    ];
+    const geo = new THREE.LatheGeometry(liqPoints, 64);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, liquidMat);
+    mesh.renderOrder = 2.5;
+    liquidGroup.add(mesh);
+  } else {
+    // Conical Flask Liquid with tapered wall fit & concave capillary meniscus
+    const baseLiqY = h * 0.052;
+    const maxConeH = (h * 0.68) - baseLiqY;
+    const curH = Math.max(0.002, maxConeH * fillRatio);
+    const rBottom = rBase * 0.91;
+    const rTop = Math.max(0.01, rBottom * (1 - (curH / (h * 0.72)) * 0.62));
+    const topY = baseLiqY + curH;
+    const meniscusRise = Math.min(curH * 0.35, Math.max(0.004, rTop * 0.075));
+
+    const liqPoints = [
+      new THREE.Vector2(0, baseLiqY),
+      new THREE.Vector2(rBottom * 0.94, baseLiqY),
+      new THREE.Vector2(rBottom, baseLiqY + Math.min(curH * 0.2, 0.01)),
+      new THREE.Vector2(rTop, topY + meniscusRise),
+      new THREE.Vector2(rTop * 0.90, topY + meniscusRise * 0.35),
+      new THREE.Vector2(rTop * 0.68, topY + meniscusRise * 0.06),
+      new THREE.Vector2(0, topY)
+    ];
+    const geo = new THREE.LatheGeometry(liqPoints, 64);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, liquidMat);
+    mesh.renderOrder = 2.5;
+    liquidGroup.add(mesh);
+  }
+
+  liquidGroup.visible = volumeMl > 0;
+  return { group: liquidGroup, material: liquidMat };
+}
+
+// --- REAL-WORLD IRON BENCH IMPACT ACOUSTICS (Procedural Web Audio, Zero UI Clutter) ---
+let labAudioCtx = null;
+let lastLabClinkAt = 0;
+let isSceneBooted = false;
+
+function playLabImpactSound(kind = "glass_metal") {
+  if (!isSceneBooted || typeof window === "undefined") return;
+  const nowPerf = performance.now();
+  if (kind === "collide_clink" && nowPerf - lastLabClinkAt < 180) return;
+  if (kind === "collide_clink") lastLabClinkAt = nowPerf;
+
+  try {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    if (!labAudioCtx) labAudioCtx = new AudioCtor();
+    if (labAudioCtx.state === "suspended") {
+      labAudioCtx.resume().catch(() => {});
+    }
+
+    const t = labAudioCtx.currentTime;
+    const master = labAudioCtx.createGain();
+    master.connect(labAudioCtx.destination);
+
+    if (kind === "metal_metal") {
+      // Heavy forged-iron / metal contact thud + metallic resonance
+      const lowOsc = labAudioCtx.createOscillator();
+      const lowGain = labAudioCtx.createGain();
+      lowOsc.type = "triangle";
+      lowOsc.frequency.setValueAtTime(125, t);
+      lowOsc.frequency.exponentialRampToValueAtTime(58, t + 0.14);
+      lowGain.gain.setValueAtTime(0.16, t);
+      lowGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      lowOsc.connect(lowGain).connect(master);
+      lowOsc.start(t);
+      lowOsc.stop(t + 0.17);
+
+      const ringOsc = labAudioCtx.createOscillator();
+      const ringGain = labAudioCtx.createGain();
+      ringOsc.type = "sine";
+      ringOsc.frequency.setValueAtTime(615, t);
+      ringOsc.frequency.exponentialRampToValueAtTime(570, t + 0.15);
+      ringGain.gain.setValueAtTime(0.055, t);
+      ringGain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+      ringOsc.connect(ringGain).connect(master);
+      ringOsc.start(t);
+      ringOsc.stop(t + 0.16);
+    } else if (kind === "collide_clink") {
+      // Crisp matter/glass bump clink
+      const osc1 = labAudioCtx.createOscillator();
+      const g1 = labAudioCtx.createGain();
+      osc1.type = "sine";
+      osc1.frequency.setValueAtTime(1780, t);
+      osc1.frequency.exponentialRampToValueAtTime(1590, t + 0.09);
+      g1.gain.setValueAtTime(0.06, t);
+      g1.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+      osc1.connect(g1).connect(master);
+      osc1.start(t);
+      osc1.stop(t + 0.10);
+
+      const thud = labAudioCtx.createOscillator();
+      const gt = labAudioCtx.createGain();
+      thud.type = "triangle";
+      thud.frequency.setValueAtTime(280, t);
+      thud.frequency.exponentialRampToValueAtTime(140, t + 0.05);
+      gt.gain.setValueAtTime(0.04, t);
+      gt.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      thud.connect(gt).connect(master);
+      thud.start(t);
+      thud.stop(t + 0.06);
+    } else if (kind === "tool_metal") {
+      // Light probe/dropper tap on metal or glass
+      const tap = labAudioCtx.createOscillator();
+      const gt = labAudioCtx.createGain();
+      tap.type = "sine";
+      tap.frequency.setValueAtTime(2280, t);
+      tap.frequency.exponentialRampToValueAtTime(1920, t + 0.07);
+      gt.gain.setValueAtTime(0.06, t);
+      gt.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+      tap.connect(gt).connect(master);
+      tap.start(t);
+      tap.stop(t + 0.08);
+    } else {
+      // "glass_metal": Borosilicate glassware landing cleanly onto Iron lab surface
+      const chime1 = labAudioCtx.createOscillator();
+      const g1 = labAudioCtx.createGain();
+      chime1.type = "sine";
+      chime1.frequency.setValueAtTime(1940, t);
+      chime1.frequency.exponentialRampToValueAtTime(1820, t + 0.12);
+      g1.gain.setValueAtTime(0.08, t);
+      g1.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+      chime1.connect(g1).connect(master);
+      chime1.start(t);
+      chime1.stop(t + 0.135);
+
+      const chime2 = labAudioCtx.createOscillator();
+      const g2 = labAudioCtx.createGain();
+      chime2.type = "sine";
+      chime2.frequency.setValueAtTime(3180, t);
+      g2.gain.setValueAtTime(0.045, t);
+      g2.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      chime2.connect(g2).connect(master);
+      chime2.start(t);
+      chime2.stop(t + 0.095);
+
+      const ironBase = labAudioCtx.createOscillator();
+      const gBase = labAudioCtx.createGain();
+      ironBase.type = "triangle";
+      ironBase.frequency.setValueAtTime(155, t);
+      ironBase.frequency.exponentialRampToValueAtTime(82, t + 0.08);
+      gBase.gain.setValueAtTime(0.09, t);
+      gBase.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+      ironBase.connect(gBase).connect(master);
+      ironBase.start(t);
+      ironBase.stop(t + 0.09);
+    }
+  } catch {}
+}
+
+// ── Glass Shatter Sound (3-oscillator burst — brittle borosilicate fracture) ──
+function playGlassShatterSound() {
+  if (!isSceneBooted || typeof window === "undefined") return;
+  try {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    if (!labAudioCtx) labAudioCtx = new AudioCtor();
+    if (labAudioCtx.state === "suspended") labAudioCtx.resume().catch(() => {});
+    const t = labAudioCtx.currentTime;
+    const master = labAudioCtx.createGain();
+    master.gain.setValueAtTime(0.22, t);
+    master.connect(labAudioCtx.destination);
+
+    // High crack: 3200 → 800 Hz, 0.18 s
+    const osc1 = labAudioCtx.createOscillator();
+    const g1   = labAudioCtx.createGain();
+    osc1.type = "sawtooth";
+    osc1.frequency.setValueAtTime(3200, t);
+    osc1.frequency.exponentialRampToValueAtTime(800, t + 0.18);
+    g1.gain.setValueAtTime(0.6, t);
+    g1.gain.exponentialRampToValueAtTime(0.001, t + 0.20);
+    osc1.connect(g1).connect(master);
+    osc1.start(t); osc1.stop(t + 0.21);
+
+    // Mid crunch: 1400 → 600 Hz, 0.12 s
+    const osc2 = labAudioCtx.createOscillator();
+    const g2   = labAudioCtx.createGain();
+    osc2.type = "square";
+    osc2.frequency.setValueAtTime(1400, t + 0.01);
+    osc2.frequency.exponentialRampToValueAtTime(600, t + 0.13);
+    g2.gain.setValueAtTime(0.45, t + 0.01);
+    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    osc2.connect(g2).connect(master);
+    osc2.start(t + 0.01); osc2.stop(t + 0.15);
+
+    // Low thud: 180 → 60 Hz, 0.08 s
+    const osc3 = labAudioCtx.createOscillator();
+    const g3   = labAudioCtx.createGain();
+    osc3.type = "triangle";
+    osc3.frequency.setValueAtTime(180, t + 0.02);
+    osc3.frequency.exponentialRampToValueAtTime(60, t + 0.10);
+    g3.gain.setValueAtTime(0.5, t + 0.02);
+    g3.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc3.connect(g3).connect(master);
+    osc3.start(t + 0.02); osc3.stop(t + 0.12);
+  } catch {}
+}
+
+// ── Spawn persistent borosilicate glass shard meshes on the bench ──
+const MAX_ACTIVE_SHARDS = 36;
+function spawnGlassShards(position, capacityMl) {
+  if (!scene) return;
+  const count = Math.min(16, 6 + Math.floor(capacityMl / 400));
+  const shardColor = 0xd0eaf5; // Pale borosilicate blue-clear
+  while (activeShards.length + count > MAX_ACTIVE_SHARDS && activeShards.length > 0) {
+    const oldest = activeShards.shift();
+    scene.remove(oldest);
+    oldest.geometry?.dispose();
+    oldest.material?.dispose();
+  }
+  for (let i = 0; i < count; i++) {
+    const size = 0.015 + Math.random() * 0.065;
+    const geo  = Math.random() > 0.5
+      ? new THREE.TetrahedronGeometry(size, 0)
+      : new THREE.OctahedronGeometry(size, 0);
+    const mat = new THREE.MeshStandardMaterial({
+      color: shardColor,
+      roughness: 0.08,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.68 + Math.random() * 0.28,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    // Scatter within a ~0.4 world-unit radius of vessel centre, flat on bench
+    const angle  = Math.random() * Math.PI * 2;
+    const radius = 0.04 + Math.random() * 0.40;
+    mesh.position.set(
+      position.x + Math.cos(angle) * radius,
+      0.001 + Math.random() * 0.012, // resting on bench
+      position.z + Math.sin(angle) * radius
+    );
+    mesh.rotation.set(
+      (Math.random() - 0.5) * 0.6,
+      Math.random() * Math.PI * 2,
+      (Math.random() - 0.5) * 0.6
+    );
+    mesh.castShadow = false;
+    mesh.renderOrder = 1;
+    scene.add(mesh);
+    activeShards.push(mesh);
+  }
+}
+
+// ── Clear all glass shard meshes from the scene ──
+function clearGlassShards() {
+  for (const mesh of activeShards) {
+    scene?.remove(mesh);
+    mesh.geometry?.dispose();
+    mesh.material?.dispose();
+  }
+  activeShards.length = 0;
+  markShadowMapDirty();
+}
+
+// ── Shatter a vessel: sound + shards + remove from scene ──
+function shatterVessel(item, reason = "overheat") {
+  if (!item || item.deleted || item.shattered) return;
+  item.shattered = true;
+
+  const name    = getApparatusDisplayName(item);
+  const tLim    = GLASS_THERMAL_LIMITS[item.type];
+  const pos     = item.group?.position ? item.group.position.clone() : new THREE.Vector3(0, 0, 0);
+  const capMl   = item.capacityMl || 250;
+
+  playGlassShatterSound();
+  spawnGlassShards(pos, capMl);
+  removeToRecycleBin(item.id, { skipAutoFrame: true }); // keep user's current camera/zoom uninterrupted
+
+  let msg;
+  if (reason === "overheat") {
+    msg = `💥 ${name} SHATTERED — thermal limit exceeded! (>${tLim?.burstC ?? "?"}°C)`;
+  } else if (reason === "cryo") {
+    msg = `💥 ${name} SHATTERED — cryogenic thermal shock! (<${tLim?.minC ?? "?"}°C)`;
+  } else {
+    msg = `💥 ${name} SHATTERED — sudden temperature shock! (ΔT > ${tLim?.shockDeltaC ?? 160}°C)`;
+  }
+  showToast(msg, 4200);
+  syncBurnerControlRoomUI();
+}
+
+// --- ELECTRIC BURNER THERMAL HELPERS & 3D MODEL (Ported from Electric-burner) ---
+function computeBurnerPowerW(burnerItem) {
+  if (!burnerItem?.burnerState) return 0;
+  const b = burnerItem.burnerState;
+  const spec = getBurnerFlameSpecById(b.fuelSpecId);
+  if (spec.isCombustible === false || (spec.flameTempC ?? 0) <= 0) return 0;
+  if (!b.lit || b.intensity <= 0 || b.fuelValve <= 0) return 0;
+  const maxW = Number(burnerItem.preset?.capacityMl) || 1200;
+  const fuelFactor = Math.max(0, Math.min(1, b.fuelValve / 100));
+  const intensityFactor = Math.max(0, Math.min(1, b.intensity / 100));
+  return maxW * intensityFactor * (0.25 + 0.75 * fuelFactor) * (spec.heatMult ?? 1.0);
+}
+
+function computeBurnerCouplingEff(b) {
+  const air = Math.max(0, Math.min(1, (b?.airValve ?? 70) / 100));
+  return BURNER_THERMAL_MODEL.minEfficiency +
+    air * (BURNER_THERMAL_MODEL.maxEfficiency - BURNER_THERMAL_MODEL.minEfficiency);
+}
+
+function computeBurnerFlameTempC(burnerItem) {
+  if (!burnerItem?.burnerState) return BURNER_THERMAL_MODEL.ambientC;
+  const spec = getBurnerFlameSpecById(burnerItem.burnerState.fuelSpecId);
+  if (spec.isCombustible === false || (spec.flameTempC ?? 0) <= 0) {
+    return BURNER_THERMAL_MODEL.ambientC;
+  }
+  const powerW = computeBurnerPowerW(burnerItem);
+  if (powerW <= 0) return BURNER_THERMAL_MODEL.ambientC;
+  const maxW = Number(burnerItem.preset?.capacityMl) || 1200;
+  const powerRatio = Math.max(0, Math.min(1, powerW / (maxW * (spec.heatMult || 1.0))));
+  const airNorm = Math.max(0, Math.min(1, (burnerItem.burnerState.airValve ?? 70) / 92));
+  const maxTarget = spec.flameTempC;
+  const thermalFrac = Math.min(1, (0.20 + 0.80 * powerRatio) * (0.85 + 0.15 * airNorm));
+  return Math.min(
+    maxTarget,
+    BURNER_THERMAL_MODEL.ambientC + (maxTarget - BURNER_THERMAL_MODEL.ambientC) * thermalFrac
+  );
+}
+
+function getActiveBurners() {
+  const res = [];
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "burner" && !it.deleted) res.push(it);
+  }
+  return res;
+}
+
+function getPrimaryBurner() {
+  if (selectedApparatusId) {
+    const sel = activeApparatusMap.get(selectedApparatusId);
+    if (sel?.type === "burner" && !sel.deleted) return sel;
+  }
+  let last = null;
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "burner" && !it.deleted) last = it;
+  }
+  return last;
+}
+
+function getActiveScales() {
+  const res = [];
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "scale" && !it.deleted) res.push(it);
+  }
+  return res;
+}
+
+function getPrimaryScale() {
+  if (selectedApparatusId) {
+    const sel = activeApparatusMap.get(selectedApparatusId);
+    if (sel && sel.type === "scale" && !sel.deleted) return sel;
+  }
+  let last = null;
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "scale" && !it.deleted) last = it;
+  }
+  return last;
+}
+
+function getVesselMountedOnScale(scaleId) {
+  for (const it of activeApparatusMap.values()) {
+    if (it.type !== "burner" && it.type !== "scale" && !it.deleted && it.mountedOnScaleId === scaleId) return it;
+  }
+  return null;
+}
+
+function findAvailableScaleAt(x, z, excludeVesselId = null, candidateRadius = 0.42) {
+  let closest = null;
+  let minDist = Infinity;
+  for (const sc of getActiveScales()) {
+    const occupiedBy = getVesselMountedOnScale(sc.id);
+    if (occupiedBy && occupiedBy.id !== excludeVesselId) continue;
+    const snapRadius = Math.max(sc.radiusWorld * 0.90, sc.radiusWorld * 0.45 + candidateRadius * 0.65);
+    const pan = getScalePanWorldXZ(sc);
+    const dist = Math.hypot(x - pan.x, z - pan.z);
+    if (dist <= snapRadius && dist < minDist) {
+      closest = sc;
+      minDist = dist;
+    }
+  }
+  return closest;
+}
+
+function getScalePanWorldXZ(scaleItem) {
+  if (!scaleItem) return { x: 0, z: 0 };
+  const offZ = scaleItem.scaleState?.panOffsetZ ?? 0;
+  const rotY = scaleItem.group?.rotation?.y || 0;
+  return {
+    x: scaleItem.position.x + Math.sin(rotY) * offZ,
+    z: scaleItem.position.z + Math.cos(rotY) * offZ
+  };
+}
+
+function syncScaleMountedVesselPose(scaleItem) {
+  if (!scaleItem || scaleItem.type !== "scale") return;
+  const carried = getVesselMountedOnScale(scaleItem.id);
+  if (!carried) return;
+  const pan = getScalePanWorldXZ(scaleItem);
+  carried.position.x = pan.x;
+  carried.position.z = pan.z;
+  const vBaseY = getVesselBaseY(carried);
+  carried.group.position.set(pan.x, vBaseY, pan.z);
+  if (thermometerMountedContainerId === carried.id && thermometer3DGroup) {
+    thermometer3DGroup.position.set(pan.x, getMountedThermometerY(carried), pan.z);
+  }
+  if (pipetteMountedContainerId === carried.id && pipette3DGroup) {
+    pipette3DGroup.position.set(pan.x, getMountedPipetteY(carried), pan.z);
+  }
+}
+
+function findAvailableMountStation(x, z, excludeVesselId = null, candidateRadius = 0.42) {
+  const b = findAvailableBurnerAt(x, z, excludeVesselId, candidateRadius);
+  const s = findAvailableScaleAt(x, z, excludeVesselId, candidateRadius);
+  if (b && s) {
+    const dB = Math.hypot(x - b.position.x, z - b.position.z);
+    const sp = getScalePanWorldXZ(s);
+    const dS = Math.hypot(x - sp.x, z - sp.z);
+    return dS < dB ? { kind: "scale", item: s } : { kind: "burner", item: b };
+  }
+  if (b) return { kind: "burner", item: b };
+  if (s) return { kind: "scale", item: s };
+  return null;
+}
+
+function getVesselMountedOnBurner(burnerId) {
+  for (const it of activeApparatusMap.values()) {
+    if (it.type !== "burner" && it.type !== "scale" && !it.deleted && it.mountedOnBurnerId === burnerId) return it;
+  }
+  return null;
+}
+
+function getVesselBaseY(item) {
+  if (!item || item.type === "burner" || item.type === "scale") return 0;
+  if (item.mountedOnBurnerId) {
+    const burner = activeApparatusMap.get(item.mountedOnBurnerId);
+    if (burner && !burner.deleted && burner.burnerState) {
+      return burner.burnerState.crownWorldY;
+    }
+  }
+  if (item.mountedOnScaleId) {
+    const scale = activeApparatusMap.get(item.mountedOnScaleId);
+    if (scale && !scale.deleted && scale.scaleState) {
+      return scale.scaleState.panWorldY;
+    }
+  }
+  return item.baseY || 0;
+}
+
+function getMountedThermometerY(item) {
+  if (!item) return 0.15;
+  if (item.type === "burner") {
+    return (item.burnerState?.crownWorldY ?? 1.48) + 0.12;
+  }
+  const hW = item.preset.heightMm * SCALE_FACTOR;
+  if (item.type === "gaschamber") {
+    return getVesselBaseY(item) + hW * 0.56;
+  }
+  const fillRatio = Math.max(0, Math.min(1.0, (item.liquid?.volumeMl || 0) / item.preset.capacityMl));
+  return getVesselBaseY(item) + Math.max(hW * 0.14, hW * (fillRatio * 0.45 + 0.16));
+}
+
+function getMountedPipetteY(item) {
+  if (!item) return 0.25;
+  const hW = item.preset.heightMm * SCALE_FACTOR;
+  const curScale = pipette3DGroup ? (pipette3DGroup.scale.y || 0.6) : 0.6;
+  const tipLength = 0.38 * curScale;
+  return getVesselBaseY(item) + hW * 0.72 + tipLength;
+}
+
+function findAvailableBurnerAt(x, z, excludeVesselId = null, candidateRadius = 0.42) {
+  let closest = null;
+  let minDist = Infinity;
+  for (const b of getActiveBurners()) {
+    const occupiedBy = getVesselMountedOnBurner(b.id);
+    if (occupiedBy && occupiedBy.id !== excludeVesselId) continue;
+    const snapRadius = Math.max(b.radiusWorld * 0.92, b.radiusWorld * 0.45 + candidateRadius * 0.70);
+    const dist = Math.hypot(x - b.position.x, z - b.position.z);
+    if (dist <= snapRadius && dist < minDist) {
+      closest = b;
+      minDist = dist;
+    }
+  }
+  return closest;
+}
+
+function createFlameShapeGeometry(height = 1, radius = 0.08) {
+  const pts = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    const r = radius * Math.pow(Math.sin(Math.min(1, t * 1.05) * Math.PI), 0.72) * (1 - t * 0.36);
+    pts.push(new THREE.Vector2(Math.max(0.0005, r), t * height));
+  }
+  return new THREE.LatheGeometry(pts, 6);
+}
+
+function renderBurnerOledCanvas(canvas, ctx, burnerItem, spec, vessel, powerW) {
+  if (!canvas || !ctx || !burnerItem?.burnerState) return;
+  const b = burnerItem.burnerState;
+  // Crisp 512x640 OLED mapped cleanly onto 1024x1280 logical design (4x faster GPU upload)
+  ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+  const w = 1024;
+  const h = 1280;
+  const isInert = spec.isCombustible === false || (spec.flameTempC ?? 0) <= 0;
+  const isLit = !!(b.lit && powerW > 0 && !isInert);
+  const heatPct = Math.max(0, Math.min(100, Math.round(b.intensity)));
+  const flowPct = Math.max(0, Math.min(100, Math.round(b.fuelValve)));
+  const vesselTempC = vessel?.type === "gaschamber"
+    ? (vessel.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
+    : (vessel?.liquid ? (vessel.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC) : null);
+
+  // Deep Obsidian OLED Canvas (True 0% blur high-contrast clarity at distance)
+  ctx.fillStyle = "#03060c";
+  ctx.fillRect(0, 0, w, h);
+
+  // Clean Crisp Frame Border
+  ctx.strokeStyle = isLit ? spec.innerHex : "#334155";
+  ctx.lineWidth = 8;
+  ctx.strokeRect(12, 12, w - 24, h - 24);
+
+  // 1. HEADER STATUS STRIP (Power State + Active Gas/Element + Live Watts)
+  ctx.fillStyle = isInert
+    ? "rgba(100, 116, 139, 0.24)"
+    : (isLit ? "rgba(34, 197, 94, 0.22)" : "rgba(100, 116, 139, 0.20)");
+  ctx.strokeStyle = isInert ? "#94a3b8" : (isLit ? "#4ade80" : "#64748b");
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(32, 32, 224, 70, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.fillStyle = isInert ? "#e2e8f0" : (isLit ? "#4ade80" : "#cbd5e1");
+  ctx.font = "900 32px ui-monospace, monospace";
+  ctx.fillText(isInert ? "INERT" : (isLit ? "● ACTIVE" : "STANDBY"), 144, 67);
+
+  // Active Gas / 118-Element Tag Pill
+  ctx.fillStyle = "rgba(15, 23, 42, 0.96)";
+  ctx.strokeStyle = spec.innerHex;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(272, 32, 396, 70, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = spec.innerHex;
+  ctx.beginPath();
+  ctx.arc(308, 67, 13, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "900 33px Inter, sans-serif";
+  ctx.fillText(spec.z ? `#${spec.z} ${spec.symbol}` : `${spec.symbol} GAS FEED`, 334, 67);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = isLit ? "#fde047" : "#cbd5e1";
+  ctx.font = "900 44px ui-monospace, monospace";
+  ctx.fillText(`${Math.round(powerW)} W`, w - 36, 67);
+
+  // 2. MAIN TELEMETRY STAGE: LEFT HEAT BAR + RIGHT DUAL-ARC TEMP GAUGE
+  // Left Vertical Segmented Power Column
+  const barX = 48;
+  const barY = 148;
+  const barW = 54;
+  const segCount = 14;
+  const segH = 26;
+  const segGap = 9;
+  ctx.fillStyle = "rgba(255,255,255,0.05)";
+  ctx.beginPath();
+  ctx.roundRect(barX - 10, barY - 12, barW + 20, segCount * (segH + segGap) + 16, 14);
+  ctx.fill();
+
+  const litSegs = isLit ? Math.round((heatPct / 100) * segCount) : 0;
+  for (let i = 0; i < segCount; i++) {
+    const sy = barY + (segCount - 1 - i) * (segH + segGap);
+    const active = i < litSegs;
+    if (active) {
+      ctx.fillStyle = i > 10 ? spec.outerHex : (i > 5 ? "#fbbf24" : "#38bdf8");
+    } else {
+      ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+    }
+    ctx.beginPath();
+    ctx.roundRect(barX, sy, barW, segH, 6);
+    ctx.fill();
+  }
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "700 20px ui-monospace, monospace";
+  ctx.fillText(`${heatPct}%`, barX + barW / 2, barY + segCount * (segH + segGap) + 22);
+
+  // Spectrum & Flame Info Column (Mid-Left Card beside Gauge)
+  const infoX = 138;
+  ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(infoX, 148, 332, 232, 16);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "800 25px ui-monospace, monospace";
+  ctx.fillText("FLAME SPECTRUM", infoX + 20, 184);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "900 33px Inter, sans-serif";
+  ctx.fillText(spec.name.slice(0, 16), infoX + 20, 228);
+  ctx.fillStyle = spec.innerHex;
+  ctx.font = "800 25px ui-monospace, monospace";
+  ctx.fillText(spec.wavelengthNm.slice(0, 22), infoX + 20, 272);
+
+  // Live glowing color bar showing core -> inner -> outer flame cone
+  const coneGrad = ctx.createLinearGradient(infoX + 20, 0, infoX + 312, 0);
+  coneGrad.addColorStop(0, spec.coreHex);
+  coneGrad.addColorStop(0.5, spec.innerHex);
+  coneGrad.addColorStop(1, spec.outerHex);
+  ctx.fillStyle = coneGrad;
+  ctx.beginPath();
+  ctx.roundRect(infoX + 20, 298, 292, 20, 10);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "850 25px Inter, sans-serif";
+  if (isInert) {
+    ctx.fillText("NON-FLAMMABLE", infoX + 20, 344);
+  } else {
+    ctx.fillText(`MAX ${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0, true)}`, infoX + 20, 348);
+  }
+
+  // Gas Flow Meter Card below Spectrum
+  ctx.fillStyle = "rgba(15, 23, 42, 0.90)";
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+  ctx.beginPath();
+  ctx.roundRect(infoX, 400, 332, 142, 16);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "850 25px ui-monospace, monospace";
+  ctx.fillText("GAS FLOW", infoX + 20, 436);
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#7dd3fc";
+  ctx.font = "900 38px ui-monospace, monospace";
+  ctx.fillText(`${flowPct}%`, infoX + 312, 436);
+
+  ctx.fillStyle = "rgba(51, 65, 85, 0.65)";
+  ctx.beginPath();
+  ctx.roundRect(infoX + 22, 474, 288, 24, 12);
+  ctx.fill();
+  const barGrad = ctx.createLinearGradient(infoX + 22, 0, infoX + 310, 0);
+  barGrad.addColorStop(0, "#38bdf8");
+  barGrad.addColorStop(1, isLit ? spec.innerHex : "#64748b");
+  ctx.fillStyle = barGrad;
+  ctx.beginPath();
+  ctx.roundRect(infoX + 22, 474, Math.max(24, 288 * (flowPct / 100)), 24, 12);
+  ctx.fill();
+
+  // Right Hero Circular Dual-Arc Gauge
+  const cx = 740;
+  const cy = 342;
+  const radius = 192;
+  const startAng = Math.PI * 0.78;
+  const totalSpan = Math.PI * 1.44;
+
+  ctx.lineCap = "round";
+  ctx.lineWidth = 28;
+  ctx.strokeStyle = "rgba(51, 65, 85, 0.45)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, startAng, startAng + totalSpan);
+  ctx.stroke();
+
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = "#38bdf8";
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 28, startAng, startAng + totalSpan * Math.max(0.08, heatPct / 100));
+  ctx.stroke();
+
+  const heatFrac = isLit ? Math.max(0.04, heatPct / 100) : 0;
+  if (heatFrac > 0) {
+    ctx.lineWidth = 28;
+    ctx.strokeStyle = spec.innerHex;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, startAng, startAng + totalSpan * heatFrac);
+    ctx.stroke();
+  }
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "800 23px ui-monospace, monospace";
+  const gaugeLabel = vesselTempC != null
+    ? `VESSEL TEMP (${burnerTempUnit === "K" ? "KELVIN" : `°${burnerTempUnit}`})`
+    : (isInert ? "INERT GAS (NO FLAME)" : `FLAME HEAT (${burnerTempUnit === "K" ? "KELVIN" : `°${burnerTempUnit}`})`);
+  ctx.fillText(gaugeLabel, cx, cy - 82);
+
+  const liveTempC = vesselTempC != null
+    ? vesselTempC
+    : (isLit ? computeBurnerFlameTempC(burnerItem) : BURNER_THERMAL_MODEL.ambientC);
+
+  const mainTempVal = vesselTempC != null
+    ? formatBurnerTemp(liveTempC, burnerTempUnit, 1, true)
+    : (isLit ? formatBurnerTemp(liveTempC, burnerTempUnit, 0, true) : formatBurnerTemp(BURNER_THERMAL_MODEL.ambientC, burnerTempUnit, 1, true));
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = mainTempVal.length > 7 ? "900 72px ui-monospace, monospace" : "900 86px ui-monospace, monospace";
+  ctx.fillText(mainTempVal, cx, cy - 2);
+
+  // Instant Dual-Unit Sub-Readout (shows Kelvin when in °C/°F, or °C when in K)
+  const secondaryUnit = burnerTempUnit === "K" ? "C" : "K";
+  const secondaryStr = formatBurnerTemp(liveTempC, secondaryUnit, 0, true);
+  ctx.fillStyle = isLit ? "#fde047" : "#7dd3fc";
+  ctx.font = "850 31px Inter, sans-serif";
+  ctx.fillText(isInert ? "NO COMBUSTION" : `HEAT ${heatPct}% · ${secondaryStr}`, cx, cy + 78);
+
+  // 3. COUPLED VESSEL STATUS BAR (Bold legible typography from far distance)
+  ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+  ctx.strokeStyle = vessel ? "rgba(56, 189, 248, 0.55)" : "rgba(148, 163, 184, 0.28)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(138, 566, w - 178, 118, 16);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#93c5fd";
+  ctx.font = "850 24px ui-monospace, monospace";
+  ctx.fillText("COUPLED VESSEL", 164, 598);
+
+  if (vessel) {
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "900 32px Inter, sans-serif";
+    if (vessel.type === "gaschamber") {
+      const tel = computeGasChamberState({
+        specId: vessel.gasState?.specId,
+        volumeMl: vessel.preset.capacityMl,
+        tempC: vessel.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC,
+        moles: vessel.gasState?.moles,
+        hvIonizerOn: vessel.gasState?.hvIonizerOn
+      });
+      ctx.fillText(
+        `${vessel.preset.label} Gas Cell · ${tel.spec.symbol} · ${tel.phase} · ${tel.pressureAtm.toFixed(1)} atm`,
+        164,
+        648
+      );
+    } else {
+      const vol = vessel.liquid?.volumeMl ?? 0;
+      const zoneTag = (vessel.liquid?.temperatureC ?? 21.5) >= 99.2 ? " · BOILING" : "";
+      const vesselKind = vessel.type === "flask"
+        ? "Flask"
+        : (vessel.type === "roundflask"
+          ? "Round Flask"
+          : (vessel.type === "testtube" ? "Test Tube" : "Beaker"));
+      ctx.fillText(`${vessel.preset.label} ${vesselKind} · ${vol > 0 ? formatVolume(vol, false) : "Empty"}${zoneTag}`, 164, 648);
+    }
+  } else {
+    ctx.fillStyle = "#f1f5f9";
+    ctx.font = "800 30px Inter, sans-serif";
+    ctx.fillText("Ready · Place Beaker, Flask or Tube on Grate", 164, 648);
+  }
+
+  // 4. INTERACTIVE PRESET TOUCH BAR (LOW 25% | MED 65% | MAX 100%)
+  const presets = [
+    { label: "LOW 25%", val: 25, x: 48, active: isLit && heatPct <= 35 },
+    { label: "MED 65%", val: 65, x: 368, active: isLit && heatPct > 35 && heatPct < 85 },
+    { label: "MAX 100%", val: 100, x: 688, active: isLit && heatPct >= 85 }
+  ];
+  presets.forEach(p => {
+    ctx.fillStyle = p.active ? "rgba(245, 158, 11, 0.30)" : "rgba(15, 23, 42, 0.94)";
+    ctx.strokeStyle = p.active ? "#fde047" : "rgba(148, 163, 184, 0.40)";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(p.x, 718, 288, 92, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = p.active ? "#fef08a" : "#ffffff";
+    ctx.font = "900 34px ui-monospace, monospace";
+    ctx.fillText(p.label, p.x + 144, 766);
+  });
+
+  // 5. LOWER TACTILE DECK INDICATORS (Aligned around 3D ON/OFF Switch & Rotary Heat Dial)
+  ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+  ctx.beginPath();
+  ctx.roundRect(36, 842, w - 72, 396, 20);
+  ctx.fill();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = isLit ? "#4ade80" : "#f87171";
+  ctx.font = "900 36px Inter, sans-serif";
+  ctx.fillText(isLit ? "POWER ON" : "POWER OFF", 242, 1178);
+
+  ctx.fillStyle = "#7dd3fc";
+  ctx.font = "900 36px ui-monospace, monospace";
+  ctx.fillText(`HEAT ${heatPct}%`, 680, 1178);
+}
+
+function createChamferBoxGeometry(width, height, depth, bevel = 0.016) {
+  const w = Math.max(0.02, width - bevel * 2);
+  const d = Math.max(0.02, depth - bevel * 2);
+  const hw = w / 2;
+  const hd = d / 2;
+  const r = Math.min(bevel * 0.9, hw * 0.35, hd * 0.35);
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hd);
+  shape.lineTo(hw - r, -hd);
+  shape.quadraticCurveTo(hw, -hd, hw, -hd + r);
+  shape.lineTo(hw, hd - r);
+  shape.quadraticCurveTo(hw, hd, hw - r, hd);
+  shape.lineTo(-hw + r, hd);
+  shape.quadraticCurveTo(-hw, hd, -hw, hd - r);
+  shape.lineTo(-hw, -hd + r);
+  shape.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
+
+  const extrudeH = Math.max(0.005, height - bevel * 2);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: extrudeH,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 3,
+    curveSegments: 8
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.center();
+  geo.computeVertexNormals();
+  return geo;
+}
+
+let sharedContactShadowTex = null;
+function createContactShadowTexture() {
+  if (typeof document === "undefined") return null;
+  if (sharedContactShadowTex) return sharedContactShadowTex;
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(128, 128, 18, 128, 128, 124);
+  g.addColorStop(0, "rgba(2, 5, 12, 0.56)");
+  g.addColorStop(0.62, "rgba(2, 5, 12, 0.24)");
+  g.addColorStop(1, "rgba(2, 5, 12, 0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  sharedContactShadowTex = tex;
+  return tex;
+}
+
+function create3DBurnerGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Electric Burner ${id} · ${preset.label}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = "burner";
+  group.userData.capacityMl = preset.capacityMl;
+
+  // Keep consistent physical footprint paired cleanly with Beakers & Conical Flasks
+  const targetOuterR = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const modelScale = targetOuterR / 0.85;
+
+  const machine = new THREE.Group();
+  machine.name = "SmartTowerBurnerMachine";
+  machine.scale.setScalar(modelScale);
+
+  const darkGraphite = new THREE.MeshStandardMaterial({ color: 0x1b212a, roughness: 0.36, metalness: 0.58 });
+  const matteInterior = new THREE.MeshStandardMaterial({ color: 0x10141b, roughness: 0.50, metalness: 0.44 });
+  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, roughness: 0.22, metalness: 0.90 });
+  const satinSteel = new THREE.MeshStandardMaterial({ color: 0x5c6774, roughness: 0.28, metalness: 0.82 });
+  const goldTrim = new THREE.MeshStandardMaterial({ color: 0xc8a464, roughness: 0.22, metalness: 0.90 });
+  const brassAlloy = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.24, metalness: 0.88 });
+  const glassBezelMat = new THREE.MeshStandardMaterial({ color: 0x090d14, roughness: 0.14, metalness: 0.24 });
+  const rubberMat = new THREE.MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.82, metalness: 0.10 });
+
+  // 1. Solid Grounded Plinth Base & Chamfered Brushed Steel Lower Collar (Zero bottom gap, zero z-fighting!)
+  const baseSkirt = new THREE.Mesh(createChamferBoxGeometry(1.16, 0.056, 0.88, 0.014), rubberMat);
+  baseSkirt.position.set(0, 0.028, 0);
+  baseSkirt.castShadow = true;
+  baseSkirt.receiveShadow = true;
+  machine.add(baseSkirt);
+
+  const plinthBevelCollar = new THREE.Mesh(createChamferBoxGeometry(1.14, 0.044, 0.86, 0.012), brushedSteel);
+  plinthBevelCollar.position.set(0, 0.078, 0);
+  machine.add(plinthBevelCollar);
+
+  // 2. Clean Full-Width Sleek Graphite Monolith Chassis (Left C-bay cavity & side protrusions completely removed!)
+  const mainBody = new THREE.Mesh(createChamferBoxGeometry(1.00, 1.38, 0.78, 0.018), darkGraphite);
+  mainBody.position.set(0, 0.79, -0.02);
+  mainBody.castShadow = true;
+  mainBody.receiveShadow = true;
+  machine.add(mainBody);
+
+  // Clean Flush Brushed Stainless Side Frame Pillars (zero protruding knobs, zero wires)
+  const leftRail = new THREE.Mesh(createChamferBoxGeometry(0.068, 1.41, 0.82, 0.015), brushedSteel);
+  leftRail.position.set(-0.525, 0.805, -0.01);
+  leftRail.castShadow = true;
+  machine.add(leftRail);
+
+  const rightRail = new THREE.Mesh(createChamferBoxGeometry(0.068, 1.41, 0.82, 0.015), brushedSteel);
+  rightRail.position.set(0.525, 0.805, -0.01);
+  rightRail.castShadow = true;
+  machine.add(rightRail);
+
+  // 3. Top Brushed Steel Burner Deck + Central Burner Well + Adaptive Heavy-Duty 10L-15L Spider Grate!
+  const topDeckBezel = new THREE.Mesh(createChamferBoxGeometry(1.14, 0.044, 0.84, 0.012), brushedSteel);
+  topDeckBezel.position.set(0, 1.515, 0);
+  machine.add(topDeckBezel);
+
+  const burnerDeckCenterZ = 0.0;
+  const burnerWell = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.44, 0.036, 44), matteInterior);
+  burnerWell.position.set(0, 1.545, burnerDeckCenterZ);
+  machine.add(burnerWell);
+
+  const topGlowRingMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88 });
+  const topGlowRing = new THREE.Mesh(new THREE.TorusGeometry(0.435, 0.014, 12, 48), topGlowRingMat);
+  topGlowRing.rotation.x = Math.PI / 2;
+  topGlowRing.position.set(0, 1.564, burnerDeckCenterZ);
+  machine.add(topGlowRing);
+
+  const supportGrateRing = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.016, 12, 48), brushedSteel);
+  supportGrateRing.rotation.x = Math.PI / 2;
+  supportGrateRing.position.set(0, 1.715, burnerDeckCenterZ);
+  machine.add(supportGrateRing);
+
+  // 4 Vertical Tripod Standoff Risers elevating support grate visibly above flames like real lab burners
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + Math.PI / 4;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.024, 0.17, 12), brushedSteel);
+    post.position.set(Math.cos(ang) * 0.42, 1.625, burnerDeckCenterZ + Math.sin(ang) * 0.42);
+    machine.add(post);
+  }
+
+  // Auto-Expanding Raised Telescoping Support Spider & Heavy Outer Ring for Micro to 15L Vessels!
+  const spiderGrateGroup = new THREE.Group();
+  spiderGrateGroup.position.set(0, 1.70, burnerDeckCenterZ);
+  const spiderArms = [];
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + Math.PI / 4;
+    const armGroup = new THREE.Group();
+    armGroup.rotation.y = ang;
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.022, 0.034), brushedSteel);
+    strut.position.set(0.22, 0.0, 0);
+    armGroup.add(strut);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.030, 12), satinSteel);
+    pad.position.set(0.42, 0.016, 0);
+    armGroup.add(pad);
+    spiderGrateGroup.add(armGroup);
+    spiderArms.push(armGroup);
+  }
+  const adaptiveCradleRing = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.016, 12, 48), satinSteel);
+  adaptiveCradleRing.rotation.x = Math.PI / 2;
+  adaptiveCradleRing.position.y = 0.016;
+  spiderGrateGroup.add(adaptiveCradleRing);
+  machine.add(spiderGrateGroup);
+
+  // 4. Full-Width Tilted Glass Widescreen OLED Touchscreen (Spans entire front where cavity used to be!)
+  const frontBezel = new THREE.Group();
+  frontBezel.position.set(0.0, 0.80, 0.405);
+  frontBezel.rotation.x = -0.02;
+
+  const bezelBody = new THREE.Mesh(createChamferBoxGeometry(0.98, 1.24, 0.044, 0.012), glassBezelMat);
+  bezelBody.castShadow = true;
+  frontBezel.add(bezelBody);
+
+  const bezelTrimFrame = new THREE.Mesh(createChamferBoxGeometry(1.00, 1.26, 0.022, 0.010), satinSteel);
+  bezelTrimFrame.position.z = -0.014;
+  frontBezel.add(bezelTrimFrame);
+
+  const oledCanvas = document.createElement("canvas");
+  oledCanvas.width = 512;
+  oledCanvas.height = 640;
+  const oledCtx = oledCanvas.getContext("2d");
+  const oledTex = new THREE.CanvasTexture(oledCanvas);
+  oledTex.colorSpace = THREE.SRGBColorSpace;
+  oledTex.generateMipmaps = false;
+  oledTex.minFilter = THREE.LinearFilter;
+  oledTex.magFilter = THREE.LinearFilter;
+  oledTex.anisotropy = 1;
+
+  const screenW = 0.92;
+  const screenH = 1.15;
+  const oledScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(screenW, screenH),
+    new THREE.MeshBasicMaterial({ map: oledTex, toneMapped: false })
+  );
+  oledScreen.position.z = 0.025;
+  frontBezel.add(oledScreen);
+
+  // Clickable 3D Touch Preset Hotspots directly aligned over LOW 25%, MED 65%, MAX 100% buttons (y ~ 764 / 1280)
+  const presetY = (0.5 - 764 / 1280) * screenH;
+  [
+    { ctrl: "preset_low", xFrac: 192 / 1024 },
+    { ctrl: "preset_med", xFrac: 512 / 1024 },
+    { ctrl: "preset_max", xFrac: 832 / 1024 }
+  ].forEach(cfg => {
+    const hitPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.26, 0.11),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitPlane.position.set((cfg.xFrac - 0.5) * screenW, presetY, 0.036);
+    hitPlane.userData.burnerControl = cfg.ctrl;
+    frontBezel.add(hitPlane);
+  });
+
+  // Tactile Front ON/OFF Rocker Button + Chrome Surround (Bottom-Left of full-width OLED bezel)
+  const powerX = -0.24;
+  const ctrlY = -0.395;
+  const powerCollar = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.135, 0.022), brushedSteel);
+  powerCollar.position.set(powerX, ctrlY, 0.028);
+  powerCollar.userData.burnerControl = "power";
+  frontBezel.add(powerCollar);
+
+  const powerRocker = new THREE.Mesh(createChamferBoxGeometry(0.16, 0.112, 0.040, 0.008), darkGraphite);
+  powerRocker.position.set(powerX, ctrlY, 0.042);
+  powerRocker.userData.burnerControl = "power";
+  frontBezel.add(powerRocker);
+
+  const powerLedMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    roughness: 0.2
+  });
+  const powerLed = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.020, 0.016), powerLedMat);
+  powerLed.position.set(powerX, ctrlY - 0.032, 0.060);
+  powerLed.userData.burnerControl = "power";
+  frontBezel.add(powerLed);
+
+  const powerHit = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.24, 0.16),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  powerHit.position.set(powerX, ctrlY, 0.06);
+  powerHit.userData.burnerControl = "power";
+  frontBezel.add(powerHit);
+
+  // Machined Cyan-Halo Rotary Heat Dial + Radial Scale Ticks (Bottom-Right of full-width OLED bezel)
+  const dialX = 0.165;
+  const dimmerControl = new THREE.Group();
+  dimmerControl.position.set(dialX, ctrlY, 0.044);
+
+  const dialKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.092, 0.058, 36), brushedSteel);
+  dialKnob.rotation.x = Math.PI / 2;
+  dialKnob.userData.burnerControl = "dimmer";
+  dimmerControl.add(dialKnob);
+
+  const dialFace = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.062, 36), darkGraphite);
+  dialFace.rotation.x = Math.PI / 2;
+  dialFace.userData.burnerControl = "dimmer";
+  dimmerControl.add(dialFace);
+
+  const dialPointer = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.054, 0.024), goldTrim);
+  dialPointer.position.set(0, 0.036, 0.030);
+  dialPointer.userData.burnerControl = "dimmer";
+  dimmerControl.add(dialPointer);
+
+  frontBezel.add(dimmerControl);
+
+  const dialHaloMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.94 });
+  const dialHalo = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.011, 10, 36), dialHaloMat);
+  dialHalo.position.set(dialX, ctrlY, 0.028);
+  frontBezel.add(dialHalo);
+
+  for (let i = 0; i < 7; i++) {
+    const a = THREE.MathUtils.degToRad(-135 + (270 * i) / 6);
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.026, 0.010), brushedSteel);
+    tick.position.set(
+      dialX + Math.sin(a) * 0.132,
+      ctrlY + Math.cos(a) * 0.132,
+      0.028
+    );
+    tick.rotation.z = -a;
+    frontBezel.add(tick);
+  }
+
+  const dimmerHit = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.16, 0.18, 24),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  dimmerHit.rotation.x = Math.PI / 2;
+  dimmerHit.position.set(dialX, ctrlY, 0.06);
+  dimmerHit.userData.burnerControl = "dimmer";
+  frontBezel.add(dimmerHit);
+
+  machine.add(frontBezel);
+
+  // 5. Dual Concentric Burner Port Crown & Additive 3-Layer Dynamic Flames on Top Deck
+  const flameRig = new THREE.Group();
+  flameRig.position.set(0, 1.552, burnerDeckCenterZ);
+  flameRig.visible = false;
+
+  const outerFlameGeo = createFlameShapeGeometry(0.28, 0.050);
+  const innerFlameGeo = createFlameShapeGeometry(0.21, 0.032);
+  const coreFlameGeo = createFlameShapeGeometry(0.14, 0.018);
+
+  const outerFlameMat = new THREE.MeshBasicMaterial({
+    color: 0x1e5fd6,
+    transparent: true,
+    opacity: 0.74,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const innerFlameMat = new THREE.MeshBasicMaterial({
+    color: 0x47b7ff,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const coreFlameMat = new THREE.MeshBasicMaterial({
+    color: 0xd9f1ff,
+    transparent: true,
+    opacity: 0.94,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+
+  const flameTongues = [];
+  const portRings = [
+    { radius: 0.34, count: 12, scale: 1.0 },
+    { radius: 0.21, count: 6, scale: 0.82 }
+  ];
+  const totalFlames = portRings.reduce((acc, r) => acc + r.count, 0);
+
+  const outerInstMesh = new THREE.InstancedMesh(outerFlameGeo, outerFlameMat, totalFlames);
+  const innerInstMesh = new THREE.InstancedMesh(innerFlameGeo, innerFlameMat, totalFlames);
+  const coreInstMesh = new THREE.InstancedMesh(coreFlameGeo, coreFlameMat, totalFlames);
+  outerInstMesh.frustumCulled = false;
+  innerInstMesh.frustumCulled = false;
+  coreInstMesh.frustumCulled = false;
+  flameRig.add(outerInstMesh, innerInstMesh, coreInstMesh);
+
+  let flameIdx = 0;
+  const initDummy = new THREE.Object3D();
+  portRings.forEach((ringCfg, ringIdx) => {
+    for (let i = 0; i < ringCfg.count; i++) {
+      const a = (i / ringCfg.count) * Math.PI * 2 + ringIdx * 0.14;
+      const px = Math.cos(a) * ringCfg.radius;
+      const pz = Math.sin(a) * ringCfg.radius;
+
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.024, 0.024, 10), brassAlloy);
+      nozzle.position.set(px, 1.550, burnerDeckCenterZ + pz);
+      machine.add(nozzle);
+
+      const leanX = Math.sin(a) * 0.04;
+      const leanZ = -Math.cos(a) * 0.04;
+      initDummy.position.set(px, 0.01, pz);
+      initDummy.rotation.set(leanX, 0, leanZ);
+      initDummy.scale.setScalar(ringCfg.scale);
+      initDummy.updateMatrix();
+      outerInstMesh.setMatrixAt(flameIdx, initDummy.matrix);
+      innerInstMesh.setMatrixAt(flameIdx, initDummy.matrix);
+      coreInstMesh.setMatrixAt(flameIdx, initDummy.matrix);
+
+      flameTongues.push({
+        idx: flameIdx,
+        px,
+        pz,
+        phase: (i * 0.73 + ringIdx * 1.9) % (Math.PI * 2),
+        leanX,
+        leanZ,
+        baseScale: ringCfg.scale
+      });
+      flameIdx++;
+    }
+  });
+  outerInstMesh.instanceMatrix.needsUpdate = true;
+  innerInstMesh.instanceMatrix.needsUpdate = true;
+  coreInstMesh.instanceMatrix.needsUpdate = true;
+
+  const flameLight = new THREE.PointLight(0x3f8fff, 0, 5.5);
+  flameLight.position.set(0, 0.32, 0);
+  flameRig.add(flameLight);
+
+  machine.add(flameRig);
+  machine.position.y = 0.005; // Clean micron clearance above Iron bench depth plane
+  group.add(machine);
+
+  // Subtle Grounded Contact Shadow Anchoring the Burner onto the Bench
+  const shadowTex = createContactShadowTexture();
+  if (shadowTex) {
+    const contactDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(targetOuterR * 1.08, 48),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.8, depthWrite: false })
+    );
+    contactDisc.rotation.x = -Math.PI / 2;
+    contactDisc.position.y = 0.002;
+    contactDisc.renderOrder = 0;
+    group.add(contactDisc);
+  }
+
+  // 6. Highlight / Warning Ground Ring
+  const ringRadius = targetOuterR * 1.15;
+  const indMaterial = new THREE.MeshBasicMaterial({
+    color: COLOR_MINT,
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const selectionGeo = new THREE.RingGeometry(0.95, 1.07, 64);
+  const selectionMesh = new THREE.Mesh(selectionGeo, indMaterial);
+  selectionMesh.rotation.x = -Math.PI / 2;
+  selectionMesh.scale.set(ringRadius, ringRadius, 1);
+  selectionMesh.position.y = 0.007;
+  selectionMesh.visible = false;
+  selectionMesh.renderOrder = 1;
+  selectionMesh.userData.isHighlightRing = true;
+  group.add(selectionMesh);
+
+  group.traverse(child => {
+    if (child.isMesh) {
+      child.userData.beakerId = id;
+      child.frustumCulled = false; // Prevent rotated sub-meshes from culling near screen edges
+    }
+  });
+
+  group.userData.burnerRefs = {
+    modelScale,
+    crownWorldY: 1.735 * modelScale,
+    powerRocker,
+    powerLedMat,
+    dimmerControl,
+    dialHaloMat,
+    topGlowRingMat,
+    spiderArms,
+    adaptiveCradleRing,
+    currentSupportScale: 1.0,
+    oledCanvas,
+    oledCtx,
+    oledTex,
+    lastOledRedrawMs: 0,
+    lastOledSignature: "",
+    lastOledControlSig: "",
+    lastVisualStaticSig: "",
+    flameRig,
+    flameTongues,
+    outerInstMesh,
+    innerInstMesh,
+    coreInstMesh,
+    flameLight,
+    outerFlameMat,
+    innerFlameMat,
+    coreFlameMat,
+    powerHit,
+    dimmerHit
+  };
+
+  return group;
+}
+
+const _flameDummy = new THREE.Object3D();
+
+function syncBurner3DVisuals(burnerItem, timeSec = 0) {
+  if (!burnerItem?.group || !burnerItem?.burnerState) return;
+  const refs = burnerItem.group.userData?.burnerRefs;
+  if (!refs) return;
+
+  const b = burnerItem.burnerState;
+  const spec = getBurnerFlameSpecById(b.fuelSpecId);
+  const powerW = computeBurnerPowerW(burnerItem);
+  const maxW = (Number(burnerItem.preset?.capacityMl) || 1200) * (spec.heatMult ?? 1.0);
+  const intensity = Math.max(0, Math.min(1, powerW / Math.max(1, maxW)));
+  const isLit = !!(b.lit && powerW > 0);
+
+  // Auto-Expand Top Spider Support Arms & Cradle Ring smoothly (skip transform churn once settled)
+  const vessel = getVesselMountedOnBurner(burnerItem.id);
+  const targetSupportScale = vessel
+    ? Math.max(1.0, Math.min(3.8, (vessel.radiusWorld * 0.94) / (0.43 * refs.modelScale)))
+    : 1.0;
+  if (Math.abs(targetSupportScale - refs.currentSupportScale) > 0.002) {
+    refs.currentSupportScale += (targetSupportScale - refs.currentSupportScale) * 0.18;
+    const sScale = refs.currentSupportScale;
+    if (refs.adaptiveCradleRing) {
+      refs.adaptiveCradleRing.scale.set(sScale, sScale, 1);
+    }
+    if (refs.spiderArms) {
+      for (let i = 0; i < refs.spiderArms.length; i++) {
+        refs.spiderArms[i].scale.set(sScale, 1, 1);
+      }
+    }
+  }
+  const sScale = refs.currentSupportScale;
+
+  // Only update static materials & knob transforms when burner spec/state actually changes
+  const staticSig = `${spec.id}|${isLit}|${!!b.lit}|${Math.round(b.intensity)}|${Math.round(b.fuelValve)}|${Math.round(b.airValve)}`;
+  if (staticSig !== refs.lastVisualStaticSig) {
+    refs.lastVisualStaticSig = staticSig;
+    if (refs.outerFlameMat) refs.outerFlameMat.color.set(spec.outerHex);
+    if (refs.innerFlameMat) refs.innerFlameMat.color.set(spec.innerHex);
+    if (refs.coreFlameMat) refs.coreFlameMat.color.set(spec.coreHex);
+    if (refs.flameLight) refs.flameLight.color.set(spec.lightHex);
+    if (refs.topGlowRingMat) {
+      refs.topGlowRingMat.color.set(isLit ? spec.innerHex : "#38bdf8");
+      refs.topGlowRingMat.opacity = isLit ? 0.95 : 0.45;
+    }
+    if (refs.dialHaloMat) {
+      refs.dialHaloMat.color.set(isLit ? spec.innerHex : "#38bdf8");
+      refs.dialHaloMat.opacity = isLit ? 0.95 : 0.65;
+    }
+
+    // Physical front rocker tilt + LED strip glow
+    refs.powerRocker.rotation.x = b.lit ? -0.18 : 0.16;
+    refs.powerLedMat.color.set(b.lit ? spec.innerHex : "#334155");
+    refs.powerLedMat.emissive.set(b.lit ? spec.outerHex : "#000000");
+    refs.powerLedMat.emissiveIntensity = b.lit ? 2.0 : 0;
+
+    // Rotary dimmer knob angle (-135 deg to +135 deg)
+    const knobAngle = THREE.MathUtils.degToRad(-135 + (270 * b.intensity) / 100);
+    refs.dimmerControl.rotation.z = -knobAngle;
+  }
+
+  // Instant redraw on control/spec/vessel change; pace continuous temp uploads (>= 480 ms & >= 60 ms globally)
+  const vesselTempC = vessel?.type === "gaschamber"
+    ? (vessel.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
+    : (vessel?.liquid ? (vessel.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC) : null);
+  const displayTempKey = vesselTempC != null
+    ? (Math.abs(vesselTempC) >= 100 ? String(Math.round(vesselTempC)) : (Math.round(vesselTempC * 2) / 2).toFixed(1))
+    : "none";
+  const controlSig = `${b.lit}|${Math.round(b.intensity)}|${Math.round(b.fuelValve)}|${spec.id}|${burnerTempUnit}|${vessel?.id || "none"}`;
+  const sig = `${controlSig}|${displayTempKey}|${Math.round(powerW)}`;
+  const nowMs = timeSec * 1000;
+  const controlChanged = controlSig !== refs.lastOledControlSig;
+  if (
+    refs.oledCanvas &&
+    refs.oledCtx &&
+    refs.oledTex &&
+    sig !== refs.lastOledSignature &&
+    (controlChanged || refs.lastOledRedrawMs === 0 || (nowMs - refs.lastOledRedrawMs >= 480 && nowMs - lastLiveTexUploadMs >= 60))
+  ) {
+    renderBurnerOledCanvas(refs.oledCanvas, refs.oledCtx, burnerItem, spec, vessel, powerW);
+    refs.oledTex.needsUpdate = true;
+    refs.lastOledSignature = sig;
+    refs.lastOledControlSig = controlSig;
+    refs.lastOledRedrawMs = nowMs;
+    lastLiveTexUploadMs = nowMs;
+  }
+
+  // Expand flame spread proportionally for wide 10L-15L vessels while preserving cone proportions (3 batched InstancedMeshes!)
+  const flameSpread = 1 + Math.min(1.4, (sScale - 1) * 0.42);
+  refs.flameRig.scale.set(flameSpread, 1.0, flameSpread);
+  refs.flameRig.visible = isLit;
+  if (isLit) {
+    const airRatio = Math.max(0, Math.min(1, b.airValve / 100));
+    const widthOuter = 0.85 + intensity * 0.35;
+    const widthInner = 0.76 + airRatio * 0.20;
+    const widthCore = 0.56 + airRatio * 0.16;
+    for (let i = 0; i < refs.flameTongues.length; i++) {
+      const t = refs.flameTongues[i];
+      const targetH = (0.38 + intensity * 1.22) * t.baseScale;
+      const flicker = prefersReducedMotion
+        ? 1
+        : 1 + Math.sin(timeSec * 16 + t.phase) * 0.065 + Math.sin(timeSec * 25 + t.phase * 1.6) * 0.03;
+      const h = targetH * flicker;
+      const rx = prefersReducedMotion ? t.leanX : t.leanX + Math.sin(timeSec * 12 + t.phase) * 0.022;
+      const rz = prefersReducedMotion ? t.leanZ : t.leanZ + Math.sin(timeSec * 14 + t.phase * 1.4) * 0.022;
+
+      _flameDummy.position.set(t.px, 0.01, t.pz);
+      _flameDummy.rotation.set(rx, 0, rz);
+
+      _flameDummy.scale.set(widthOuter, h, widthOuter);
+      _flameDummy.updateMatrix();
+      refs.outerInstMesh?.setMatrixAt(t.idx, _flameDummy.matrix);
+
+      _flameDummy.scale.set(widthInner, h * 0.78, widthInner);
+      _flameDummy.updateMatrix();
+      refs.innerInstMesh?.setMatrixAt(t.idx, _flameDummy.matrix);
+
+      _flameDummy.scale.set(widthCore, h * 0.58, widthCore);
+      _flameDummy.updateMatrix();
+      refs.coreInstMesh?.setMatrixAt(t.idx, _flameDummy.matrix);
+    }
+    if (refs.outerInstMesh) refs.outerInstMesh.instanceMatrix.needsUpdate = true;
+    if (refs.innerInstMesh) refs.innerInstMesh.instanceMatrix.needsUpdate = true;
+    if (refs.coreInstMesh) refs.coreInstMesh.instanceMatrix.needsUpdate = true;
+    refs.flameLight.intensity = 0.75 + intensity * 1.45 + (prefersReducedMotion ? 0 : Math.sin(timeSec * 15) * 0.08);
+  } else {
+    refs.flameLight.intensity = 0;
+  }
+}
+
+function populateBurnerSpectraSelect(filterQuery = "", selectedId = null) {
+  const select = $("#burner-element-select");
+  if (!select) return;
+
+  const q = String(filterQuery || "").trim().toLowerCase();
+  const activeId = selectedId || (getPrimaryBurner()?.burnerState?.fuelSpecId) || defaultBurnerSettings.fuelSpecId;
+
+  const matches = item => {
+    if (!q) return true;
+    const zStr = item.z != null ? String(item.z) : "";
+    return item.name.toLowerCase().includes(q)
+      || item.symbol.toLowerCase().includes(q)
+      || item.groupLabel.toLowerCase().includes(q)
+      || item.wavelengthNm.toLowerCase().includes(q)
+      || item.role.toLowerCase().includes(q)
+      || zStr === q
+      || `z=${zStr}`.includes(q);
+  };
+
+  const matchedGases = LAB_BURNER_GASES.filter(matches);
+  const matchedElements = PERIODIC_FLAME_ELEMENTS.filter(matches);
+  const totalCount = matchedGases.length + matchedElements.length;
+
+  const formatGasOpt = g => {
+    const capTxt = g.isCombustible ? `Max ${formatBurnerTemp(g.flameTempC, burnerTempUnit, 0, true)}` : "Inert · Non-Flammable";
+    return `<option value="${g.id}"${g.id === activeId ? " selected" : ""}>${g.symbol} · ${g.name} (${capTxt})</option>`;
+  };
+
+  const parts = [];
+  if (matchedGases.length) {
+    const groups = [
+      "Chemistry Lab Fuel Gases",
+      "High-Temp Oxidizer Flames",
+      "Inert / Non-Flammable Lab Gases"
+    ];
+    groups.forEach(groupName => {
+      const items = matchedGases.filter(g => g.groupLabel === groupName);
+      if (items.length) {
+        parts.push(`<optgroup label="${groupName} (${items.length})">${items.map(formatGasOpt).join("")}</optgroup>`);
+      }
+    });
+  }
+  if (matchedElements.length) {
+    parts.push(
+      `<optgroup label="Lab Flame Tests & Elements (${matchedElements.length} · Z=1..118)">${
+        matchedElements.map(el =>
+          `<option value="${el.id}"${el.id === activeId ? " selected" : ""}>${el.z}. ${el.name} · ${el.isCombustible ? `Max ${formatBurnerTemp(el.flameTempC, burnerTempUnit, 0, true)}` : "Inert"} · ${el.wavelengthNm}</option>`
+        ).join("")
+      }</optgroup>`
+    );
+  }
+  if (!totalCount) {
+    parts.push(`<option value="${activeId}">No match — type gas (CH₄, O₂, H₂, CO, N₂) or 1..118</option>`);
+  }
+
+  select.innerHTML = parts.join("");
+  if (totalCount && [...select.options].some(o => o.value === activeId)) {
+    select.value = activeId;
+  }
+}
+
+let lastBurnerCtrlSig = "";
+let lastBurnerReadoutHtml = "";
+
+function syncBurnerControlRoomUI() {
+  const burner = getPrimaryBurner();
+  const state = burner ? burner.burnerState : defaultBurnerSettings;
+  const spec = getBurnerFlameSpecById(state.fuelSpecId);
+  const powerW = burner ? computeBurnerPowerW(burner) : 0;
+  const isInert = spec.isCombustible === false || (spec.flameTempC ?? 0) <= 0;
+  const isLit = !!(burner && state.lit && powerW > 0 && !isInert);
+  const mounted = burner ? getVesselMountedOnBurner(burner.id) : null;
+
+  const ctrlSig = `${burner?.id || "none"}|${burner?.preset?.label || ""}|${burnerTempUnit}|${spec.id}|${isLit}|${state.lit}|${Math.round(state.intensity)}|${Math.round(state.fuelValve)}|${Math.round(powerW)}`;
+  if (ctrlSig !== lastBurnerCtrlSig) {
+    lastBurnerCtrlSig = ctrlSig;
+
+    document.querySelectorAll("[data-burner-unit]").forEach(btn => {
+      btn.classList.toggle("is-active", btn.dataset.burnerUnit === burnerTempUnit);
+    });
+
+    const statusPill = $("#burner-live-status");
+    if (statusPill) {
+      statusPill.textContent = isInert
+        ? `INERT · ${spec.symbol}`
+        : (isLit ? `${Math.round(powerW)} W · ${spec.symbol}` : `STANDBY · ${spec.symbol}`);
+      statusPill.classList.toggle("is-lit", isLit);
+    }
+
+    const toggleBtn = $("#burner-power-toggle");
+    const powerLabel = $("#burner-power-label");
+    if (toggleBtn) {
+      toggleBtn.classList.toggle("is-lit", isLit);
+      toggleBtn.setAttribute("aria-pressed", String(isLit));
+    }
+    if (powerLabel) {
+      powerLabel.textContent = isInert ? "INERT (NO FIRE)" : (state.lit ? "IGNITION: ON" : "IGNITION: OFF");
+    }
+
+    const unitLabel = $("#burner-selected-unit");
+    if (unitLabel) {
+      unitLabel.textContent = burner
+        ? `${burner.id} · ${burner.preset.label}`
+        : "No burner on bench";
+    }
+
+    document.querySelectorAll("[data-flame-id]").forEach(chip => {
+      chip.classList.toggle("is-active", chip.dataset.flameId === spec.id);
+    });
+
+    const elSelect = $("#burner-element-select");
+    if (elSelect && elSelect.options.length <= 1) {
+      populateBurnerSpectraSelect("", spec.id);
+    } else if (elSelect && elSelect.value !== spec.id) {
+      if (elSelect.querySelector(`option[value="${CSS.escape(spec.id)}"]`)) {
+        elSelect.value = spec.id;
+      }
+    }
+
+    const specBadge = $("#burner-spectrum-badge");
+    if (specBadge) {
+      specBadge.textContent = isInert
+        ? `${spec.symbol} · INERT`
+        : `${spec.z ? `#${spec.z} ${spec.symbol}` : spec.symbol} · ${spec.wavelengthNm.split(" ")[0]} nm`;
+      specBadge.style.borderColor = spec.innerHex;
+      specBadge.style.color = spec.coreHex;
+    }
+
+    const flameOrb = $("#burner-flame-orb");
+    if (flameOrb) {
+      flameOrb.style.background = `radial-gradient(circle at 45% 40%, ${spec.coreHex} 0%, ${spec.innerHex} 45%, ${spec.outerHex} 92%)`;
+      flameOrb.style.boxShadow = isInert ? "none" : `0 0 14px ${spec.innerHex}`;
+    }
+
+    const specName = $("#burner-spectrum-name");
+    if (specName) specName.textContent = spec.z ? `Element #${spec.z} · ${spec.name}` : `${spec.name} (${spec.symbol})`;
+    const specDetail = $("#burner-spectrum-detail");
+    if (specDetail) specDetail.textContent = spec.note || `${spec.wavelengthNm} · ${spec.flameTempC}°C`;
+
+    const maxCEl = $("#burner-max-c");
+    const maxFEl = $("#burner-max-f");
+    const maxKEl = $("#burner-max-k");
+    if (isInert) {
+      if (maxCEl) maxCEl.textContent = "Non-Flammable";
+      if (maxFEl) maxFEl.textContent = "Non-Flammable";
+      if (maxKEl) maxKEl.textContent = "Inert Gas";
+    } else {
+      if (maxCEl) maxCEl.textContent = `${spec.flameTempC} °C`;
+      if (maxFEl) maxFEl.textContent = `${Math.round(spec.flameTempC * 9 / 5 + 32)} °F`;
+      if (maxKEl) maxKEl.textContent = `${Math.round(spec.flameTempC + 273.15)} K`;
+    }
+
+    const autoIgniteEl = $("#burner-autoignite-val");
+    if (autoIgniteEl) {
+      if (isInert) {
+        autoIgniteEl.textContent = spec.boilingPointC != null ? `Inert (B.P. ${formatBurnerTemp(spec.boilingPointC, burnerTempUnit, 1)})` : "Non-Flammable";
+      } else if (spec.autoIgnitionC != null) {
+        autoIgniteEl.textContent = burnerTempUnit === "C"
+          ? (spec.autoIgnitionRange || formatBurnerTemp(spec.autoIgnitionC, "C", 0))
+          : formatBurnerTemp(spec.autoIgnitionC, burnerTempUnit, 0);
+      } else {
+        autoIgniteEl.textContent = spec.autoIgnitionRange || spec.role;
+      }
+    }
+
+    const liveFlameC = (burner && isLit) ? computeBurnerFlameTempC(burner) : BURNER_THERMAL_MODEL.ambientC;
+    const rangeValEl = $("#burner-range-val");
+    if (rangeValEl) {
+      if (isInert) {
+        rangeValEl.textContent = `${formatBurnerTemp(BURNER_THERMAL_MODEL.ambientC, burnerTempUnit, 1)} (No Combustion)`;
+      } else {
+        rangeValEl.textContent = `${formatBurnerTemp(liveFlameC, burnerTempUnit, 0)} / ${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}`;
+      }
+    }
+
+    document.querySelectorAll("[data-intensity-preset]").forEach(btn => {
+      btn.classList.toggle("is-active", Math.round(state.intensity) === Number(btn.dataset.intensityPreset));
+    });
+
+    const intensitySlider = $("#burner-intensity-slider");
+    const intensityVal = $("#burner-intensity-val");
+    if (intensitySlider) intensitySlider.value = String(Math.round(state.intensity));
+    if (intensityVal) intensityVal.textContent = `${Math.round(state.intensity)}%`;
+
+    const fuelSlider = $("#burner-fuel-slider");
+    const fuelVal = $("#burner-fuel-val");
+    if (fuelSlider) fuelSlider.value = String(Math.round(state.fuelValve));
+    if (fuelVal) fuelVal.textContent = `${Math.round(state.fuelValve)}%`;
+  }
+
+  const readout = $("#burner-target-readout");
+  if (readout) {
+    let nextHtml = "";
+    if (!burner) {
+      nextHtml = isInert
+        ? `Selected: <strong>${spec.name}</strong> (Non-Flammable Inert Gas — does not ignite in a burner).`
+        : `Selected: <strong>${spec.name}</strong> · Max <strong>${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}</strong>. Click <strong>IGNITION: ON</strong> to start.`;
+    } else if (mounted) {
+      const tempC = mounted.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+      const vol = mounted.liquid?.volumeMl ?? 0;
+      const phaseTxt = vol > 0 && tempC >= 99.2 ? " · BOILING" : "";
+      nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong>: <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}`;
+    } else if (isInert) {
+      nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · <strong>Non-Flammable Inert Gas</strong>). Switch to CH₄, H₂, C₃H₈, etc. to burn.`;
+    } else {
+      const liveFlameC = isLit ? computeBurnerFlameTempC(burner) : BURNER_THERMAL_MODEL.ambientC;
+      nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · ${isLit ? `${Math.round(powerW)} W · <strong>${formatBurnerTemp(liveFlameC, burnerTempUnit, 0)}</strong>` : "OFF"} · Cap <strong>${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}</strong>). Drag any vessel onto its 3D grate to heat.`;
+    }
+    if (nextHtml !== lastBurnerReadoutHtml) {
+      lastBurnerReadoutHtml = nextHtml;
+      readout.innerHTML = nextHtml;
+    }
+  }
+}
+
+function getPreferredVesselForBurner() {
+  if (selectedApparatusId) {
+    const sel = activeApparatusMap.get(selectedApparatusId);
+    if (sel && !sel.deleted && isLiquidVesselType(sel.type)) return sel;
+  }
+  return getAllActiveApparatus().find(it => !it.deleted && isLiquidVesselType(it.type)) || null;
+}
+
+function ensureBurnerOnBench() {
+  let burner = getPrimaryBurner();
+  if (!burner) {
+    burner = addApparatus("burner", 1200, { frame: false });
+  }
+  return burner;
+}
+
+function updateActiveBurnerSettings(patch) {
+  const burner = getPrimaryBurner();
+  Object.assign(defaultBurnerSettings, patch);
+  if (burner && burner.burnerState) {
+    Object.assign(burner.burnerState, patch);
+    syncBurner3DVisuals(burner, performance.now() / 1000);
+  }
+  syncBurnerControlRoomUI();
+}
+
+function updateApparatusLiquid(item) {
+  if (!item.liquid) return;
+  const { preset, group, liquid } = item;
+  const oldGroup = group.children.find(c => c.name === "ApparatusLiquidGroup");
+  if (oldGroup) {
+    group.remove(oldGroup);
+    oldGroup.traverse(c => { if (c.geometry) c.geometry.dispose(); });
+  }
+
+  const { group: newLiqGroup, material } = createLiquidMesh(preset, liquid.volumeMl, liquid.color, liquid.material);
+  group.add(newLiqGroup);
+  liquid.meshGroup = newLiqGroup;
+  liquid.material = material;
+}
+
+// --- HIGHLIGHTED SUBTLE UPPER-COLLAR THERMAL READOUT ON EVERY VESSEL ---
+function drawVesselThermalCanvas(canvas, ctx, item) {
+  if (!canvas || !ctx || !item) return;
+  const w = 512;
+  const h = 184;
+  ctx.setTransform(0.75, 0, 0, 0.75, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const unit = getActiveLabTempUnit();
+  const isGasChamber = item.type === "gaschamber";
+  const gasTel = isGasChamber
+    ? computeGasChamberState({
+        specId: item.gasState?.specId,
+        volumeMl: item.preset.capacityMl,
+        tempC: item.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC,
+        moles: item.gasState?.moles,
+        hvIonizerOn: item.gasState?.hvIonizerOn
+      })
+    : null;
+  const tempC = isGasChamber
+    ? gasTel.tempC
+    : (item.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
+  const hasLiquid = isGasChamber ? true : (item.liquid?.volumeMl ?? 0) > 0.005;
+  const zone = isGasChamber
+    ? {
+        label: `${gasTel.spec.symbol} · ${gasTel.phase} · ${gasTel.pressureAtm.toFixed(1)} atm`,
+        colorHex: gasTel.phase === "PLASMA" ? "#e879f9" : (gasTel.phase === "SOLID" ? "#cbd5e1" : (gasTel.phase === "LIQUID" ? "#38bdf8" : gasTel.spec.innerHex)),
+        bgTint: gasTel.phase === "PLASMA" ? "rgba(147, 51, 234, 0.36)" : "rgba(14, 116, 144, 0.34)"
+      }
+    : getThermalZoneInfo(tempC, hasLiquid);
+
+  // Subtle frosted sapphire-obsidian glass capsule blended smoothly over glassware
+  const bgGrad = ctx.createLinearGradient(0, 8, w, h - 8);
+  bgGrad.addColorStop(0, "rgba(15, 25, 46, 0.86)");
+  bgGrad.addColorStop(0.5, "rgba(7, 13, 26, 0.82)");
+  bgGrad.addColorStop(1, "rgba(10, 18, 36, 0.88)");
+  ctx.fillStyle = bgGrad;
+  ctx.beginPath();
+  ctx.roundRect(10, 10, w - 20, h - 20, 38);
+  ctx.fill();
+
+  // Subtle upper glass specular sheen
+  const sheenGrad = ctx.createLinearGradient(0, 10, 0, h * 0.48);
+  sheenGrad.addColorStop(0, "rgba(255, 255, 255, 0.14)");
+  sheenGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+  ctx.fillStyle = sheenGrad;
+  ctx.beginPath();
+  ctx.roundRect(12, 12, w - 24, h * 0.42, 34);
+  ctx.fill();
+
+  // Highlighted luminous outer halo (fast double-stroke glow without CPU blur)
+  ctx.save();
+  ctx.globalAlpha = 0.28;
+  ctx.strokeStyle = zone.colorHex;
+  ctx.lineWidth = 11;
+  ctx.beginPath();
+  ctx.roundRect(10, 10, w - 20, h - 20, 38);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.strokeStyle = zone.colorHex;
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.roundRect(10, 10, w - 20, h - 20, 38);
+  ctx.stroke();
+
+  // Inner soft highlight frame
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.20)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(17, 17, w - 34, h - 34, 31);
+  ctx.stroke();
+
+  // Crisp luminous temperature digits
+  const tempVal = formatBurnerTemp(tempC, unit, Math.abs(tempC) >= 200 ? 0 : 1, false);
+  const heroLine = isGasChamber && gasTel.electronsReleased > 1e6
+    ? `${tempVal} · ${gasTel.electronsFormatted}`
+    : tempVal;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = "rgba(2, 6, 16, 0.96)";
+  ctx.font = heroLine.length > 14 ? "900 38px ui-monospace, monospace" : (heroLine.length > 9 ? "900 54px ui-monospace, monospace" : "900 68px ui-monospace, monospace");
+  ctx.strokeText(heroLine, w / 2, 68);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(heroLine, w / 2, 68);
+
+  // Highlighted tinted status pill with glowing status dot
+  ctx.fillStyle = zone.bgTint;
+  ctx.strokeStyle = zone.colorHex;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(36, 114, w - 72, 46, 23);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.font = zone.label.length > 16 ? "900 22px Inter, -apple-system, sans-serif" : "900 28px Inter, -apple-system, sans-serif";
+  const labelW = ctx.measureText(zone.label).width;
+  const dotX = w / 2 - labelW / 2 - 16;
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = zone.colorHex;
+  ctx.beginPath();
+  ctx.arc(dotX, 137, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = zone.colorHex;
+  ctx.beginPath();
+  ctx.arc(dotX, 137, 6.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillText(zone.label, w / 2 + 8, 138);
+}
+
+function attachVesselThermalBadge(group, preset, assets, id) {
+  if (!group || !assets) return;
+  const r = Math.max(0.08, assets.radius || 0.4);
+  const h = Math.max(0.16, assets.height || 0.8);
+  const isFlask = preset?.type === "flask";
+  const isRoundFlask = preset?.type === "roundflask";
+  const isNecked = isFlask || isRoundFlask;
+  const isTube = preset?.type === "testtube";
+
+  // Anchor directly on upper collar / neck wall of each vessel (below lip, above mL graduations)
+  const collarRadius = isNecked ? Math.max(0.06, (assets.neckRadius || r * 0.42) * 1.04) : r;
+  const yCollar = isRoundFlask ? h * 0.855 : (isFlask ? h * 0.835 : h * 0.865);
+
+  let badgeW = isNecked || isTube
+    ? Math.max(0.28, Math.min(0.68, Math.max(collarRadius * 1.95, h * 0.24)))
+    : Math.max(0.32, Math.min(0.84, Math.max(collarRadius * 1.24, h * 0.28)));
+  let badgeH = badgeW * (184 / 512);
+  const maxBandH = isNecked ? h * 0.145 : h * 0.165;
+  if (badgeH > maxBandH && maxBandH > 0.05) {
+    badgeH = maxBandH;
+    badgeW = badgeH * (512 / 184);
+  }
+
+  const pivot = new THREE.Group();
+  pivot.name = "VesselThermalBadgePivot";
+
+  const surfaceClearance = Math.max(0.009, collarRadius * 0.03);
+  const bendRadius = Math.max(collarRadius + surfaceClearance, badgeW / 1.15);
+
+  const geo = new THREE.PlaneGeometry(badgeW, badgeH, 16, 2);
+  const posAttr = geo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const xFlat = posAttr.getX(i);
+    const theta = xFlat / bendRadius;
+    posAttr.setX(i, Math.sin(theta) * bendRadius);
+    posAttr.setZ(i, -bendRadius * (1 - Math.cos(theta)));
+  }
+  geo.computeVertexNormals();
+
+  const mount = new THREE.Group();
+  mount.position.set(0, yCollar, collarRadius + surfaceClearance);
+  mount.rotation.x = -0.04;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 384;
+  canvas.height = 138;
+  const ctx = canvas.getContext("2d");
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 1;
+
+  const face = new THREE.Mesh(
+    geo,
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false, side: THREE.DoubleSide })
+  );
+  face.renderOrder = 8;
+  face.userData.beakerId = id;
+  face.frustumCulled = false;
+
+  mount.add(face);
+  pivot.add(mount);
+  group.add(pivot);
+
+  group.userData.thermalBadgeRefs = {
+    pivot,
+    canvas,
+    ctx,
+    tex,
+    face,
+    backing: null,
+    lastSig: "",
+    lastMetaSig: "",
+    lastRedrawMs: 0
+  };
+}
+
+function syncVesselThermalBadge(item, forceRedraw = false) {
+  if (!item || item.type === "burner" || !item.group) return;
+  const refs = item.group.userData?.thermalBadgeRefs;
+  if (!refs || !refs.canvas || !refs.ctx || !refs.tex) return;
+
+  const unit = getActiveLabTempUnit();
+  const isGasChamber = item.type === "gaschamber";
+  const tempC = isGasChamber
+    ? (item.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
+    : (item.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
+  const vol = item.liquid?.volumeMl ?? 0;
+  const hasLiquid = isGasChamber ? true : vol > 0.005;
+  const zoneLabel = isGasChamber
+    ? `${item.gasState?.specId || ""}|${item.gasState?.fillMult || 1}|${!!item.gasState?.hvIonizerOn}`
+    : getThermalZoneInfo(tempC, hasLiquid).label;
+  const metaSig = `${unit}|${vol.toFixed(2)}|${zoneLabel}`;
+  const tempKey = Math.abs(tempC) >= 200 ? String(Math.round(tempC)) : (Math.round(tempC * 2) / 2).toFixed(1);
+  const sig = `${metaSig}|${tempKey}`;
+  if (!forceRedraw && sig === refs.lastSig) return;
+
+  const nowMs = performance.now();
+  const metaChanged = metaSig !== refs.lastMetaSig;
+  if (!forceRedraw && !metaChanged && refs.lastRedrawMs > 0 && (nowMs - refs.lastRedrawMs < 420 || nowMs - lastLiveTexUploadMs < 60)) {
+    return;
+  }
+
+  drawVesselThermalCanvas(refs.canvas, refs.ctx, item);
+  refs.tex.needsUpdate = true;
+  refs.lastSig = sig;
+  refs.lastMetaSig = metaSig;
+  refs.lastRedrawMs = nowMs;
+  lastLiveTexUploadMs = nowMs;
+}
+
+function syncAllVesselThermalBadges(forceRedraw = false) {
+  for (const item of activeApparatusMap.values()) {
+    if (item && !item.deleted && item.type !== "burner") {
+      syncVesselThermalBadge(item, forceRedraw);
+    }
+  }
+}
+
+function orientVesselBadgesToCamera() {
+  if (!camera) return;
+  for (const item of activeApparatusMap.values()) {
+    if (item.deleted || item.type === "burner" || !item.group) continue;
+    const pivot = item.group.userData?.thermalBadgeRefs?.pivot;
+    if (!pivot) continue;
+    const dx = camera.position.x - item.group.position.x;
+    const dz = camera.position.z - item.group.position.z;
+    pivot.rotation.y = Math.atan2(dx, dz) - item.group.rotation.y;
+  }
+}
+
+const _electronDummy = new THREE.Object3D();
+
+function create3DGasChamberGroup(preset, id) {
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const baseCapH = Math.max(0.045, h * 0.11);
+  const topCapY = h * 0.80;
+  const bodyBottomY = baseCapH;
+  const bodyTopY = topCapY;
+  const innerR = r * 0.86;
+  const chamberH = Math.max(0.12, bodyTopY - bodyBottomY);
+
+  const group = new THREE.Group();
+  group.name = `Gas Chamber ${id} · ${preset.label}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = "gaschamber";
+  group.userData.capacityMl = preset.capacityMl;
+
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.88, roughness: 0.24 });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.72, roughness: 0.34 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.85, roughness: 0.25 });
+
+  // 1. Heavy Conductive Stainless Base Flange (absorbs burner flame heat)
+  const basePlate = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 1.06, r * 1.12, baseCapH, 48),
+    darkMetalMat
+  );
+  basePlate.position.y = baseCapH * 0.5;
+  basePlate.castShadow = true;
+  basePlate.receiveShadow = true;
+  group.add(basePlate);
+
+  const baseTrim = new THREE.Mesh(
+    new THREE.TorusGeometry(r * 1.03, Math.max(0.008, r * 0.03), 10, 48),
+    steelMat
+  );
+  baseTrim.rotation.x = Math.PI / 2;
+  baseTrim.position.y = baseCapH;
+  group.add(baseTrim);
+
+  // 2. Thick-Walled Quartz-Borosilicate Pressure Chamber Cylinder
+  const { glassMat } = createBorosilicateGlassMaterials(r);
+  const glassWall = new THREE.Mesh(
+    new THREE.CylinderGeometry(r, r, chamberH, 56, 1, true),
+    glassMat
+  );
+  glassWall.position.y = bodyBottomY + chamberH * 0.5;
+  glassWall.renderOrder = 2.2;
+  group.add(glassWall);
+
+  // 3. Top Sealed Steel Manifold + Pressure Relief Gauge + Brass Stopcock Valve
+  const topCapH = Math.max(0.04, h * 0.08);
+  const topCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 1.04, r * 1.06, topCapH, 48),
+    steelMat
+  );
+  topCap.position.y = bodyTopY + topCapH * 0.5;
+  topCap.castShadow = true;
+  group.add(topCap);
+
+  const valveStem = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 0.14, r * 0.16, h * 0.10, 20),
+    brassMat
+  );
+  valveStem.position.y = bodyTopY + topCapH + h * 0.05;
+  group.add(valveStem);
+
+  const valveWheel = new THREE.Mesh(
+    new THREE.TorusGeometry(r * 0.28, Math.max(0.008, r * 0.035), 10, 24),
+    brassMat
+  );
+  valveWheel.rotation.x = Math.PI / 2;
+  valveWheel.position.y = bodyTopY + topCapH + h * 0.095;
+  group.add(valveWheel);
+
+  // Mini side pressure gauge housing
+  const gaugeDial = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 0.22, r * 0.22, r * 0.10, 24),
+    darkMetalMat
+  );
+  gaugeDial.rotation.x = Math.PI / 2;
+  gaugeDial.position.set(r * 0.52, bodyTopY + topCapH * 0.65, r * 0.48);
+  group.add(gaugeDial);
+
+  // 4. Dual Internal Tungsten Ionization Electrodes (Cathode & Anode)
+  const electrodeH = chamberH * 0.72;
+  const electrodeR = Math.max(0.008, r * 0.042);
+  const electrodeMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    metalness: 0.9,
+    roughness: 0.2
+  });
+  const leftElec = new THREE.Mesh(new THREE.CylinderGeometry(electrodeR, electrodeR * 0.75, electrodeH, 14), electrodeMat);
+  leftElec.position.set(-r * 0.34, bodyTopY - electrodeH * 0.5, 0);
+  group.add(leftElec);
+
+  const rightElec = new THREE.Mesh(new THREE.CylinderGeometry(electrodeR, electrodeR * 0.75, electrodeH, 14), electrodeMat);
+  rightElec.position.set(r * 0.34, bodyTopY - electrodeH * 0.5, 0);
+  group.add(rightElec);
+
+  // 5. Phase Visualizations inside chamber: Solid Crystal Core | Liquid Pool | Volumetric Gas Glow
+  const solidMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.25,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.92
+  });
+  const solidCore = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(innerR * 0.52, 1),
+    solidMat
+  );
+  solidCore.position.y = bodyBottomY + innerR * 0.44;
+  solidCore.visible = false;
+  group.add(solidCore);
+
+  const liquidPoolMat = new THREE.MeshPhysicalMaterial({
+    color: 0x38bdf8,
+    roughness: 0.05,
+    ior: 1.33,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false
+  });
+  const liquidPoolH = chamberH * 0.30;
+  const liquidPool = new THREE.Mesh(
+    new THREE.CylinderGeometry(innerR * 0.96, innerR * 0.96, liquidPoolH, 36),
+    liquidPoolMat
+  );
+  liquidPool.position.y = bodyBottomY + liquidPoolH * 0.5 + 0.004;
+  liquidPool.visible = false;
+  liquidPool.renderOrder = 2.0;
+  group.add(liquidPool);
+
+  const gasGlowMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.14,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const gasGlow = new THREE.Mesh(
+    new THREE.CylinderGeometry(innerR * 0.88, innerR * 0.88, chamberH * 0.90, 24),
+    gasGlowMat
+  );
+  gasGlow.position.y = bodyBottomY + chamberH * 0.5;
+  gasGlow.renderOrder = 2.1;
+  group.add(gasGlow);
+
+  // 6. Instanced Free-Electron (e-) & Excited Molecule Particle Swarm
+  const particleCount = 24;
+  const electronGeo = new THREE.SphereGeometry(Math.max(0.010, r * 0.055), 8, 8);
+  const electronMat = new THREE.MeshBasicMaterial({
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const electronInst = new THREE.InstancedMesh(electronGeo, electronMat, particleCount);
+  electronInst.frustumCulled = false;
+  electronInst.renderOrder = 3.0;
+  group.add(electronInst);
+
+  const particles = [];
+  for (let i = 0; i < particleCount; i++) {
+    particles.push({
+      angle: (i / particleCount) * Math.PI * 2,
+      radFrac: 0.22 + ((i * 37) % 100) / 145,
+      yFrac: 0.12 + ((i * 53) % 100) / 128,
+      speedMult: 0.7 + ((i * 19) % 100) / 110,
+      phase: i * 0.91
+    });
+  }
+
+  // 7. Grounded Contact Shadow + Selection Highlight Ring
+  const shadowTex = createContactShadowTexture();
+  if (shadowTex) {
+    const contactDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(r * 1.18, 48),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.76, depthWrite: false })
+    );
+    contactDisc.rotation.x = -Math.PI / 2;
+    contactDisc.position.y = 0.002;
+    contactDisc.renderOrder = 0;
+    group.add(contactDisc);
+  }
+
+  const indMaterial = new THREE.MeshBasicMaterial({
+    color: COLOR_MINT,
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const selectionMesh = new THREE.Mesh(new THREE.RingGeometry(1, 1.14, 64), indMaterial);
+  selectionMesh.rotation.x = -Math.PI / 2;
+  selectionMesh.scale.set(r * 1.22, r * 1.22, 1);
+  selectionMesh.position.y = 0.006;
+  selectionMesh.visible = false;
+  selectionMesh.renderOrder = 1;
+  selectionMesh.userData.isHighlightRing = true;
+  group.add(selectionMesh);
+
+  attachVesselThermalBadge(group, preset, { radius: r, neckRadius: r * 0.94, height: h }, id);
+
+  group.traverse(child => {
+    if (child.isMesh) {
+      child.userData.beakerId = id;
+      child.frustumCulled = false;
+    }
+  });
+
+  group.userData.gasChamberRefs = {
+    innerR,
+    bodyBottomY,
+    chamberH,
+    solidCore,
+    solidMat,
+    liquidPool,
+    liquidPoolMat,
+    gasGlow,
+    gasGlowMat,
+    electrodeMat,
+    electronInst,
+    electronMat,
+    particles,
+    valveWheel,
+    lastPhase: ""
+  };
+
+  return group;
+}
+
+function syncGasChamberVisuals(item, timeSec = 0) {
+  if (!item || item.type !== "gaschamber" || !item.group || !item.gasState) return;
+  const refs = item.group.userData?.gasChamberRefs;
+  if (!refs) return;
+
+  const gs = item.gasState;
+  const tel = computeGasChamberState({
+    specId: gs.specId,
+    volumeMl: item.preset.capacityMl,
+    tempC: gs.temperatureC,
+    moles: gs.moles,
+    hvIonizerOn: gs.hvIonizerOn
+  });
+  gs.lastTelemetry = tel;
+
+  const isPlasma = tel.phase === "PLASMA";
+  const isGas = tel.phase === "GAS";
+  const isLiquid = tel.phase === "LIQUID";
+  const isSolid = tel.phase === "SOLID";
+
+  refs.solidCore.visible = isSolid;
+  refs.liquidPool.visible = isLiquid;
+  refs.gasGlow.visible = isGas || isPlasma;
+
+  if (isLiquid) {
+    refs.liquidPoolMat.color.set(tel.spec.innerHex);
+  }
+  if (isSolid) {
+    refs.solidMat.color.set(tel.spec.coreHex);
+  }
+
+  // Electrode & plasma emission glow
+  if (gs.hvIonizerOn || isPlasma) {
+    refs.electrodeMat.emissive.set(tel.spec.innerHex);
+    refs.electrodeMat.emissiveIntensity = isPlasma ? 2.2 : 1.0;
+  } else {
+    refs.electrodeMat.emissive.setHex(0x000000);
+    refs.electrodeMat.emissiveIntensity = 0;
+  }
+
+  if (refs.gasGlow.visible) {
+    refs.gasGlowMat.color.set(isPlasma ? tel.spec.coreHex : tel.spec.innerHex);
+    refs.gasGlowMat.opacity = isPlasma
+      ? 0.28 + Math.min(0.32, tel.ionizationPct / 160)
+      : Math.min(0.24, 0.07 + tel.pressureAtm * 0.03);
+  }
+
+  // Animate free-electron (e-) & kinetic molecule swarm
+  const showParticles = !isSolid;
+  refs.electronInst.visible = showParticles;
+  if (showParticles) {
+    refs.electronMat.color.set(isPlasma ? "#fef08a" : tel.spec.innerHex);
+    const speedFactor = prefersReducedMotion ? 0.25 : Math.min(6.5, Math.max(0.5, tel.rmsSpeedMs / 320));
+    const activeCount = isLiquid
+      ? 8
+      : (isPlasma ? refs.particles.length : Math.min(refs.particles.length, Math.max(10, Math.round(10 + tel.ionizationPct * 0.3))));
+
+    for (let i = 0; i < refs.particles.length; i++) {
+      if (i >= activeCount) {
+        _electronDummy.position.set(0, -10, 0);
+        _electronDummy.scale.setScalar(0.0001);
+        _electronDummy.updateMatrix();
+        refs.electronInst.setMatrixAt(i, _electronDummy.matrix);
+        continue;
+      }
+      const p = refs.particles[i];
+      const ang = p.angle + timeSec * speedFactor * p.speedMult;
+      const rad = refs.innerR * p.radFrac * (isPlasma ? (0.85 + 0.2 * Math.sin(timeSec * 5 + p.phase)) : 1.0);
+      const ySpan = isLiquid ? refs.chamberH * 0.26 : refs.chamberH * 0.82;
+      const py = refs.bodyBottomY + 0.03 + (((p.yFrac + timeSec * 0.14 * speedFactor * p.speedMult) % 1) * ySpan);
+      _electronDummy.position.set(Math.cos(ang) * rad, py, Math.sin(ang) * rad);
+      const eScale = isPlasma ? (1.1 + 0.45 * Math.sin(timeSec * 12 + p.phase)) : 0.72;
+      _electronDummy.scale.setScalar(eScale);
+      _electronDummy.updateMatrix();
+      refs.electronInst.setMatrixAt(i, _electronDummy.matrix);
+    }
+    refs.electronInst.instanceMatrix.needsUpdate = true;
+  }
+
+  // Spin brass valve wheel gently when venting/loading or pressurizing
+  if (refs.valveWheel) {
+    refs.valveWheel.rotation.z = (gs.fillMult || 1) * 0.65;
+  }
+}
+
+function getSelectedOrPrimaryGasChamber() {
+  if (selectedApparatusId) {
+    const sel = activeApparatusMap.get(selectedApparatusId);
+    if (sel && !sel.deleted && sel.type === "gaschamber") return sel;
+  }
+  for (const it of activeApparatusMap.values()) {
+    if (!it.deleted && it.type === "gaschamber") return it;
+  }
+  return null;
+}
+
+function populateGasChamberSpeciesSelect(selectedId = defaultGasChamberSettings.specId) {
+  const sel = $("#gaschamber-species-select");
+  if (!sel) return;
+  const gasOpts = GAS_CHAMBER_GASES.map(g => {
+    const bpTxt = formatBurnerTemp(g.boilingC, burnerTempUnit, 0, true);
+    return `<option value="${g.id}"${g.id === selectedId ? " selected" : ""}>${g.symbol} · ${g.name} (B.P. ${bpTxt} · IE₁ ${g.ionizationEv.toFixed(1)} eV)</option>`;
+  }).join("");
+  const elOpts = GAS_CHAMBER_ELEMENTS.map(el => {
+    const bpTxt = formatBurnerTemp(el.boilingC, burnerTempUnit, 0, true);
+    return `<option value="${el.id}"${el.id === selectedId ? " selected" : ""}>${el.z}. ${el.name} (B.P. ${bpTxt} · IE₁ ${el.ionizationEv.toFixed(1)} eV)</option>`;
+  }).join("");
+  sel.innerHTML = `<optgroup label="Laboratory Gases (${GAS_CHAMBER_GASES.length})">${gasOpts}</optgroup><optgroup label="Periodic Elements (Z=1..118)">${elOpts}</optgroup>`;
+  sel.value = selectedId;
+}
+
+let lastGasChamberUiSig = "";
+
+function syncGasChamberControlRoomUI(force = false) {
+  const dock = $("#gaschamber-control-dock");
+  if (!dock) return;
+  const chamber = getSelectedOrPrimaryGasChamber();
+  const gs = chamber?.gasState || {
+    specId: defaultGasChamberSettings.specId,
+    fillMult: defaultGasChamberSettings.fillMult,
+    hvIonizerOn: defaultGasChamberSettings.hvIonizerOn,
+    temperatureC: BURNER_THERMAL_MODEL.ambientC,
+    moles: (250 / 1000) / 24.16 * defaultGasChamberSettings.fillMult
+  };
+  const volMl = chamber?.preset?.capacityMl || Number($("#gaschamber-capacity-select")?.value || 250);
+  const tel = computeGasChamberState({
+    specId: gs.specId,
+    volumeMl: volMl,
+    tempC: gs.temperatureC,
+    moles: gs.moles,
+    hvIonizerOn: gs.hvIonizerOn
+  });
+
+  const sig = `${chamber?.id || "preview"}|${volMl}|${tel.spec.id}|${gs.fillMult}|${gs.hvIonizerOn}|${tel.tempC.toFixed(1)}|${burnerTempUnit}`;
+  if (!force && sig === lastGasChamberUiSig) return;
+  lastGasChamberUiSig = sig;
+
+  const specSel = $("#gaschamber-species-select");
+  if (specSel && specSel.options.length <= 1) {
+    populateGasChamberSpeciesSelect(tel.spec.id);
+  } else if (specSel && specSel.value !== tel.spec.id) {
+    specSel.value = tel.spec.id;
+  }
+
+  const fillSel = $("#gaschamber-fill-select");
+  if (fillSel) fillSel.value = String(gs.fillMult ?? 1);
+
+  const ionBtn = $("#gaschamber-ionizer-btn");
+  if (ionBtn) {
+    ionBtn.classList.toggle("is-active", !!gs.hvIonizerOn);
+    ionBtn.setAttribute("aria-pressed", String(!!gs.hvIonizerOn));
+    ionBtn.textContent = gs.hvIonizerOn ? "⚡ Cathode Ionizer: ON" : "⚡ Cathode Ionizer: OFF";
+  }
+
+  const titleEl = $("#gc-live-title");
+  if (titleEl) {
+    titleEl.textContent = `${tel.spec.symbol} · ${tel.spec.name} (${formatBurnerTemp(tel.tempC, burnerTempUnit, 1)})`;
+  }
+  const phaseEl = $("#gc-live-phase");
+  if (phaseEl) {
+    phaseEl.textContent = tel.phase;
+    phaseEl.classList.remove("is-plasma", "is-liquid", "is-solid");
+    if (tel.phase === "PLASMA") phaseEl.classList.add("is-plasma");
+    else if (tel.phase === "LIQUID") phaseEl.classList.add("is-liquid");
+    else if (tel.phase === "SOLID") phaseEl.classList.add("is-solid");
+  }
+
+  const mpStr = tel.spec.meltingC != null ? formatBurnerTemp(tel.spec.meltingC, burnerTempUnit, 0, true) : "—";
+  const bpStr = formatBurnerTemp(tel.spec.boilingC, burnerTempUnit, 0, true);
+  const mpbpEl = $("#gc-live-mpbp");
+  if (mpbpEl) mpbpEl.textContent = `${mpStr} / ${bpStr}`;
+  const pressEl = $("#gc-live-press");
+  if (pressEl) pressEl.textContent = `${tel.pressureAtm.toFixed(2)} atm`;
+  const ieEl = $("#gc-live-ie");
+  if (ieEl) ieEl.textContent = `${tel.spec.ionizationEv.toFixed(2)} eV (${tel.spec.valenceElectrons} val e⁻)`;
+  const elEl = $("#gc-live-electrons");
+  if (elEl) elEl.textContent = `${tel.electronsFormatted} (${tel.ionizationPct.toFixed(2)}%)`;
+  const spdEl = $("#gc-live-speed");
+  if (spdEl) spdEl.textContent = `${Math.round(tel.rmsSpeedMs)} m/s`;
+  const lamEl = $("#gc-live-lambda");
+  if (lamEl) lamEl.textContent = tel.spec.wavelengthNm;
+}
+
+function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
+  const mounted = scaleItem ? getVesselMountedOnScale(scaleItem.id) : null;
+  const st = scaleItem?.scaleState || defaultScaleSettings;
+  const capG = scaleItem?.preset?.capacityMl || Number($("#scale-capacity-select")?.value || 2200);
+  const readG = scaleItem?.preset?.readabilityG || (capG <= 500 ? 0.0001 : capG <= 2200 ? 0.001 : capG <= 5000 ? 0.01 : 0.1);
+  return {
+    scaleItem,
+    mounted,
+    st,
+    tel: computeBalanceTelemetry({
+      maxCapacityG: capG,
+      readabilityG: readG,
+      unitId: st.unitId || "g",
+      formula: st.formula || "H2O",
+      substanceName: st.substanceName || "Water (Pure Distilled)",
+      molarMassG: st.molarMassG || 18.015,
+      densityGml: st.densityGml || 0.998,
+      tareOffsetG: st.tareOffsetG || 0,
+      addedMassG: st.addedMassG || 0,
+      mountedVessel: mounted
+    })
+  };
+}
+
+function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
+  if (!canvas || !ctx || !tel) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Backlit analytical green-cyan laboratory LCD
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, tel.overload ? "#3b0a0a" : "#07261f");
+  grad.addColorStop(1, tel.overload ? "#1e0707" : "#041612");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = tel.overload ? "rgba(248, 113, 113, 0.7)" : "rgba(52, 211, 153, 0.5)";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  // Top status row
+  ctx.font = "bold 18px ui-monospace, monospace";
+  ctx.fillStyle = tel.overload ? "#fecaca" : (scaleItem?.scaleState?.hold ? "#fde68a" : "#6ee7b7");
+  const stText = tel.overload ? "OVERLOAD" : (scaleItem?.scaleState?.hold ? "HOLD LOCK" : "STABLE · NET");
+  ctx.fillText(stText, 20, 32);
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.textAlign = "right";
+  const capStr = tel.maxCapacityG >= 1000 ? `${tel.maxCapacityG / 1000} kg` : `${tel.maxCapacityG} g`;
+  ctx.fillText(`OIML ${scaleItem?.id || "S001"} · MAX ${capStr}`, w - 20, 32);
+
+  // Hero digital measurement readout
+  ctx.textAlign = "right";
+  ctx.fillStyle = tel.overload ? "#fca5a5" : "#ecfdf5";
+  ctx.font = "bold 62px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  const heroTxt = tel.overload ? "ERR -- HI" : tel.displayFormatted;
+  ctx.fillText(heroTxt, w - 92, 114);
+
+  ctx.fillStyle = "#34d399";
+  ctx.font = "bold 28px ui-monospace, monospace";
+  ctx.fillText(tel.overload ? "MAX" : tel.unit.symbol, w - 20, 114);
+
+  // Divider
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(18, 134);
+  ctx.lineTo(w - 18, 134);
+  ctx.stroke();
+
+  // Stoichiometry & vessel breakdown footer
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#bae6fd";
+  ctx.font = "bold 18px ui-monospace, monospace";
+  const targetLabel = mounted ? `${getApparatusDisplayName(mounted)} (${mounted.id})` : `Sample ${tel.formula}`;
+  ctx.fillText(`${targetLabel} · M=${tel.molarMassG.toFixed(2)} g/mol`, 20, 162);
+
+  ctx.fillStyle = "#6ee7b7";
+  ctx.font = "16px ui-monospace, monospace";
+  ctx.fillText(`n=${tel.moles.toFixed(4)} mol | ${tel.massKg.toFixed(4)} kg | W=${tel.weightN.toFixed(3)} N`, 20, 192);
+  ctx.textAlign = "left";
+}
+
+function create3DScaleGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `${preset.label} Digital Balance ${id}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = "scale";
+  group.userData.capacityMl = preset.capacityMl;
+
+  const capScale = Math.max(0.84, Math.min(1.58, (preset.diameterMm || 196) / 196));
+  const bodyW = 2.15 * capScale;
+  const bodyD = 2.48 * capScale;
+  const bodyH = 0.34 * capScale;
+
+  const darkHousingMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    metalness: 0.42,
+    roughness: 0.44
+  });
+  const brushedSteelMat = new THREE.MeshStandardMaterial({
+    color: 0xd1d5db,
+    metalness: 0.86,
+    roughness: 0.22
+  });
+  const satinTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    metalness: 0.55,
+    roughness: 0.36
+  });
+  const emeraldBtnMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x059669,
+    emissiveIntensity: 0.25,
+    roughness: 0.32
+  });
+  const amberBtnMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.2,
+    roughness: 0.32
+  });
+  const cyanBtnMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.2,
+    roughness: 0.32
+  });
+
+  // 1. Adjustable Rubber Leveling Feet
+  const footGeo = new THREE.CylinderGeometry(0.11 * capScale, 0.13 * capScale, 0.08 * capScale, 16);
+  const footMat = new THREE.MeshStandardMaterial({ color: 0x090d14, roughness: 0.85, metalness: 0.1 });
+  const fx = bodyW * 0.41;
+  const fz = bodyD * 0.41;
+  [[-fx, -fz], [fx, -fz], [-fx, fz], [fx, fz]].forEach(([x, z]) => {
+    const foot = new THREE.Mesh(footGeo, footMat);
+    foot.position.set(x, 0.04 * capScale, z);
+    foot.castShadow = true;
+    group.add(foot);
+  });
+
+  // 2. Heavy Die-Cast Aluminum Lower Chassis
+  const chassis = new THREE.Mesh(
+    createChamferBoxGeometry(bodyW, bodyH, bodyD * 0.78, 0.035 * capScale),
+    darkHousingMat
+  );
+  chassis.position.set(0, 0.08 * capScale + bodyH * 0.5, -bodyD * 0.09);
+  chassis.castShadow = true;
+  chassis.receiveShadow = true;
+  group.add(chassis);
+
+  // 3. Load-Cell Pedestal + Brushed Stainless Weighing Platter
+  const chassisTopY = 0.08 * capScale + bodyH;
+  const neckCol = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32 * capScale, 0.38 * capScale, 0.09 * capScale, 28),
+    satinTrimMat
+  );
+  neckCol.position.set(0, chassisTopY + 0.045 * capScale, -bodyD * 0.09);
+  group.add(neckCol);
+
+  const panRadius = bodyW * (preset.panRadiusFrac || 0.38);
+  const panThickness = 0.055 * capScale;
+  const panWorldY = chassisTopY + 0.09 * capScale + panThickness;
+
+  const panRim = new THREE.Mesh(
+    new THREE.CylinderGeometry(panRadius, panRadius * 0.96, panThickness, 48),
+    brushedSteelMat
+  );
+  panRim.position.set(0, panWorldY - panThickness * 0.5, -bodyD * 0.09);
+  panRim.castShadow = true;
+  panRim.receiveShadow = true;
+  group.add(panRim);
+
+  // Subtle concentric weighing target engraving ring on pan
+  const panGuide = new THREE.Mesh(
+    new THREE.RingGeometry(panRadius * 0.62, panRadius * 0.66, 40),
+    new THREE.MeshBasicMaterial({ color: 0x475569, side: THREE.DoubleSide })
+  );
+  panGuide.rotation.x = -Math.PI / 2;
+  panGuide.position.set(0, panWorldY + 0.002, -bodyD * 0.09);
+  group.add(panGuide);
+
+  // Optional 3-wall clear glass Draft Shield on 500g (0.1mg) Micro-Analytical model
+  if (preset.capacityMl <= 500) {
+    const shieldH = 1.45 * capScale;
+    const shieldW = bodyW * 0.86;
+    const shieldMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.22,
+      roughness: 0.08,
+      metalness: 0.05,
+      transmission: 0.72,
+      depthWrite: false
+    });
+    const backGlass = new THREE.Mesh(new THREE.BoxGeometry(shieldW, shieldH, 0.024), shieldMat);
+    backGlass.position.set(0, chassisTopY + shieldH * 0.5, -bodyD * 0.09 - shieldW * 0.5);
+    group.add(backGlass);
+    const leftGlass = new THREE.Mesh(new THREE.BoxGeometry(0.024, shieldH, shieldW), shieldMat);
+    leftGlass.position.set(-shieldW * 0.5, chassisTopY + shieldH * 0.5, -bodyD * 0.09);
+    group.add(leftGlass);
+    const rightGlass = new THREE.Mesh(new THREE.BoxGeometry(0.024, shieldH, shieldW), shieldMat);
+    rightGlass.position.set(shieldW * 0.5, chassisTopY + shieldH * 0.5, -bodyD * 0.09);
+    group.add(rightGlass);
+  }
+
+  // 4. Tilted Front LCD Console & Tactile 3D Buttons
+  const consoleGroup = new THREE.Group();
+  consoleGroup.position.set(0, 0.08 * capScale + bodyH * 0.52, bodyD * 0.34);
+  consoleGroup.rotation.x = -0.48;
+
+  const consoleHousing = new THREE.Mesh(
+    createChamferBoxGeometry(bodyW * 0.96, 0.62 * capScale, 0.30 * capScale, 0.025 * capScale),
+    darkHousingMat
+  );
+  consoleHousing.castShadow = true;
+  consoleGroup.add(consoleHousing);
+
+  const lcdCanvas = document.createElement("canvas");
+  lcdCanvas.width = 512;
+  lcdCanvas.height = 224;
+  const lcdCtx = lcdCanvas.getContext("2d");
+  const lcdTex = new THREE.CanvasTexture(lcdCanvas);
+  lcdTex.colorSpace = THREE.SRGBColorSpace;
+  lcdTex.generateMipmaps = false;
+  lcdTex.minFilter = THREE.LinearFilter;
+  lcdTex.magFilter = THREE.LinearFilter;
+  lcdTex.anisotropy = 1;
+
+  const lcdMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(bodyW * 0.86, 0.36 * capScale),
+    new THREE.MeshBasicMaterial({ map: lcdTex, toneMapped: false })
+  );
+  lcdMesh.position.set(0, 0.08 * capScale, 0.155 * capScale);
+  consoleGroup.add(lcdMesh);
+
+  // Tactile 3D buttons: TARE | UNIT | HOLD
+  const btnW = bodyW * 0.24;
+  const btnH = 0.105 * capScale;
+  [
+    { ctrl: "tare", x: -bodyW * 0.28, mat: emeraldBtnMat },
+    { ctrl: "unit", x: 0, mat: cyanBtnMat },
+    { ctrl: "hold", x: bodyW * 0.28, mat: amberBtnMat }
+  ].forEach(bCfg => {
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(btnW, btnH, 0.04 * capScale), bCfg.mat);
+    btn.position.set(bCfg.x, -0.18 * capScale, 0.155 * capScale);
+    btn.userData.scaleControl = bCfg.ctrl;
+    consoleGroup.add(btn);
+  });
+
+  // Spirit Level Indicator dot (Emerald green centered bubble)
+  const spiritDot = new THREE.Mesh(
+    new THREE.CircleGeometry(0.042 * capScale, 16),
+    new THREE.MeshBasicMaterial({ color: 0x34d399 })
+  );
+  spiritDot.position.set(-bodyW * 0.39, 0.23 * capScale, 0.155 * capScale);
+  consoleGroup.add(spiritDot);
+
+  group.add(consoleGroup);
+
+  // 5. Floor Highlight Selection Ring
+  const hlRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.06, 1.15, 64),
+    new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+  );
+  hlRing.rotation.x = -Math.PI / 2;
+  hlRing.position.y = 0.008;
+  hlRing.visible = false;
+  hlRing.userData.isHighlightRing = true;
+  group.add(hlRing);
+
+  group.userData.scaleRefs = {
+    lcdCanvas,
+    lcdCtx,
+    lcdTex,
+    panWorldY,
+    panOffsetZ: -bodyD * 0.09,
+    lastLcdSig: ""
+  };
+
+  return group;
+}
+
+function syncScale3DVisuals(scaleItem, force = false) {
+  if (!scaleItem || scaleItem.type !== "scale" || !scaleItem.group || !scaleItem.scaleState) return;
+  const refs = scaleItem.group.userData?.scaleRefs;
+  if (!refs || !refs.lcdCanvas || !refs.lcdCtx || !refs.lcdTex) return;
+
+  const { tel, mounted } = getActiveScaleTelemetry(scaleItem);
+  const sig = `${tel.displayFormatted}|${tel.unit.id}|${tel.formula}|${tel.overload}|${scaleItem.scaleState.hold}|${mounted?.id || "none"}|${tel.tareOffsetG}`;
+  if (!force && sig === refs.lastLcdSig) return;
+  refs.lastLcdSig = sig;
+  renderScaleLcdCanvas(refs.lcdCanvas, refs.lcdCtx, scaleItem, tel, mounted);
+  refs.lcdTex.needsUpdate = true;
+}
+
+function populateBalanceControls() {
+  const unitSel = $("#balance-unit-select");
+  if (unitSel && unitSel.options.length === 0) {
+    const groups = new Map();
+    for (const u of BALANCE_UNITS) {
+      if (!groups.has(u.category)) groups.set(u.category, []);
+      groups.get(u.category).push(u);
+    }
+    const frag = document.createDocumentFragment();
+    for (const [cat, list] of groups.entries()) {
+      const og = document.createElement("optgroup");
+      og.label = cat;
+      for (const u of list) {
+        const opt = document.createElement("option");
+        opt.value = u.id;
+        opt.textContent = `${u.symbol} · ${u.name} (${u.formulaNote})`;
+        og.appendChild(opt);
+      }
+      frag.appendChild(og);
+    }
+    unitSel.appendChild(frag);
+  }
+  if (unitSel) unitSel.value = defaultScaleSettings.unitId;
+
+  const subSel = $("#balance-substance-select");
+  if (subSel && subSel.options.length === 0) {
+    const groups = new Map();
+    for (const s of BALANCE_SUBSTANCES) {
+      if (!groups.has(s.category)) groups.set(s.category, []);
+      groups.get(s.category).push(s);
+    }
+    const frag = document.createDocumentFragment();
+    for (const [cat, list] of groups.entries()) {
+      const og = document.createElement("optgroup");
+      og.label = cat;
+      for (const s of list) {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = `${s.formula} · ${s.name} (M = ${s.molarMassG} g/mol)`;
+        og.appendChild(opt);
+      }
+      frag.appendChild(og);
+    }
+    subSel.appendChild(frag);
+  }
+  if (subSel) subSel.value = defaultScaleSettings.substanceId;
+}
+
+let lastScaleUiSig = "";
+function syncScaleControlRoomUI(force = false) {
+  const studio = $("#balance-controls-studio");
+  if (!studio) return;
+
+  const scaleItem = getPrimaryScale();
+  const { st, tel, mounted } = getActiveScaleTelemetry(scaleItem);
+  const sig = `${scaleItem?.id || "virt"}|${tel.displayFormatted}|${tel.unit.id}|${tel.formula}|${tel.molarMassG}|${tel.tareOffsetG}|${tel.addedMassG}|${tel.overload}|${st.hold}|${mounted?.id || "none"}`;
+  if (!force && sig === lastScaleUiSig) return;
+  lastScaleUiSig = sig;
+
+  const addBtn = $("#scale-stage-add-btn");
+  if (addBtn) {
+    addBtn.textContent = scaleItem ? `FOCUS ${scaleItem.id}` : "+ ADD TARAZO";
+  }
+
+  const capSel = $("#scale-capacity-select");
+  if (capSel && scaleItem?.preset?.capacityMl) {
+    capSel.value = String(scaleItem.preset.capacityMl);
+  }
+
+  const heroVal = $("#balance-hero-val");
+  if (heroVal) heroVal.textContent = tel.overload ? "OVERLOAD" : tel.displayFormatted;
+  const heroUnit = $("#balance-hero-unit");
+  if (heroUnit) heroUnit.textContent = tel.overload ? "ERR" : tel.unit.symbol;
+
+  const pill = $("#balance-status-pill");
+  if (pill) {
+    pill.textContent = tel.overload ? "OVERLOAD" : (st.hold ? "HOLD" : (tel.tareOffsetG > 0 ? "NET (TARE)" : "STABLE"));
+    pill.classList.remove("is-overload", "is-hold");
+    if (tel.overload) pill.classList.add("is-overload");
+    else if (st.hold) pill.classList.add("is-hold");
+  }
+
+  const tgtTag = $("#balance-target-tag");
+  if (tgtTag) {
+    tgtTag.textContent = mounted
+      ? `${getApparatusDisplayName(mounted)} (${mounted.id}) · Glass ${tel.vesselMassG} g`
+      : (scaleItem ? `${scaleItem.id} Pan Ready · ${tel.formula}` : `Calculator Ready · Drag/Add Tarazo`);
+  }
+
+  const metaEl = $("#balance-tare-meta");
+  if (metaEl) {
+    const capTxt = tel.maxCapacityG >= 1000 ? `${tel.maxCapacityG / 1000} kg` : `${tel.maxCapacityG} g`;
+    metaEl.textContent = `Gross ${tel.grossMassG.toFixed(2)} g · Tare ${tel.tareOffsetG.toFixed(2)} g · Max ${capTxt} (d = ${tel.readabilityG} g)`;
+  }
+
+  const holdBtn = $("#balance-hold-btn");
+  if (holdBtn) {
+    holdBtn.classList.toggle("is-active", !!st.hold);
+    holdBtn.setAttribute("aria-pressed", String(!!st.hold));
+  }
+
+  const unitSel = $("#balance-unit-select");
+  if (unitSel && unitSel.value !== tel.unit.id) unitSel.value = tel.unit.id;
+  document.querySelectorAll("[data-bal-unit]").forEach(btn => {
+    btn.classList.toggle("is-active", btn.dataset.balUnit === tel.unit.id);
+  });
+
+  const molarPill = $("#balance-molar-mass-pill");
+  if (molarPill) molarPill.textContent = `M = ${tel.molarMassG.toFixed(3)} g/mol`;
+
+  const formulaInput = $("#balance-formula-input");
+  if (formulaInput && document.activeElement !== formulaInput && formulaInput.value !== tel.formula) {
+    formulaInput.value = tel.formula;
+  }
+
+  const addedPill = $("#balance-added-mass-pill");
+  if (addedPill) addedPill.textContent = `+${tel.addedMassG.toFixed(2)} g`;
+
+  const setText = (sel, txt) => {
+    const el = $(sel);
+    if (el) el.textContent = txt;
+  };
+  setText("#bal-val-g", `${tel.massG.toFixed(tel.readabilityG <= 0.001 ? 3 : 2)} g`);
+  setText("#bal-val-kg", `${tel.massKg.toFixed(5)} kg`);
+  setText("#bal-val-mg", `${tel.massMg.toFixed(1)} mg`);
+  setText("#bal-val-ug", `${Math.abs(tel.massUg) >= 1e6 ? (tel.massUg / 1e6).toFixed(2) + "×10⁶" : Math.round(tel.massUg)} µg`);
+  setText("#bal-val-mol", `${tel.moles.toFixed(4)} mol`);
+  setText("#bal-val-mmol", `${tel.mmol.toFixed(3)} mmol`);
+  setText("#bal-val-molecules", tel.moleculesFormatted);
+  setText("#bal-val-force", `${tel.weightN.toFixed(4)} N`);
+  setText("#bal-val-molarity", tel.molarityM != null ? `${tel.molarityM.toFixed(3)} M` : "—");
+  setText("#bal-val-imperial", `${tel.ounces.toFixed(3)} oz · ${tel.pounds.toFixed(4)} lb`);
+  setText("#bal-formula-line-1", tel.primaryFormulaLine);
+  setText("#bal-formula-line-2", tel.secondaryFormulaLine);
+}
+
+// Assemble full 3D group for apparatus
+function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 0, initialColor = CHEMICAL_BLUE) {
+  if (preset.type === "burner") {
+    return create3DBurnerGroup(preset, id);
+  }
+  if (preset.type === "scale") {
+    return create3DScaleGroup(preset, id);
+  }
+  if (preset.type === "gaschamber") {
+    return create3DGasChamberGroup(preset, id);
+  }
+  const isFlask = preset.type === "flask";
+  const isRoundFlask = preset.type === "roundflask";
+  const isTestTube = preset.type === "testtube";
+  const assets = isFlask
+    ? buildFlaskModelAssets(preset, camera, renderer)
+    : (isRoundFlask
+      ? buildRoundFlaskModelAssets(preset, camera, renderer)
+      : (isTestTube ? buildTestTubeModelAssets(preset, camera, renderer) : buildBeakerModelAssets(preset, camera, renderer)));
+
+  const group = new THREE.Group();
+  group.name = `${isFlask ? "Conical Flask" : (isRoundFlask ? "Round Flask" : (isTestTube ? "Test Tube" : "Beaker"))} ${id} · ${preset.label}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = preset.type;
+  group.userData.capacityMl = preset.capacityMl;
+
+  // 1. Clean Single-Layer Borosilicate Glass Body (flared lip & polished heel integrated directly, zero stacked white rings!)
+  const bodyMesh = new THREE.Mesh(assets.glassGeometry, assets.glassMaterial);
+  bodyMesh.castShadow = false;
+  bodyMesh.receiveShadow = false;
+  bodyMesh.renderOrder = 2;
+  bodyMesh.userData.beakerId = id;
+  group.add(bodyMesh);
+
+  // Compact brushed-titanium pedestal collar for round-bottom Test Tubes & Round-Bottom Flasks so they sit stably upright
+  if ((isTestTube || isRoundFlask) && assets.holderGeometry) {
+    const holderMesh = new THREE.Mesh(assets.holderGeometry, assets.holderMaterial);
+    holderMesh.castShadow = true;
+    holderMesh.receiveShadow = true;
+    holderMesh.renderOrder = 1.8;
+    holderMesh.userData.beakerId = id;
+    group.add(holderMesh);
+  }
+
+  // Subtle Grounded Contact Shadow Anchoring the Vessel Bottom on Iron Bench
+  const shadowTex = createContactShadowTexture();
+  if (shadowTex) {
+    const contactR = (assets.standRadius || assets.radius) * 1.12;
+    const contactDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(contactR, 48),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.72, depthWrite: false })
+    );
+    contactDisc.rotation.x = -Math.PI / 2;
+    contactDisc.position.y = 0.002;
+    contactDisc.renderOrder = 0;
+    group.add(contactDisc);
+  }
+
+  // 2. Integrated Pour Spout for Beakers (Crystal clear glass matching vessel)
+  if (!isFlask && !isRoundFlask && !isTestTube && assets.spoutGeometry) {
+    const spoutMesh = new THREE.Mesh(assets.spoutGeometry, assets.edgeMaterial);
+    spoutMesh.renderOrder = 3.5;
+    spoutMesh.userData.beakerId = id;
+    group.add(spoutMesh);
+  }
+
+  // 5. Graduations printed surface
+  const labelMesh = new THREE.Mesh(assets.labelGeometry, assets.labelMaterial);
+  labelMesh.renderOrder = 5;
+  labelMesh.userData.beakerId = id;
+  group.add(labelMesh);
+
+  // 6. Highlight / Warning Ground Ring
+  const indMaterial = new THREE.MeshBasicMaterial({
+    color: COLOR_MINT,
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const selectionMesh = new THREE.Mesh(assets.selectionGeometry, indMaterial);
+  selectionMesh.rotation.x = -Math.PI / 2;
+  const selRadius = assets.standRadius || assets.radius;
+  selectionMesh.scale.set(selRadius * 1.15, selRadius * 1.15, 1);
+  selectionMesh.position.y = 0.006;
+  selectionMesh.visible = false;
+  selectionMesh.renderOrder = 1;
+  selectionMesh.userData.beakerId = id;
+  selectionMesh.userData.isHighlightRing = true;
+  group.add(selectionMesh);
+
+  attachVesselThermalBadge(group, preset, assets, id);
+
+  group.traverse(child => {
+    if (child.isMesh) {
+      child.userData.beakerId = id;
+      child.frustumCulled = false; // Prevent rotated meshes/bottoms from culling near viewport edges
+    }
+  });
+
+  return group;
+}
+
+function getPipetteScaleForCapacity(capMl) {
+  const cap = Number(capMl) || 1.0;
+  if (cap <= 0.05) return 0.38; // 1 Drop micro pipette
+  if (cap <= 0.1) return 0.42;  // 2 Drops micro pipette
+  if (cap <= 0.25) return 0.46; // 5 Drops micro pipette
+  if (cap <= 0.5) return 0.52;  // 10 Drops micro pipette
+  if (cap <= 1.0) return 0.58;  // 1 mL micro pipette
+  if (cap <= 5.0) return 0.72;  // 5 mL pipette
+  if (cap <= 10.0) return 0.84; // 10 mL pipette
+  if (cap <= 25.0) return 0.96; // 25 mL pipette
+  if (cap <= 50.0) return 1.08; // 50 mL pipette
+  if (cap <= 100.0) return 1.20; // 100 mL transfer tool
+  if (cap <= 250.0) return 1.30; // 250 mL
+  if (cap <= 500.0) return 1.40; // 500 mL
+  if (cap <= 1000.0) return 1.48; // 1000 mL / 1 L
+  return 1.56;                    // 2 L - 15 L large transfer barrel
+}
+
+// --- 3D GRADUATED PIPETTE DROPPER MODEL (REALISTIC BLOWN-GLASS + KNURLED COLLAR + RIBBED SILICONE BULB) ---
+function initPipette3DModel() {
+  pipette3DGroup = new THREE.Group();
+  pipette3DGroup.name = "GraduatedPipetteDropper";
+  pipette3DGroup.userData.beakerId = "dropper";
+
+  const stemLength = 1.62;
+  const stemRadius = 0.088;
+  const tipLength = 0.38;
+
+  // 1. Unified Blown-Glass Pipette Body (Precision Capillary Tip -> Shoulder -> Graduated Barrel -> Flared Collar)
+  const glassPoints = [
+    new THREE.Vector2(0.016, -tipLength),
+    new THREE.Vector2(0.025, -tipLength),
+    new THREE.Vector2(0.032, -tipLength * 0.65),
+    new THREE.Vector2(0.056, -tipLength * 0.22),
+    new THREE.Vector2(stemRadius, 0.04),
+    new THREE.Vector2(stemRadius, stemLength - 0.08),
+    new THREE.Vector2(stemRadius * 1.18, stemLength - 0.02),
+    new THREE.Vector2(stemRadius * 1.24, stemLength + 0.02),
+    new THREE.Vector2(stemRadius * 0.92, stemLength + 0.02),
+    new THREE.Vector2(stemRadius * 0.85, stemLength - 0.06),
+    new THREE.Vector2(stemRadius * 0.85, 0.05),
+    new THREE.Vector2(0.028, -tipLength * 0.35),
+    new THREE.Vector2(0.015, -tipLength)
+  ];
+  const glassGeo = new THREE.LatheGeometry(glassPoints, 64);
+  glassGeo.computeVertexNormals();
+
+  const { glassMat } = createBorosilicateGlassMaterials(stemRadius * 1.4);
+  const stemMesh = new THREE.Mesh(glassGeo, glassMat);
+  stemMesh.castShadow = true;
+  stemMesh.userData.beakerId = "dropper";
+  pipette3DGroup.add(stemMesh);
+
+  // 2. Anodized Titanium & Solar-Gold Compression Ferrule Ring
+  const collarGeo = new THREE.CylinderGeometry(stemRadius * 1.32, stemRadius * 1.28, 0.11, 48);
+  const collarMat = new THREE.MeshStandardMaterial({
+    color: 0x181a22,
+    roughness: 0.26,
+    metalness: 0.88
+  });
+  const collarMesh = new THREE.Mesh(collarGeo, collarMat);
+  collarMesh.position.y = stemLength + 0.03;
+  collarMesh.castShadow = true;
+  collarMesh.userData.beakerId = "dropper";
+  pipette3DGroup.add(collarMesh);
+
+  const goldBandGeo = new THREE.TorusGeometry(stemRadius * 1.33, 0.011, 12, 48);
+  goldBandGeo.rotateX(Math.PI / 2);
+  const goldBandMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.22,
+    metalness: 0.92
+  });
+  const goldBand = new THREE.Mesh(goldBandGeo, goldBandMat);
+  goldBand.position.y = stemLength + 0.03;
+  goldBand.userData.beakerId = "dropper";
+  pipette3DGroup.add(goldBand);
+
+  // 3. Ergonomic Ribbed Silicone Suction Bulb (Teardrop Lathe Profile)
+  const bulbPoints = [
+    new THREE.Vector2(stemRadius * 1.16, 0),
+    new THREE.Vector2(stemRadius * 1.42, 0.04),
+    new THREE.Vector2(stemRadius * 1.56, 0.09),
+    new THREE.Vector2(stemRadius * 1.44, 0.14),
+    new THREE.Vector2(stemRadius * 1.72, 0.24),
+    new THREE.Vector2(stemRadius * 1.80, 0.34),
+    new THREE.Vector2(stemRadius * 1.66, 0.44),
+    new THREE.Vector2(stemRadius * 1.22, 0.54),
+    new THREE.Vector2(stemRadius * 0.56, 0.60),
+    new THREE.Vector2(0, 0.62)
+  ];
+  const bulbGeo = new THREE.LatheGeometry(bulbPoints, 48);
+  bulbGeo.computeVertexNormals();
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0x1b2230,
+    roughness: 0.62,
+    metalness: 0.08
+  });
+  pipetteBulbMesh = new THREE.Mesh(bulbGeo, bulbMat);
+  pipetteBulbMesh.position.y = stemLength + 0.08;
+  pipetteBulbMesh.castShadow = true;
+  pipetteBulbMesh.userData.beakerId = "dropper";
+  pipette3DGroup.add(pipetteBulbMesh);
+
+  // 4. Internal Liquid Column (scales physically with drawn mL)
+  const liqColumnH = 1.24;
+  const liqGeo = new THREE.CylinderGeometry(stemRadius * 0.84, stemRadius * 0.84, liqColumnH, 32);
+  const liqMat = new THREE.MeshPhysicalMaterial({
+    color: CHEMICAL_BLUE,
+    roughness: 0.02,
+    ior: 1.333,
+    reflectivity: 0.96,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.015,
+    specularIntensity: 1.0,
+    envMapIntensity: 2.3,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false
+  });
+  pipetteInternalLiquidMesh = new THREE.Mesh(liqGeo, liqMat);
+  pipetteInternalLiquidMesh.position.y = 0.14 + (liqColumnH / 2);
+  pipetteInternalLiquidMesh.scale.set(1, 0.001, 1);
+  pipetteInternalLiquidMesh.visible = false;
+  pipetteInternalLiquidMesh.userData.beakerId = "dropper";
+  pipette3DGroup.add(pipetteInternalLiquidMesh);
+
+  // 5. 3D Calibrated Graduation Sleeve with Printed mL Numbers & Ticks
+  const gradTexture = createPipetteGraduationTexture(pipetteMaxCapacityMl, renderer);
+  const sleeveGeo = new THREE.CylinderGeometry(stemRadius * 1.028, stemRadius * 1.028, liqColumnH, 32, 1, true, -Math.PI * 0.52, Math.PI * 1.04);
+  const sleeveMat = new THREE.MeshBasicMaterial({
+    map: gradTexture,
+    color: 0xffffff,
+    transparent: true,
+    alphaTest: 0.02,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide
+  });
+  pipetteGraduationMesh = new THREE.Mesh(sleeveGeo, sleeveMat);
+  pipetteGraduationMesh.position.y = 0.14 + (liqColumnH / 2);
+  pipetteGraduationMesh.renderOrder = 4;
+  pipetteGraduationMesh.userData.beakerId = "dropper";
+  pipette3DGroup.add(pipetteGraduationMesh);
+
+  // 6. Highlight Selection Ring for Dropper (Visible when dropper is clicked/selected)
+  const ringGeo = new THREE.RingGeometry(0.18, 0.22, 48);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: COLOR_MINT,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const dropperRing = new THREE.Mesh(ringGeo, ringMat);
+  dropperRing.position.y = -tipLength + 0.005;
+  dropperRing.visible = false;
+  dropperRing.userData.beakerId = "dropper";
+  dropperRing.userData.isHighlightRing = true;
+  pipette3DGroup.add(dropperRing);
+
+  const initScale = getPipetteScaleForCapacity(selectedTransferDoseMl);
+  pipette3DGroup.scale.set(initScale, initScale, initScale);
+
+  pipette3DGroup.visible = false;
+  scene.add(pipette3DGroup);
+}
+
+function updatePipetteLiquidVisuals() {
+  if (!pipetteInternalLiquidMesh) return;
+  const ratio = Math.max(0, Math.min(1.0, pipetteVolumeMl / pipetteMaxCapacityMl));
+  const fullColumnH = 1.24;
+  const curH = Math.max(0.001, fullColumnH * ratio);
+
+  pipetteInternalLiquidMesh.scale.set(1, curH / fullColumnH, 1);
+  pipetteInternalLiquidMesh.position.y = 0.14 + (curH / 2);
+  pipetteInternalLiquidMesh.material.color.copy(pipetteLiquidColor);
+  if (pipetteInternalLiquidMesh.material.attenuationColor) {
+    pipetteInternalLiquidMesh.material.attenuationColor.copy(pipetteLiquidColor);
+  }
+  pipetteInternalLiquidMesh.visible = pipetteVolumeMl > 0;
+
+  const volNum = $("#pipette-vol-num");
+  if (volNum) {
+    volNum.textContent = pipetteVolumeMl <= 0 ? "0 mL" : formatVolume(pipetteVolumeMl, false);
+  }
+
+  const capNum = $("#pipette-cap-num");
+  if (capNum) {
+    capNum.textContent = formatVolume(pipetteMaxCapacityMl, false);
+  }
+
+  const statusText = $("#pipette-btn-status");
+  if (statusText) {
+    const curDoseStr = selectedTransferDoseMl === "all" ? "All" : formatVolume(selectedTransferDoseMl);
+    statusText.textContent = pipetteVolumeMl > 0
+      ? `Filled: ${formatVolume(pipetteVolumeMl)} (Dose: ${curDoseStr})`
+      : `Empty · Dose: ${curDoseStr}`;
+  }
+
+  // Update floating HUD swatch
+  const swatch = $("#pipette-color-swatch");
+  if (swatch) {
+    if (pipetteVolumeMl > 0) {
+      const hex = `#${pipetteLiquidColor.getHexString()}`;
+      swatch.classList.remove("is-empty");
+      swatch.style.backgroundColor = hex;
+      swatch.style.color = hex;
+    } else {
+      swatch.classList.add("is-empty");
+      swatch.style.backgroundColor = "transparent";
+      swatch.style.color = "#94a3b8";
+    }
+  }
+
+  updatePipetteHudHint();
+}
+
+function setTransferDose(dose, announce = false) {
+  let tierCap = pipetteMaxCapacityMl;
+  let exactVal = null;
+  if (dose === "all") {
+    selectedTransferDoseMl = "all";
+    tierCap = 15000.0; // Supports full single-shot transfer up to 15 L vessels
+  } else {
+    const num = Number(dose);
+    if (!Number.isFinite(num) || num <= 0) return;
+    exactVal = roundVolumeMl(Math.min(15000, Math.max(0.01, num)));
+    selectedTransferDoseMl = exactVal;
+    tierCap = exactVal; // Calibrate dropper barrel cleanly to the exact selected transfer volume
+  }
+  pipetteMaxCapacityMl = pipetteVolumeMl > tierCap ? Math.max(pipetteMaxCapacityMl, pipetteVolumeMl) : tierCap;
+
+  // Dynamically scale dropper 3D model according to mL capacity
+  const targetScale = getPipetteScaleForCapacity(selectedTransferDoseMl === "all" ? 1000 : selectedTransferDoseMl);
+  if (pipette3DGroup) {
+    pipette3DGroup.scale.set(targetScale, targetScale, targetScale);
+  }
+
+  // Update pipette 3D graduation markings (keep graduationTextureCache intact — disposed on stage exit)
+  if (pipetteGraduationMesh) {
+    const newTex = createPipetteGraduationTexture(pipetteMaxCapacityMl, renderer);
+    if (newTex) {
+      pipetteGraduationMesh.material.map = newTex;
+      pipetteGraduationMesh.material.needsUpdate = true;
+    }
+  }
+
+  const doseStr = selectedTransferDoseMl === "all" ? "All Solution" : formatVolume(selectedTransferDoseMl, false);
+  const badge = $("#pipette-dock-badge");
+  if (badge) badge.textContent = `${doseStr} Dose`;
+
+  const capHint = $("#transfer-capacity-hint");
+  if (capHint) capHint.textContent = `Barrel: ${formatVolume(pipetteMaxCapacityMl, false)} Exact`;
+
+  const valStr = String(selectedTransferDoseMl);
+  const ensureOptionAndSelect = sel => {
+    if (!sel) return;
+    if (![...sel.options].some(o => o.value === valStr) && exactVal != null) {
+      const opt = document.createElement("option");
+      opt.value = valStr;
+      opt.textContent = `${formatVolume(exactVal, false)} (Exact)`;
+      sel.insertBefore(opt, sel.querySelector('option[value="all"]') || null);
+    }
+    sel.value = valStr;
+  };
+
+  ensureOptionAndSelect($("#dropper-dose-select"));
+  ensureOptionAndSelect($("#hud-dose-select"));
+  if (activeApparatusType === "dropper") {
+    ensureOptionAndSelect($("#apparatus-capacity-select"));
+  }
+
+  if (exactVal != null) {
+    const customInput = $("#custom-dose-input");
+    if (customInput) customInput.value = String(exactVal);
+    const hudInput = $("#hud-dose-input");
+    if (hudInput) hudInput.value = String(exactVal);
+  }
+
+  const pickVal = $("#dock-pick-val");
+  if (pickVal) pickVal.textContent = doseStr;
+
+  const dropVal = $("#dock-drop-val");
+  if (dropVal) dropVal.textContent = doseStr;
+
+  document.querySelectorAll(".dose-pill").forEach(pill => {
+    const d = pill.dataset.dose;
+    const isActive = (d === "all" && selectedTransferDoseMl === "all") || (Number(d) === selectedTransferDoseMl);
+    pill.classList.toggle("is-active", isActive);
+  });
+
+  updatePipetteLiquidVisuals();
+  if (announce) {
+    showToast(`Dropper Exact Volume: ${doseStr}`);
+  }
+}
+
+function getActiveTransferAmount(availableInContainer, isAspirate = true) {
+  if (selectedTransferDoseMl === "all") {
+    return isAspirate
+      ? Math.min(availableInContainer, pipetteMaxCapacityMl - pipetteVolumeMl)
+      : Math.min(pipetteVolumeMl, availableInContainer);
+  }
+  return selectedTransferDoseMl;
+}
+
+function updatePipetteHudHint() {
+  const hint = $("#pipette-hud-hint");
+  if (!hint) return;
+  const doseStr = selectedTransferDoseMl === "all" ? "all" : formatVolume(selectedTransferDoseMl);
+
+  if (!isPipetteHeld) {
+    hint.textContent = `Dropper Resting on Bench/Container · Left-Click 3D Dropper to Pick Up · [Backspace]: Dock`;
+  } else if (pipetteTargetApparatus) {
+    const item = pipetteTargetApparatus;
+    hint.textContent = `Right-Click: ⤓ Pick ${doseStr} | Left-Click: ⤒ Drop ${doseStr} | Shift+Right-Click: Place in ${getApparatusDisplayName(item)}`;
+  } else {
+    hint.textContent = `Right-Click: Place on Lab Bench | Left-Click: Dispense | Hold [R]: Rotate Dropper`;
+  }
+}
+
+function flushPipette() {
+  if (pipetteVolumeMl <= 0) return;
+  pipetteVolumeMl = 0;
+  pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
+  lastAspiratedFromId = null;
+  updatePipetteLiquidVisuals();
+  updateUI();
+}
+
+// Animate a falling liquid droplet into container
+function spawnDroplet(fromPos, toY, colorHex, onHit) {
+  const isMicroDrop = selectedTransferDoseMl !== "all" && Number(selectedTransferDoseMl) <= 0.1;
+  const radius = isMicroDrop ? 0.013 : (Number(selectedTransferDoseMl) <= 1.0 ? 0.018 : 0.026);
+  const dropGeo = new THREE.SphereGeometry(radius, 16, 16);
+  const dropMat = new THREE.MeshPhysicalMaterial({
+    color: colorHex,
+    roughness: 0.02,
+    ior: 1.333,
+    reflectivity: 0.96,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.015,
+    transparent: true,
+    opacity: 0.92
+  });
+  const dropMesh = new THREE.Mesh(dropGeo, dropMat);
+  dropMesh.position.copy(fromPos);
+  scene.add(dropMesh);
+
+  activeDroplets.push({
+    mesh: dropMesh,
+    targetY: toY,
+    velocityY: -0.06,
+    onHit
+  });
+}
+
+function updateDroplets() {
+  for (let i = activeDroplets.length - 1; i >= 0; i--) {
+    const d = activeDroplets[i];
+    d.mesh.position.y += d.velocityY;
+    d.velocityY -= 0.007; // Gravity acceleration
+
+    if (d.mesh.position.y <= d.targetY) {
+      scene.remove(d.mesh);
+      d.mesh.geometry.dispose();
+      d.mesh.material.dispose();
+      d.onHit?.();
+      activeDroplets.splice(i, 1);
+    }
+  }
+}
+
+// --- STATE MANAGEMENT ---
+const activeApparatusMap = new Map();
+const recycledApparatusMap = new Map();
+let selectedApparatusId = null;
+let activeDragSession = null;
+let isPlacementActive = false;
+
+// Three.js instances
+let renderer, scene, camera, controls;
+let raycaster, mouseCoords;
+let animFrameId;
+const prefersReducedMotion = typeof window !== "undefined"
+  ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  : false;
+
+// 3D Floor Placement Reticle
+let placementReticle = null;
+let reticleRingMesh = null;
+let reticleDiscMesh = null;
+let isCurrentDropValid = true;
+let collidingTargetId = null;
+let dockDragSession = null;
+
+const $ = sel => document.querySelector(sel);
+
+function getAllActiveApparatus() {
+  return [...activeApparatusMap.values()];
+}
+
+function generateNextId(type) {
+  if (type === "flask") {
+    const id = `F${String(flaskSeq).padStart(3, "0")}`;
+    flaskSeq++;
+    return id;
+  }
+  if (type === "roundflask") {
+    const id = `RF${String(roundflaskSeq).padStart(3, "0")}`;
+    roundflaskSeq++;
+    return id;
+  }
+  if (type === "testtube") {
+    const id = `T${String(testtubeSeq).padStart(3, "0")}`;
+    testtubeSeq++;
+    return id;
+  }
+  if (type === "gaschamber") {
+    const id = `GC${String(gaschamberSeq).padStart(3, "0")}`;
+    gaschamberSeq++;
+    return id;
+  }
+  if (type === "burner") {
+    const id = `E${String(burnerSeq).padStart(3, "0")}`;
+    burnerSeq++;
+    return id;
+  }
+  if (type === "scale") {
+    const id = `S${String(scaleSeq).padStart(3, "0")}`;
+    scaleSeq++;
+    return id;
+  }
+  const id = `B${String(beakerSeq).padStart(3, "0")}`;
+  beakerSeq++;
+  return id;
+}
+
+function initPlacementReticle() {
+  placementReticle = new THREE.Group();
+  placementReticle.name = "FloorPlacementReticle";
+  placementReticle.position.y = 0.005;
+
+  const ringGeo = new THREE.RingGeometry(0.96, 1.05, 64);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: COLOR_MINT,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  reticleRingMesh = new THREE.Mesh(ringGeo, ringMat);
+  placementReticle.add(reticleRingMesh);
+
+  const discGeo = new THREE.CircleGeometry(0.96, 64);
+  discGeo.rotateX(-Math.PI / 2);
+  const discMat = new THREE.MeshBasicMaterial({
+    color: COLOR_MINT,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  reticleDiscMesh = new THREE.Mesh(discGeo, discMat);
+  placementReticle.add(reticleDiscMesh);
+
+  placementReticle.visible = false;
+  scene.add(placementReticle);
+}
+
+function updateReticleVisuals(isValid, hitApparatusId = null) {
+  isCurrentDropValid = isValid;
+  const targetColor = isValid ? COLOR_MINT : COLOR_RED;
+
+  if (reticleRingMesh) {
+    reticleRingMesh.material.color.setHex(targetColor);
+    reticleRingMesh.material.opacity = isValid ? 0.85 : 0.98;
+  }
+  if (reticleDiscMesh) {
+    reticleDiscMesh.material.color.setHex(targetColor);
+    reticleDiscMesh.material.opacity = isValid ? 0.22 : 0.45;
+  }
+
+  if (collidingTargetId && collidingTargetId !== hitApparatusId) {
+    const prevItem = activeApparatusMap.get(collidingTargetId);
+    if (prevItem) {
+      const ring = prevItem.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = prevItem.id === selectedApparatusId;
+        ring.material.color.setHex(COLOR_MINT);
+      }
+    }
+    collidingTargetId = null;
+  }
+
+  if (!isValid && hitApparatusId) {
+    collidingTargetId = hitApparatusId;
+    const item = activeApparatusMap.get(hitApparatusId);
+    if (item) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = true;
+        ring.material.color.setHex(COLOR_RED);
+      }
+    }
+  }
+}
+
+// --- DOCK TO BENCH DRAG & DROP WITH LIVE RETICLE CLEARANCE ---
+function startDockDrag(evt, type = activeApparatusType, capacity = $("#capacity-select")?.value || 250) {
+  if (evt.button !== 0) return;
+  const isDropper = type === "dropper";
+  const isThermometer = type === "thermometer";
+  const preset = (isDropper || isThermometer) ? null : getPreset(type, capacity);
+  const rEff = preset ? getApparatusWorldRadius(preset) : 0.42;
+
+  dockDragSession = {
+    startX: evt.clientX,
+    startY: evt.clientY,
+    hasMoved: false,
+    type,
+    capacity,
+    preset,
+    rEff
+  };
+}
+
+function isPointerOverRightControlDock(evt) {
+  const panel = $("#control-panel");
+  if (!panel || panel.classList.contains("is-hidden")) return false;
+  const r = panel.getBoundingClientRect();
+  return r.width > 0 && evt.clientX >= r.left && evt.clientX <= r.right && evt.clientY >= r.top && evt.clientY <= r.bottom;
+}
+
+function handleDockDragMove(evt) {
+  if (!dockDragSession) return;
+  const dx = evt.clientX - dockDragSession.startX;
+  const dy = evt.clientY - dockDragSession.startY;
+
+  if (!dockDragSession.hasMoved && Math.hypot(dx, dy) > 5) {
+    dockDragSession.hasMoved = true;
+    const ghost = $("#drag-ghost");
+    if (ghost) {
+      ghost.hidden = false;
+      ghost.classList.add("is-visible");
+      const icon = $("#drag-ghost-icon");
+      const title = $("#drag-ghost-title");
+      if (icon) icon.innerHTML = getApparatusSVGIcon(dockDragSession.type);
+      if (title) {
+        title.textContent = dockDragSession.type === "dropper"
+          ? "Dropper Tool"
+          : (dockDragSession.type === "thermometer"
+            ? "Lab Thermometer"
+            : (dockDragSession.type === "burner"
+              ? `${dockDragSession.capacity} W Electric Burner`
+              : (dockDragSession.type === "scale"
+                ? `${dockDragSession.capacity >= 1000 ? (dockDragSession.capacity / 1000) + " kg" : dockDragSession.capacity + " g"} Digital Balance`
+                : (dockDragSession.type === "gaschamber"
+                  ? `${dockDragSession.capacity} mL Gas Chamber`
+                  : `${dockDragSession.capacity} mL ${dockDragSession.type === "flask" ? "Flask" : (dockDragSession.type === "roundflask" ? "Round Flask" : (dockDragSession.type === "testtube" ? "Test Tube" : "Beaker"))}`)));
+      }
+    }
+  }
+
+  if (!dockDragSession.hasMoved) return;
+
+  const ghost = $("#drag-ghost");
+  const sceneElem = $("#scene");
+  const sceneRect = sceneElem?.getBoundingClientRect();
+  const isOverScene = sceneRect &&
+    !isPointerOverRightControlDock(evt) &&
+    evt.clientX >= sceneRect.left && evt.clientX <= sceneRect.right &&
+    evt.clientY >= sceneRect.top && evt.clientY <= sceneRect.bottom;
+
+  if (isOverScene && renderer && camera) {
+    // In 3D Lab Bench: Hide 2D ghost capsule, show real 3D floor reticle!
+    if (ghost) ghost.style.opacity = "0";
+
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPt = raycastPlaneIntersection(evt, plane);
+
+    if (hitPt && placementReticle) {
+      placementReticle.position.set(hitPt.x, 0.005, hitPt.z);
+      placementReticle.visible = true;
+      placementReticle.scale.set(dockDragSession.rEff, 1, dockDragSession.rEff);
+
+      const canMountOnStation = isBurnerMountableType(dockDragSession.type);
+      const snapStation = canMountOnStation ? findAvailableMountStation(hitPt.x, hitPt.z, null, dockDragSession.rEff) : null;
+
+      if (snapStation?.kind === "burner" && snapStation.item.burnerState) {
+        placementReticle.position.set(
+          snapStation.item.position.x,
+          snapStation.item.burnerState.crownWorldY + 0.006,
+          snapStation.item.position.z
+        );
+        updateReticleVisuals(true, null);
+      } else if (snapStation?.kind === "scale" && snapStation.item.scaleState) {
+        const pan = getScalePanWorldXZ(snapStation.item);
+        placementReticle.position.set(
+          pan.x,
+          snapStation.item.scaleState.panWorldY + 0.006,
+          pan.z
+        );
+        updateReticleVisuals(true, null);
+      } else {
+        // Check clearance against bench items (dropper/thermometer handle their own mounting)
+        let hasCollision = false;
+        let hitObsId = null;
+        for (const item of getAllActiveApparatus()) {
+          if (item.deleted || !item.position) continue;
+          const dist = Math.hypot(hitPt.x - item.position.x, hitPt.z - item.position.z);
+          const minDist = dockDragSession.rEff + item.radiusWorld + CLEARANCE_PAD;
+          if (dist < minDist) {
+            hasCollision = true;
+            hitObsId = item.id;
+            break;
+          }
+        }
+        updateReticleVisuals(!hasCollision, hitObsId);
+      }
+    }
+  } else {
+    // In Control Room Dock: Show 2D capsule preview under cursor!
+    if (ghost) {
+      ghost.style.opacity = "1";
+      ghost.style.left = `${evt.clientX}px`;
+      ghost.style.top = `${evt.clientY}px`;
+    }
+    if (placementReticle) {
+      placementReticle.visible = false;
+    }
+    updateReticleVisuals(true, null);
+  }
+}
+
+function handleDockDragEnd(evt) {
+  if (!dockDragSession) return;
+  const ghost = $("#drag-ghost");
+  if (ghost) {
+    ghost.hidden = true;
+    ghost.classList.remove("is-visible");
+    ghost.style.opacity = "1";
+  }
+
+  const isCancelOrBlur = !evt || evt.type === "pointercancel" || typeof evt.clientX !== "number";
+  if (dockDragSession.hasMoved) {
+    const sceneElem = $("#scene");
+    const sceneRect = sceneElem?.getBoundingClientRect();
+    const isOverScene = !isCancelOrBlur && sceneRect &&
+      !isPointerOverRightControlDock(evt) &&
+      evt.clientX >= sceneRect.left && evt.clientX <= sceneRect.right &&
+      evt.clientY >= sceneRect.top && evt.clientY <= sceneRect.bottom;
+
+    if (isOverScene && isCurrentDropValid) {
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      const hitPt = raycastPlaneIntersection(evt, plane);
+      if (hitPt) {
+        if (dockDragSession.type === "dropper") {
+          togglePipetteTool(true);
+          const hitApp = findApparatusUnderPointer(evt);
+          if (hitApp) {
+            isPipetteHeld = false;
+            pipetteMountedContainerId = hitApp.record.id;
+            pipetteTargetApparatus = hitApp.record;
+            const hW = hitApp.record.preset.heightMm * SCALE_FACTOR;
+            const curScale = pipette3DGroup ? (pipette3DGroup.scale.y || 0.6) : 0.6;
+            const tipLength = 0.38 * curScale;
+            if (pipette3DGroup) {
+              pipette3DGroup.position.set(hitApp.record.position.x, getMountedPipetteY(hitApp.record), hitApp.record.position.z);
+              pipette3DGroup.rotation.z = 0.08;
+              pipette3DGroup.visible = true;
+            }
+            showToast(`Dropper placed in ${getApparatusDisplayName(hitApp.record)} (Left-click to pick up)`);
+          } else {
+            isPipetteHeld = false;
+            pipetteMountedContainerId = null;
+            const curScale = pipette3DGroup ? (pipette3DGroup.scale.y || 0.6) : 0.6;
+            const tipLength = 0.38 * curScale;
+            if (pipette3DGroup) {
+              pipette3DGroup.position.set(hitPt.x, 0.04 + tipLength * 0.5, hitPt.z);
+              pipette3DGroup.rotation.z = 0.25;
+              pipetteBenchPos.copy(pipette3DGroup.position);
+              pipette3DGroup.visible = true;
+            }
+            showToast("Dropper placed on lab bench (Left-click to pick up)");
+          }
+        } else if (dockDragSession.type === "thermometer") {
+          toggleThermometerTool(true);
+          const hitApp = findApparatusUnderPointer(evt);
+          if (hitApp) {
+            isThermometerHeld = false;
+            thermometerMountedContainerId = hitApp.record.id;
+            thermometerTargetApparatus = hitApp.record;
+            const dipY = getMountedThermometerY(hitApp.record);
+            if (thermometer3DGroup) {
+              thermometer3DGroup.position.set(hitApp.record.position.x, dipY, hitApp.record.position.z);
+              thermometer3DGroup.rotation.z = 0.12;
+              thermometer3DGroup.visible = true;
+            }
+            if (hitApp.record.type === "gaschamber" && hitApp.record.gasState) {
+              currentMeasuredTempC = hitApp.record.gasState.temperatureC ?? 21.5;
+            } else if (hitApp.record.liquid && hitApp.record.liquid.volumeMl > 0) {
+              currentMeasuredTempC = hitApp.record.liquid.temperatureC ?? 21.5;
+            }
+            showToast(`Thermometer placed in ${getApparatusDisplayName(hitApp.record)} (Left-click to pick up)`);
+          } else {
+            isThermometerHeld = false;
+            thermometerMountedContainerId = null;
+            if (thermometer3DGroup) {
+              thermometer3DGroup.position.set(hitPt.x, 0.08, hitPt.z);
+              thermometer3DGroup.rotation.z = 0.22;
+              thermometerBenchPos.copy(thermometer3DGroup.position);
+              thermometer3DGroup.visible = true;
+            }
+            showToast("Thermometer placed on lab bench (Left-click to pick up)");
+          }
+        } else {
+          addApparatus(dockDragSession.type, dockDragSession.capacity, {
+            position: { x: hitPt.x, z: hitPt.z },
+            frame: false
+          });
+        }
+      }
+    }
+    if (placementReticle) placementReticle.visible = false;
+    updateReticleVisuals(true, null);
+  }
+  dockDragSession = null;
+}
+
+// --- ACTIONS: ADD / REMOVE / RESTORE / SELECT ---
+function addApparatus(type = activeApparatusType, capacity = $("#capacity-select")?.value || 250, options = {}) {
+  const preset = getPreset(type, capacity);
+  if (!preset) return;
+
+  const id = generateNextId(type);
+  const rEff = getApparatusWorldRadius(preset);
+  const allActive = getAllActiveApparatus();
+
+  let targetPos = options.position;
+  const snapStation = isBurnerMountableType(preset.type) && targetPos
+    ? findAvailableMountStation(targetPos.x, targetPos.z, null, rEff)
+    : null;
+  const snapBurner = snapStation?.kind === "burner" ? snapStation.item : null;
+  const snapScale = snapStation?.kind === "scale" ? snapStation.item : null;
+
+  if (snapBurner) {
+    targetPos = { x: snapBurner.position.x, z: snapBurner.position.z };
+  } else if (snapScale) {
+    targetPos = getScalePanWorldXZ(snapScale);
+  } else if (!targetPos || !checkClearance(targetPos, rEff, allActive)) {
+    targetPos = findOpenSpot(allActive, rEff);
+  }
+
+  const initialLiquidMl = options.liquidMl ?? 0;
+  const initialColor = options.liquidColor ?? (type === "flask" ? CHEMICAL_PINK : (type === "roundflask" ? 0xa855f7 : (type === "testtube" ? 0x06b6d4 : CHEMICAL_BLUE)));
+
+  const group = create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl, initialColor);
+  const crownY = snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? 0;
+  group.position.set(targetPos.x, crownY, targetPos.z);
+  group.userData.beakerId = id;
+  scene.add(group);
+
+  const record = {
+    id,
+    type: preset.type,
+    preset,
+    capacityMl: preset.capacityMl,
+    radiusWorld: rEff,
+    position: { x: targetPos.x, z: targetPos.z },
+    baseY: crownY,
+    mountedOnBurnerId: snapBurner ? snapBurner.id : null,
+    mountedOnScaleId: snapScale ? snapScale.id : null,
+    group,
+    deleted: false,
+    burnerState: preset.type === "burner"
+      ? {
+          lit: !!defaultBurnerSettings.lit,
+          intensity: defaultBurnerSettings.intensity,
+          fuelValve: defaultBurnerSettings.fuelValve,
+          airValve: defaultBurnerSettings.airValve,
+          fuelSpecId: defaultBurnerSettings.fuelSpecId || "gas:methane",
+          crownWorldY: group.userData?.burnerRefs?.crownWorldY ?? 1.48
+        }
+      : null,
+    scaleState: preset.type === "scale"
+      ? {
+          unitId: defaultScaleSettings.unitId,
+          substanceId: defaultScaleSettings.substanceId,
+          formula: defaultScaleSettings.formula,
+          substanceName: defaultScaleSettings.substanceName,
+          molarMassG: defaultScaleSettings.molarMassG,
+          densityGml: defaultScaleSettings.densityGml,
+          addedMassG: defaultScaleSettings.addedMassG,
+          tareOffsetG: defaultScaleSettings.tareOffsetG,
+          hold: defaultScaleSettings.hold,
+          panWorldY: group.userData?.scaleRefs?.panWorldY ?? 0.52,
+          panOffsetZ: group.userData?.scaleRefs?.panOffsetZ ?? -0.22
+        }
+      : null,
+    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "gaschamber")
+      ? null
+      : {
+          volumeMl: initialLiquidMl,
+          color: new THREE.Color(initialColor),
+          temperatureC: options.temperatureC ?? 21.5,
+          meshGroup: null,
+          material: null
+        },
+    gasState: preset.type === "gaschamber"
+      ? {
+          specId: options.gasSpecId || defaultGasChamberSettings.specId,
+          fillMult: options.fillMult ?? defaultGasChamberSettings.fillMult,
+          hvIonizerOn: options.hvIonizerOn ?? defaultGasChamberSettings.hvIonizerOn,
+          temperatureC: options.temperatureC ?? 21.5,
+          moles: ((preset.capacityMl / 1000) / 24.16) * (options.fillMult ?? defaultGasChamberSettings.fillMult),
+          lastTelemetry: null
+        }
+      : null
+  };
+
+  if (preset.type === "burner") {
+    syncBurner3DVisuals(record, performance.now() / 1000);
+  } else if (preset.type === "scale") {
+    syncScale3DVisuals(record, true);
+  } else if (preset.type === "gaschamber") {
+    syncGasChamberVisuals(record, performance.now() / 1000);
+    syncVesselThermalBadge(record, true);
+  } else {
+    updateApparatusLiquid(record);
+    syncVesselThermalBadge(record, true);
+  }
+  activeApparatusMap.set(id, record);
+  selectApparatus(id, { focus: false, render: false });
+  updateUI();
+  playLabImpactSound((preset.type === "burner" || preset.type === "scale") ? "metal_metal" : "glass_metal");
+  if (snapBurner) {
+    showToast(`${getApparatusDisplayName(record)} placed on Electric Burner for heating`);
+  } else if (snapScale) {
+    showToast(`${getApparatusDisplayName(record)} placed on Digital Balance ${snapScale.id} for weighing`);
+  }
+
+  if (options.frame === true) {
+    autoFrameScene({ animate: !prefersReducedMotion });
+  }
+  markShadowMapDirty();
+
+  return record;
+}
+
+function selectApparatus(id, { focus = true, render = true } = {}) {
+  const syncToolRings = (selId) => {
+    if (pipette3DGroup) {
+      const ring = pipette3DGroup.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = selId === "dropper";
+        if (selId === "dropper") ring.material.color.setHex(COLOR_MINT);
+      }
+    }
+    if (thermometer3DGroup) {
+      const ring = thermometer3DGroup.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = selId === "thermometer";
+        if (selId === "thermometer") ring.material.color.setHex(0xf43f5e);
+      }
+    }
+  };
+
+  if (id === "thermometer") {
+    selectedApparatusId = "thermometer";
+    for (const item of activeApparatusMap.values()) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) ring.visible = false;
+    }
+    syncToolRings("thermometer");
+    if (render) updateUI();
+    return;
+  }
+
+  if (id === "dropper") {
+    selectedApparatusId = "dropper";
+    for (const item of activeApparatusMap.values()) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) ring.visible = false;
+    }
+    syncToolRings("dropper");
+    if (render) updateUI();
+    return;
+  }
+
+  selectedApparatusId = activeApparatusMap.has(id) ? id : null;
+
+  for (const item of activeApparatusMap.values()) {
+    const isSel = item.id === selectedApparatusId;
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+    if (ring) {
+      ring.visible = isSel;
+      ring.material.color.setHex(COLOR_MINT);
+      const r = getApparatusWorldRadius(item.preset) / 1.12;
+      ring.scale.set(r * 1.15, r * 1.15, 1);
+    }
+  }
+
+  syncToolRings(null);
+
+  const selectedItem = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+
+  if (selectedApparatusId && focus) {
+    focusCameraOnApparatus(selectedItem);
+  }
+  syncBurnerControlRoomUI();
+  syncGasChamberControlRoomUI();
+  if (render) updateUI();
+}
+
+let activeCameraAnimId = 0;
+
+function cancelCameraAnimation() {
+  if (activeCameraAnimId) {
+    cancelAnimationFrame(activeCameraAnimId);
+    activeCameraAnimId = 0;
+  }
+}
+
+function syncOrbitInteractionLock() {
+  if (!controls) return;
+  controls.enabled = true;
+  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld;
+  controls.enableRotate = !isPointerLocked;
+  controls.enablePan = !isPointerLocked;
+  // Always allow mouse-wheel zoom unless actively mid-drag on a 3D apparatus
+  controls.enableZoom = !activeDragSession;
+}
+
+function focusCameraOnApparatus(record) {
+  if (!record || !camera || !controls) return;
+  cancelCameraAnimation();
+  const offset = camera.position.clone().sub(controls.target);
+  const hW = record.preset.heightMm * SCALE_FACTOR;
+  const rW = (record.preset.diameterMm / 2) * SCALE_FACTOR;
+  const targetPt = new THREE.Vector3(record.position.x, hW * 0.45, record.position.z);
+
+  // Proportional focus distance for micro vs macro glassware (Ultra Close-up view)
+  const targetDist = Math.max(0.65, rW * 4.2 + hW * 2.2);
+  if (offset.length() < 0.1) {
+    offset.set(targetDist * 0.8, targetDist * 0.6, targetDist * 0.9);
+  } else {
+    offset.setLength(targetDist);
+  }
+
+  if (prefersReducedMotion) {
+    controls.target.copy(targetPt);
+    camera.position.copy(targetPt).add(offset);
+    controls.update();
+    return;
+  }
+
+  const startTarget = controls.target.clone();
+  const startCam = camera.position.clone();
+  const endCam = targetPt.clone().add(offset);
+  const startTime = performance.now();
+  const easeOut = t => 1 - Math.pow(1 - t, 3);
+
+  const anim = now => {
+    const progress = Math.min(1, (now - startTime) / 360);
+    const eased = easeOut(progress);
+    controls.target.lerpVectors(startTarget, targetPt, eased);
+    camera.position.lerpVectors(startCam, endCam, eased);
+    controls.update();
+    if (progress < 1) {
+      activeCameraAnimId = requestAnimationFrame(anim);
+    } else {
+      activeCameraAnimId = 0;
+    }
+  };
+  activeCameraAnimId = requestAnimationFrame(anim);
+}
+
+function autoFrameScene({ animate = true } = {}) {
+  if (!camera || !controls) return;
+  cancelCameraAnimation();
+  const items = getAllActiveApparatus();
+  if (!items.length) {
+    if (!animate || prefersReducedMotion) {
+      controls.target.set(0, 0.35, 0);
+      controls.update();
+    }
+    return;
+  }
+
+  let minX = Infinity, maxX = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  let maxH = 0;
+
+  for (const it of items) {
+    minX = Math.min(minX, it.position.x - it.radiusWorld);
+    maxX = Math.max(maxX, it.position.x + it.radiusWorld);
+    minZ = Math.min(minZ, it.position.z - it.radiusWorld);
+    maxZ = Math.max(maxZ, it.position.z + it.radiusWorld);
+    maxH = Math.max(maxH, it.preset.heightMm * SCALE_FACTOR);
+  }
+
+  const center = new THREE.Vector3((minX + maxX) / 2, Math.max(0.35, maxH * 0.28), (minZ + maxZ) / 2);
+  const span = Math.max(maxX - minX, maxZ - minZ);
+  const distance = Math.max(6.5, span * 1.45 + maxH * 0.55 + 3.4);
+  const dir = new THREE.Vector3(0.82, 0.62, 1.05).normalize();
+  const endPos = center.clone().addScaledVector(dir, distance);
+
+  if (!animate || prefersReducedMotion) {
+    controls.target.copy(center);
+    camera.position.copy(endPos);
+    camera.lookAt(center);
+    controls.update();
+    return;
+  }
+
+  const startTarget = controls.target.clone();
+  const startCam = camera.position.clone();
+  const startTime = performance.now();
+  const easeOut = t => 1 - Math.pow(1 - t, 3);
+
+  const anim = now => {
+    const progress = Math.min(1, (now - startTime) / 420);
+    const eased = easeOut(progress);
+    controls.target.lerpVectors(startTarget, center, eased);
+    camera.position.lerpVectors(startCam, endPos, eased);
+    controls.update();
+    if (progress < 1) {
+      activeCameraAnimId = requestAnimationFrame(anim);
+    } else {
+      activeCameraAnimId = 0;
+    }
+  };
+  activeCameraAnimId = requestAnimationFrame(anim);
+}
+
+function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
+  const item = activeApparatusMap.get(id);
+  if (!item) return;
+
+  if (item.type === "burner") {
+    const mounted = getVesselMountedOnBurner(id);
+    if (mounted) {
+      mounted.mountedOnBurnerId = null;
+      mounted.baseY = 0;
+      mounted.group.position.y = 0;
+    }
+  }
+
+  if (thermometerMountedContainerId === id) {
+    thermometerMountedContainerId = null;
+    isThermometerHeld = true;
+    syncOrbitInteractionLock();
+  }
+  if (thermometerTargetApparatus?.id === id) {
+    thermometerTargetApparatus = null;
+  }
+  if (pipetteMountedContainerId === id) {
+    pipetteMountedContainerId = null;
+    isPipetteHeld = true;
+    syncOrbitInteractionLock();
+  }
+  if (pipetteTargetApparatus?.id === id) {
+    pipetteTargetApparatus = null;
+    updatePipetteHudHint();
+  }
+
+  scene.remove(item.group);
+  item.deleted = true;
+  item.mountedOnBurnerId = null;
+  item.baseY = 0;
+  activeApparatusMap.delete(id);
+  recycledApparatusMap.set(id, item);
+
+  if (selectedApparatusId === id) {
+    selectedApparatusId = null;
+  }
+
+  updateUI();
+  if (!skipAutoFrame) {
+    autoFrameScene({ animate: !prefersReducedMotion });
+  }
+  markShadowMapDirty();
+
+  const hub = $("#recycle-trigger");
+  if (hub) {
+    hub.classList.remove("is-bumped");
+    void hub.offsetWidth;
+    hub.classList.add("is-bumped");
+    setTimeout(() => hub.classList.remove("is-bumped"), 300);
+  }
+}
+
+function returnApparatusToStorage(id) {
+  const item = activeApparatusMap.get(id);
+  if (!item) return;
+
+  if (item.type === "burner") {
+    const mounted = getVesselMountedOnBurner(id);
+    if (mounted) {
+      mounted.mountedOnBurnerId = null;
+      mounted.baseY = 0;
+      mounted.group.position.y = 0;
+    }
+  }
+
+  if (thermometerMountedContainerId === id) {
+    thermometerMountedContainerId = null;
+    isThermometerHeld = true;
+  }
+  if (thermometerTargetApparatus?.id === id) {
+    thermometerTargetApparatus = null;
+  }
+  if (pipetteMountedContainerId === id) {
+    pipetteMountedContainerId = null;
+    isPipetteHeld = true;
+  }
+  if (pipetteTargetApparatus?.id === id) {
+    pipetteTargetApparatus = null;
+    updatePipetteHudHint();
+  }
+
+  scene.remove(item.group);
+  item.deleted = true;
+  item.mountedOnBurnerId = null;
+  item.baseY = 0;
+  activeApparatusMap.delete(id);
+  recycledApparatusMap.set(id, item);
+
+  if (selectedApparatusId === id) {
+    selectedApparatusId = null;
+  }
+
+  updateUI();
+  autoFrameScene({ animate: !prefersReducedMotion });
+  markShadowMapDirty();
+  showToast(`${getApparatusDisplayName(item)} returned to storage dock`);
+}
+
+function restoreFromRecycleBin(id) {
+  const item = recycledApparatusMap.get(id);
+  if (!item) return;
+
+  const allActive = getAllActiveApparatus();
+  if (!checkClearance(item.position, item.radiusWorld, allActive)) {
+    item.position = findOpenSpot(allActive, item.radiusWorld);
+  }
+
+  item.mountedOnBurnerId = null;
+  item.baseY = 0;
+  item.shattered = false;
+  item.thermalStressWarned = false;
+  item.wasBurnerHeated = false;
+  if (item.liquid) {
+    const tLim = GLASS_THERMAL_LIMITS[item.type];
+    const curT = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+    if (tLim && (curT >= tLim.warnC || curT <= tLim.minC)) {
+      item.liquid.temperatureC = BURNER_THERMAL_MODEL.ambientC;
+    }
+  }
+  if (item.gasState) {
+    const tLim = GLASS_THERMAL_LIMITS[item.type];
+    const curT = item.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+    if (tLim && (curT >= tLim.warnC || curT <= tLim.minC)) {
+      item.gasState.temperatureC = BURNER_THERMAL_MODEL.ambientC;
+    }
+  }
+  item.group.position.set(item.position.x, 0, item.position.z);
+  item.deleted = false;
+  recycledApparatusMap.delete(id);
+  activeApparatusMap.set(id, item);
+  scene.add(item.group);
+
+  if (item.type === "gaschamber") {
+    syncGasChamberVisuals(item, performance.now() / 1000);
+  }
+  syncVesselThermalBadge(item, true);
+  selectApparatus(id, { focus: false, render: false });
+  updateUI();
+  autoFrameScene({ animate: !prefersReducedMotion });
+  markShadowMapDirty();
+}
+
+function disposeItemCustomGpuResources(item) {
+  if (!item?.group) return;
+  item.group.userData?.burnerRefs?.oledTex?.dispose?.();
+  const badgeRefs = item.group.userData?.thermalBadgeRefs;
+  if (badgeRefs) {
+    badgeRefs.tex?.dispose?.();
+    badgeRefs.face?.geometry?.dispose?.();
+    badgeRefs.face?.material?.dispose?.();
+    badgeRefs.backing?.geometry?.dispose?.();
+    badgeRefs.backing?.material?.dispose?.();
+  }
+  if (item.liquid?.material) item.liquid.material.dispose?.();
+}
+
+function permanentlyDelete(id) {
+  const item = recycledApparatusMap.get(id);
+  if (!item) return;
+
+  disposeItemCustomGpuResources(item);
+  item.group.traverse(child => {
+    if (!child.isMesh) return;
+    if (item.type === "burner" || item.type === "gaschamber") {
+      child.geometry?.dispose?.();
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      mats.forEach(m => m?.dispose?.());
+    } else if (child.userData?.isHighlightRing && child.material) {
+      child.material.dispose?.();
+    } else if (child.name === "ApparatusLiquidGroup" || child.parent?.name === "ApparatusLiquidGroup") {
+      child.geometry?.dispose?.();
+    }
+  });
+  item.group.clear();
+  recycledApparatusMap.delete(id);
+  updateUI();
+}
+
+function emptyRecycleBin() {
+  for (const id of [...recycledApparatusMap.keys()]) {
+    permanentlyDelete(id);
+  }
+  updateUI();
+}
+
+function restoreApparatusHighlightRing(item) {
+  if (!item?.group) return;
+  const ring = item.group.children.find(c => c.userData.isHighlightRing);
+  if (ring) {
+    ring.visible = item.id === selectedApparatusId;
+    ring.material.color.setHex(COLOR_MINT);
+  }
+}
+
+// --- PIPETTE LIQUID TRANSFER MECHANICS (ASPIRATE & DISPENSE) ---
+function togglePipetteTool(forceState) {
+  const previousActive = isPipetteToolActive;
+  isPipetteToolActive = typeof forceState === "boolean" ? forceState : !isPipetteToolActive;
+
+  if (isPipetteToolActive) {
+    if (isPlacementActive) togglePlacementMode(false);
+    if (!previousActive && !pipetteMountedContainerId) {
+      isPipetteHeld = true;
+    }
+    syncOrbitInteractionLock();
+  } else {
+    isPipetteHeld = false;
+    pipetteMountedContainerId = null;
+    restoreApparatusHighlightRing(pipetteTargetApparatus);
+    pipetteTargetApparatus = null;
+    syncOrbitInteractionLock();
+  }
+
+  const btn = $("#pipette-tool-toggle");
+  const btnPill = $("#pipette-btn-state");
+  const hud = $("#pipette-hud");
+  const sceneElem = $("#scene");
+
+  btn?.classList.toggle("is-active", isPipetteToolActive);
+  btn?.setAttribute("aria-pressed", String(isPipetteToolActive));
+  if (btnPill) btnPill.textContent = isPipetteToolActive ? "ACTIVE" : "USE";
+
+  const badgeDropper = $("#badge-dropper");
+  if (badgeDropper) badgeDropper.textContent = isPipetteToolActive ? "ACTIVE" : "READY";
+
+  const cardStatus = $("#dropper-card-status");
+  if (cardStatus) {
+    cardStatus.textContent = isPipetteToolActive ? "ACTIVE" : "READY";
+    cardStatus.classList.toggle("is-active", isPipetteToolActive);
+  }
+
+  const addDropper = $("#add-dropper");
+  const dropperState = $("#place-dropper-state");
+  if (addDropper) {
+    addDropper.setAttribute("aria-pressed", String(isPipetteToolActive));
+    addDropper.classList.toggle("is-active", isPipetteToolActive);
+  }
+  if (dropperState) {
+    dropperState.textContent = isPipetteToolActive ? "ACTIVE" : "READY";
+  }
+
+  sceneElem?.classList.toggle("is-pipette", isPipetteToolActive);
+  if (hud) hud.hidden = !isPipetteToolActive;
+
+  if (pipette3DGroup) {
+    pipette3DGroup.visible = isPipetteToolActive;
+  }
+  const primaryLabel = $("#primary-btn-label");
+  if (primaryLabel && activeApparatusType === "dropper") {
+    primaryLabel.textContent = isPipetteToolActive ? "Dropper Active in Lab" : "Use Dropper Tool";
+  }
+  updatePipetteLiquidVisuals();
+}
+
+// Liquid Aspiration (Drawing exact requested mL from Beaker/Flask)
+function aspirateLiquidFromContainer(item, requestedAmount = null) {
+  if (!item || !item.liquid || item.type === "burner") return false;
+  if (item.liquid.volumeMl <= 0) {
+    showToast(`${getApparatusDisplayName(item)} (${item.id}) is empty (0 mL)`);
+    return false;
+  }
+  const maxAllowed = roundVolumeMl(pipetteMaxCapacityMl - pipetteVolumeMl);
+  if (maxAllowed <= 0) {
+    showToast(`Dropper full (${formatVolume(pipetteVolumeMl, false)}) — Left-click destination vessel to Drop`);
+    return false;
+  }
+
+  const targetAmount = requestedAmount != null
+    ? requestedAmount
+    : getActiveTransferAmount(item.liquid.volumeMl, true);
+
+  const drawAmount = roundVolumeMl(Math.min(targetAmount, item.liquid.volumeMl, maxAllowed));
+  if (drawAmount <= 0) return false;
+
+  const sourceTemp = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+
+  // Color & thermal blending if pipette already had liquid
+  if (pipetteVolumeMl === 0) {
+    pipetteLiquidColor.copy(item.liquid.color);
+    pipetteTemperatureC = sourceTemp;
+  } else {
+    const totalV = pipetteVolumeMl + drawAmount;
+    const r = (pipetteLiquidColor.r * pipetteVolumeMl + item.liquid.color.r * drawAmount) / totalV;
+    const g = (pipetteLiquidColor.g * pipetteVolumeMl + item.liquid.color.g * drawAmount) / totalV;
+    const b = (pipetteLiquidColor.b * pipetteVolumeMl + item.liquid.color.b * drawAmount) / totalV;
+    pipetteLiquidColor.setRGB(r, g, b);
+    pipetteTemperatureC = (pipetteTemperatureC * pipetteVolumeMl + sourceTemp * drawAmount) / totalV;
+  }
+
+  pipetteVolumeMl = roundVolumeMl(Math.min(pipetteMaxCapacityMl, pipetteVolumeMl + drawAmount));
+  item.liquid.volumeMl = roundVolumeMl(Math.max(0, item.liquid.volumeMl - drawAmount));
+
+  updateApparatusLiquid(item);
+  syncVesselThermalBadge(item);
+  updatePipetteLiquidVisuals();
+  updateUI();
+
+  if (drawAmount < targetAmount && selectedTransferDoseMl !== "all") {
+    showToast(`Picked ${formatVolume(drawAmount, false)} from ${item.id} (only ${formatVolume(drawAmount, false)} available)`);
+  } else {
+    showToast(`Picked exact ${formatVolume(drawAmount, false)} from ${getApparatusDisplayName(item)} (${item.id})`);
+  }
+
+  // Realistic silicone squeeze bounce on pipette bulb
+  if (pipetteBulbMesh) {
+    pipetteBulbMesh.scale.set(0.84, 1.06, 0.84);
+    setTimeout(() => { if (pipetteBulbMesh) pipetteBulbMesh.scale.set(1, 1, 1); }, 140);
+  }
+  return true;
+}
+
+// Liquid Dispense (Dropping exact mL into target Beaker/Conical Flask/etc.)
+function dispenseLiquidIntoContainer(item, requestedAmount = null) {
+  if (!item || !item.liquid || item.type === "burner") return false;
+  if (pipetteVolumeMl <= 0) {
+    showToast("Dropper is empty (0 mL) — Right-click source vessel to Pick");
+    return false;
+  }
+  const pendingMl = item.liquid.pendingIncomingMl || 0;
+  const spaceLeft = roundVolumeMl(item.capacityMl - ((item.liquid.volumeMl ?? 0) + pendingMl));
+  if (spaceLeft <= 0) {
+    showToast(`${getApparatusDisplayName(item)} (${item.id}) is full (${formatVolume(item.capacityMl, false)})`);
+    return false;
+  }
+
+  const targetAmount = requestedAmount != null
+    ? requestedAmount
+    : getActiveTransferAmount(spaceLeft, false);
+
+  const dropAmount = roundVolumeMl(Math.min(targetAmount, pipetteVolumeMl, spaceLeft));
+  if (dropAmount <= 0) return false;
+
+  const dropletColor = pipetteLiquidColor.clone();
+  const dropletTempC = pipetteTemperatureC;
+  item.liquid.pendingIncomingMl = roundVolumeMl(pendingMl + dropAmount);
+
+  const baseY = getVesselBaseY(item);
+  const hW = item.preset.heightMm * SCALE_FACTOR;
+  const tipPos = new THREE.Vector3(item.position.x, baseY + hW * 0.72, item.position.z);
+  const projectedFill = Math.min(1, (item.liquid.volumeMl + pendingMl + dropAmount) / item.capacityMl);
+  const targetSurfaceY = baseY + (hW * 0.08) + (projectedFill * hW * 0.68);
+
+  // Spawn animated falling droplet
+  spawnDroplet(tipPos, targetSurfaceY, dropletColor.getHex(), () => {
+    item.liquid.pendingIncomingMl = roundVolumeMl(Math.max(0, (item.liquid.pendingIncomingMl || 0) - dropAmount));
+    if (item.deleted) return;
+    const oldV = item.liquid.volumeMl;
+    const newV = roundVolumeMl(Math.min(item.capacityMl, oldV + dropAmount));
+    const actualAdded = roundVolumeMl(Math.max(0, newV - oldV));
+
+    if (oldV === 0) {
+      item.liquid.color.copy(dropletColor);
+      item.liquid.temperatureC = dropletTempC;
+    } else if (actualAdded > 0) {
+      const r = (item.liquid.color.r * oldV + dropletColor.r * actualAdded) / newV;
+      const g = (item.liquid.color.g * oldV + dropletColor.g * actualAdded) / newV;
+      const b = (item.liquid.color.b * oldV + dropletColor.b * actualAdded) / newV;
+      item.liquid.color.setRGB(r, g, b);
+      const oldT = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+      item.liquid.temperatureC = (oldT * oldV + dropletTempC * actualAdded) / newV;
+
+      // ── Thermal Shock Check: sudden ΔT > shockDeltaC shatters vessel ──
+      const tLimShock = GLASS_THERMAL_LIMITS[item.type];
+      if (tLimShock && Math.abs(dropletTempC - oldT) > tLimShock.shockDeltaC) {
+        setTimeout(() => shatterVessel(item, "shock"), 350); // slight delay for droplet animation
+      }
+    }
+
+    item.liquid.volumeMl = newV;
+    updateApparatusLiquid(item);
+    syncVesselThermalBadge(item);
+    updateUI();
+  });
+
+  pipetteVolumeMl = roundVolumeMl(Math.max(0, pipetteVolumeMl - dropAmount));
+  if (pipetteVolumeMl === 0) {
+    pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
+  }
+  updatePipetteLiquidVisuals();
+
+  if (dropAmount < targetAmount && dropAmount === spaceLeft) {
+    showToast(`Dropped ${formatVolume(dropAmount, false)} → ${item.id} (Reached ${formatVolume(item.capacityMl, false)} cap)`);
+  } else {
+    showToast(`Dropped exact ${formatVolume(dropAmount, false)} → ${getApparatusDisplayName(item)} (${item.id})`);
+  }
+
+  if (pipetteBulbMesh) {
+    pipetteBulbMesh.scale.set(0.82, 1.08, 0.82);
+    setTimeout(() => { if (pipetteBulbMesh) pipetteBulbMesh.scale.set(1, 1, 1); }, 140);
+  }
+  return true;
+}
+
+// Direct Pick & Drop Action Handlers (targets liquid-capable Beakers/Flasks only)
+function executeDirectPick() {
+  const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
+  if (!vessels.length) {
+    showToast("Add a Beaker or Conical Flask first");
+    return;
+  }
+  const hovered = pipetteTargetApparatus?.liquid && !pipetteTargetApparatus.deleted ? pipetteTargetApparatus : null;
+  const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.liquid)
+    ? activeApparatusMap.get(selectedApparatusId)
+    : null;
+  const target = hovered || selected || vessels.find(v => v.liquid.volumeMl > 0) || vessels[0];
+
+  if (!isPipetteToolActive) togglePipetteTool(true);
+  if (aspirateLiquidFromContainer(target)) {
+    lastAspiratedFromId = target.id;
+  }
+}
+
+function executeDirectDrop() {
+  const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
+  if (!vessels.length) {
+    showToast("Add a destination Beaker or Conical Flask first");
+    return;
+  }
+  const hovered = pipetteTargetApparatus?.liquid && !pipetteTargetApparatus.deleted ? pipetteTargetApparatus : null;
+  const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.liquid)
+    ? activeApparatusMap.get(selectedApparatusId)
+    : null;
+  let target = hovered;
+  if (!target) {
+    if (selected && (selected.id !== lastAspiratedFromId || vessels.length === 1)) {
+      target = selected;
+    } else {
+      target = vessels.find(v => v.id !== lastAspiratedFromId && (v.capacityMl - (v.liquid.volumeMl + (v.liquid.pendingIncomingMl || 0))) > 0)
+        || vessels.find(v => v.id !== lastAspiratedFromId)
+        || selected
+        || vessels[0];
+    }
+  }
+
+  if (!isPipetteToolActive) togglePipetteTool(true);
+  dispenseLiquidIntoContainer(target);
+  if (pipetteVolumeMl === 0) {
+    lastAspiratedFromId = null;
+  }
+}
+
+// --- 3D LABORATORY IMMERSION THERMOMETER MODEL & THERMAL ENGINE ---
+function initThermometer3DModel() {
+  thermometer3DGroup = new THREE.Group();
+  thermometer3DGroup.name = "LaboratoryImmersionThermometer";
+  thermometer3DGroup.userData.beakerId = "thermometer";
+
+  const stemLength = 2.4;
+  const stemRadius = 0.082; // Thickened borosilicate / armored sheath for crystal clear reading
+  const bulbHeight = THERMO_BULB_HEIGHT;
+  const fullColH = THERMO_COL_HEIGHT;
+
+  // 1. Machined Metallic / Ceramic Sensor Probe Tip (Supports SS316L, Inconel, Alumina, W-Re & Planck Incandescent Glow!)
+  const spec = MODULE_SPECS[currentSensorModule] || MODULE_SPECS.mod_b;
+  const tipPoints = [
+    new THREE.Vector2(0, -0.14),
+    new THREE.Vector2(stemRadius * 0.42, -0.115),
+    new THREE.Vector2(stemRadius * 0.78, -0.06),
+    new THREE.Vector2(stemRadius * 1.12, 0.01),
+    new THREE.Vector2(stemRadius * 1.12, 0.08),
+    new THREE.Vector2(stemRadius * 0.96, 0.11),
+    new THREE.Vector2(0, 0.11)
+  ];
+  const tipGeo = new THREE.LatheGeometry(tipPoints, 48);
+  tipGeo.computeVertexNormals();
+  const tipMat = new THREE.MeshStandardMaterial({
+    color: spec.colorHex,
+    metalness: spec.metalness,
+    roughness: spec.roughness,
+    emissive: new THREE.Color(0x000000),
+    emissiveIntensity: 0
+  });
+  thermometerTipMesh = new THREE.Mesh(tipGeo, tipMat);
+  thermometerTipMesh.position.y = 0;
+  thermometerTipMesh.castShadow = true;
+  thermometerTipMesh.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(thermometerTipMesh);
+
+  // 2. Borosilicate Glass / Armored Sensor Stem
+  const glassGeo = new THREE.CylinderGeometry(stemRadius, stemRadius, stemLength, 48);
+  const { glassMat } = createBorosilicateGlassMaterials(stemRadius * 1.4);
+  const solidStemMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    metalness: 0.05,
+    roughness: 0.55
+  });
+  thermometerStemMesh = new THREE.Mesh(glassGeo, glassMat);
+  thermometerStemMesh.userData.glassMat = glassMat;
+  thermometerStemMesh.userData.solidMat = solidStemMat;
+  thermometerStemMesh.position.y = (stemLength / 2) + 0.08;
+  thermometerStemMesh.castShadow = true;
+  thermometerStemMesh.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(thermometerStemMesh);
+
+  // 3. Red Spirit Reservoir Bulb Encased Above Tip
+  const bulbRadius = stemRadius * 1.24;
+  const bulbGeo = new THREE.CylinderGeometry(bulbRadius, bulbRadius * 0.92, bulbHeight, 32);
+  const bulbSphereGeo = new THREE.SphereGeometry(bulbRadius * 0.92, 32, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+  const redSpiritMat = new THREE.MeshPhysicalMaterial({
+    color: 0xef4444,
+    transmission: 0,
+    roughness: 0.06,
+    metalness: 0.05,
+    ior: 1.36, // Ethyl Alcohol / Red Spirit (Single-pass glossy render)
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: true
+  });
+
+  thermometerBulbMesh = new THREE.Mesh(bulbGeo, redSpiritMat);
+  thermometerBulbMesh.position.y = 0.08 + bulbHeight / 2;
+  thermometerBulbMesh.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(thermometerBulbMesh);
+
+  const bulbSphere = new THREE.Mesh(bulbSphereGeo, redSpiritMat);
+  bulbSphere.position.y = 0.08;
+  bulbSphere.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(bulbSphere);
+
+  // 4. Central Capillary Tube with Dynamic Expanding Red Liquid Column
+  const capillaryRadius = stemRadius * 0.42;
+  const colGeo = new THREE.CylinderGeometry(capillaryRadius, capillaryRadius, fullColH, 24);
+  thermometerLiquidColumn = new THREE.Mesh(colGeo, redSpiritMat);
+  thermometerLiquidColumn.position.y = 0.08 + bulbHeight + (fullColH / 2);
+  thermometerLiquidColumn.scale.set(1, 0.26, 1); // Default ~21.5°C SATP
+  thermometerLiquidColumn.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(thermometerLiquidColumn);
+
+  // 5. Dual Graduation Sleeve with Printed °C & °F Scales
+  const gradTexture = createThermometerGraduationTexture(renderer);
+  const sleeveGeo = new THREE.CylinderGeometry(stemRadius * 1.03, stemRadius * 1.03, fullColH, 32, 1, true, -Math.PI * 0.52, Math.PI * 1.04);
+  const sleeveMat = new THREE.MeshBasicMaterial({
+    map: gradTexture,
+    color: 0xffffff,
+    transparent: true,
+    alphaTest: 0.02,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide
+  });
+  thermometerGraduationMesh = new THREE.Mesh(sleeveGeo, sleeveMat);
+  thermometerGraduationMesh.position.y = 0.08 + bulbHeight + (fullColH / 2);
+  thermometerGraduationMesh.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(thermometerGraduationMesh);
+
+  // 6. Anodized Carbon + Solar-Gold Telemetry Compression Head & Anti-Roll Hex Flange
+  const headMat = new THREE.MeshStandardMaterial({
+    color: 0x14151b,
+    metalness: 0.85,
+    roughness: 0.25
+  });
+  const goldAccentMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    metalness: 0.92,
+    roughness: 0.20
+  });
+
+  // Hexagonal anti-roll flange (looks industrial & stabilizes probe on bench!)
+  const hexFlangeGeo = new THREE.CylinderGeometry(stemRadius * 1.62, stemRadius * 1.62, 0.075, 6);
+  const hexFlange = new THREE.Mesh(hexFlangeGeo, headMat);
+  hexFlange.position.y = stemLength + 0.02;
+  hexFlange.castShadow = true;
+  hexFlange.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(hexFlange);
+
+  // Solar-gold precision knurled collar ring
+  const goldCollarGeo = new THREE.CylinderGeometry(stemRadius * 1.38, stemRadius * 1.38, 0.055, 32);
+  const goldCollar = new THREE.Mesh(goldCollarGeo, goldAccentMat);
+  goldCollar.position.y = stemLength + 0.085;
+  goldCollar.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(goldCollar);
+
+  // Top telemetry sensor housing cap + micro-LED dome
+  const topCapGeo = new THREE.CylinderGeometry(stemRadius * 1.15, stemRadius * 1.32, 0.14, 32);
+  const topCap = new THREE.Mesh(topCapGeo, headMat);
+  topCap.position.y = stemLength + 0.18;
+  topCap.castShadow = true;
+  topCap.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(topCap);
+
+  const ledGeo = new THREE.TorusGeometry(stemRadius * 0.92, 0.012, 12, 32);
+  ledGeo.rotateX(Math.PI / 2);
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+  const ledRing = new THREE.Mesh(ledGeo, ledMat);
+  ledRing.position.y = stemLength + 0.252;
+  ledRing.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(ledRing);
+
+  // Live 3D Sliding Meniscus Scale Pointer Collar (tracks exact level along stem!)
+  const pointerCollarGeo = new THREE.TorusGeometry(stemRadius * 1.24, stemRadius * 0.16, 12, 36);
+  pointerCollarGeo.rotateX(Math.PI / 2);
+  const pointerCollarMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, toneMapped: false });
+  thermometerPointerCollar = new THREE.Mesh(pointerCollarGeo, pointerCollarMat);
+  thermometerPointerCollar.position.y = 0.08 + bulbHeight + (fullColH * 0.26);
+  thermometerPointerCollar.userData.beakerId = "thermometer";
+  thermometer3DGroup.add(thermometerPointerCollar);
+
+
+
+  // 7. Selection Highlight Ring
+  const ringGeo = new THREE.RingGeometry(stemRadius * 1.5, stemRadius * 1.9, 32);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xf43f5e,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const thermoRing = new THREE.Mesh(ringGeo, ringMat);
+  thermoRing.position.y = -0.12;
+  thermoRing.visible = false;
+  thermoRing.userData.beakerId = "thermometer";
+  thermoRing.userData.isHighlightRing = true;
+  thermometer3DGroup.add(thermoRing);
+
+  // 8. Ground circular projection reticle (Goal Daira) when picked up/held!
+  const reticleGeo = new THREE.RingGeometry(0.24, 0.34, 48);
+  reticleGeo.rotateX(-Math.PI / 2);
+  const reticleMat = new THREE.MeshBasicMaterial({
+    color: 0xf43f5e,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  thermometerGroundReticle = new THREE.Mesh(reticleGeo, reticleMat);
+  thermometerGroundReticle.position.y = 0.006;
+  thermometerGroundReticle.visible = false;
+  scene.add(thermometerGroundReticle);
+
+  thermometer3DGroup.visible = false;
+  scene.add(thermometer3DGroup);
+}
+
+function toggleThermometerTool(forceState) {
+  const previousActive = isThermometerToolActive;
+  isThermometerToolActive = typeof forceState === "boolean" ? forceState : !isThermometerToolActive;
+
+  if (isThermometerToolActive) {
+    if (isPlacementActive) togglePlacementMode(false);
+    if (!previousActive && !thermometerMountedContainerId) {
+      isThermometerHeld = true;
+    }
+    syncOrbitInteractionLock();
+  } else {
+    isThermometerHeld = false;
+    thermometerMountedContainerId = null;
+    restoreApparatusHighlightRing(thermometerTargetApparatus);
+    thermometerTargetApparatus = null;
+    if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+    syncOrbitInteractionLock();
+  }
+
+  const card = $("#card-thermometer");
+  const plusBtn = $("#plus-thermometer");
+  const hud = $("#thermometer-hud");
+  const sceneElem = $("#scene");
+
+  card?.classList.toggle("is-active", isThermometerToolActive);
+  plusBtn?.classList.toggle("is-active", isThermometerToolActive);
+  plusBtn?.setAttribute("aria-pressed", String(isThermometerToolActive));
+
+  sceneElem?.classList.toggle("is-thermometer", isThermometerToolActive);
+  if (hud) {
+    const isThermometerInUse = isThermometerToolActive && (
+      isThermometerHeld ||
+      Boolean(thermometerMountedContainerId) ||
+      (activeDragSession && activeDragSession.toolType === "thermometer")
+    );
+    hud.hidden = !isThermometerInUse;
+  }
+
+  if (thermometer3DGroup) {
+    thermometer3DGroup.visible = isThermometerToolActive;
+  }
+
+  if (thermometerGroundReticle) {
+    thermometerGroundReticle.visible = isThermometerToolActive && isThermometerHeld;
+    if (thermometer3DGroup) {
+      thermometerGroundReticle.position.set(thermometer3DGroup.position.x, 0.006, thermometer3DGroup.position.z);
+    }
+  }
+
+  const primaryLabel = $("#primary-btn-label");
+  if (primaryLabel && activeApparatusType === "thermometer") {
+    primaryLabel.textContent = isThermometerToolActive ? "Thermometer Active in Lab" : "Use Thermometer Tool";
+  }
+
+  const studioBtnLabel = $("#thermo-studio-btn-label");
+  if (studioBtnLabel) {
+    studioBtnLabel.textContent = isThermometerToolActive ? "Thermometer Active in Lab" : "Use Thermometer Tool";
+  }
+
+  updateThermometerVisuals();
+  updateThermometerHud();
+}
+
+const _thermoGlowColor = new THREE.Color();
+
+function updateThermometerVisuals() {
+  if (!thermometerLiquidColumn) return;
+  const spec = MODULE_SPECS[currentSensorModule] || MODULE_SPECS.mod_b;
+  const minT = spec.range[0];
+  const maxT = spec.range[1];
+  const span = Math.max(1, maxT - minT);
+  const ratio = Math.max(0.01, Math.min(1.0, (displayTempC - minT) / span));
+
+  const fullColH = THERMO_COL_HEIGHT;
+  const bulbHeight = THERMO_BULB_HEIGHT;
+  const curH = Math.max(0.005, fullColH * ratio);
+
+  thermometerLiquidColumn.scale.set(1, curH / fullColH, 1);
+  thermometerLiquidColumn.position.y = 0.08 + bulbHeight + (curH / 2);
+
+  const zone = getThermalZoneInfo(displayTempC, true);
+  if (thermometerPointerCollar) {
+    thermometerPointerCollar.position.y = 0.08 + bulbHeight + curH;
+    thermometerPointerCollar.material?.color?.setHex(zone.glowHex);
+  }
+  if (thermometerLiquidColumn.material) {
+    const colHex = displayTempC <= 0.05 ? 0x38bdf8 : (displayTempC >= 99.2 ? 0xf97316 : 0xef4444);
+    thermometerLiquidColumn.material.color?.setHex(colHex);
+  }
+
+  // Blackbody thermal incandescence tip glow when heated >800°C (Planck thermal radiation)
+  if (thermometerTipMesh && thermometerTipMesh.material) {
+    if (displayTempC > 800) {
+      const tNorm = Math.min(1.0, (displayTempC - 800) / 1800);
+      if (displayTempC < 1200) {
+        _thermoGlowColor.setRGB(1.0, 0.15 + tNorm * 0.3, 0.02);
+      } else if (displayTempC < 1900) {
+        _thermoGlowColor.setRGB(1.0, 0.65 + tNorm * 0.3, 0.15 + tNorm * 0.5);
+      } else {
+        _thermoGlowColor.setRGB(1.0, 0.98, 0.92);
+      }
+      thermometerTipMesh.material.emissive.copy(_thermoGlowColor);
+      thermometerTipMesh.material.emissiveIntensity = 0.6 + tNorm * 2.2;
+    } else {
+      thermometerTipMesh.material.emissive.setRGB(0, 0, 0);
+      thermometerTipMesh.material.emissiveIntensity = 0;
+    }
+  }
+}
+
+function setSensorModule(modId, autoCalibrate = true) {
+  if (!MODULE_SPECS[modId]) return;
+  currentSensorModule = modId;
+  const spec = MODULE_SPECS[modId];
+
+  // Update 3D probe materials (clean swap between opaque ceramic/alloy sheath & Fresnel borosilicate glass)
+  if (thermometerStemMesh) {
+    const solidMat = thermometerStemMesh.userData?.solidMat;
+    const glassMatRef = thermometerStemMesh.userData?.glassMat;
+    if (modId === "mod_c" && solidMat) {
+      solidMat.color.setHex(0xf8fafc);
+      solidMat.roughness = 0.55;
+      solidMat.metalness = 0.05;
+      thermometerStemMesh.material = solidMat;
+    } else if (modId === "mod_d" && solidMat) {
+      solidMat.color.setHex(0x475569);
+      solidMat.roughness = 0.22;
+      solidMat.metalness = 0.95;
+      thermometerStemMesh.material = solidMat;
+    } else if (modId === "mod_a" && solidMat) {
+      solidMat.color.setHex(0xcbd5e1);
+      solidMat.roughness = 0.28;
+      solidMat.metalness = 0.88;
+      thermometerStemMesh.material = solidMat;
+    } else if (glassMatRef) {
+      thermometerStemMesh.material = glassMatRef;
+    }
+  }
+
+  if (thermometerTipMesh && thermometerTipMesh.material) {
+    thermometerTipMesh.material.color.setHex(spec.colorHex);
+    thermometerTipMesh.material.metalness = spec.metalness;
+    thermometerTipMesh.material.roughness = spec.roughness;
+  }
+
+  // Smart calibration if current temperature is outside selected probe module range
+  if (autoCalibrate && (currentMeasuredTempC < spec.range[0] || currentMeasuredTempC > spec.range[1])) {
+    let calibratedTemp = 21.5;
+    if (modId === "mod_a") calibratedTemp = 0.0;         // Water Freezing / ITS-90 Ice point
+    else if (modId === "mod_b") calibratedTemp = 21.5;    // SATP Ambient Room Temp
+    else if (modId === "mod_c") calibratedTemp = 1064.18; // Gold Freezing Point (ITS-90 Fixed)
+    else if (modId === "mod_d") calibratedTemp = 3422.0;  // Tungsten Melting Point Refractory
+
+    currentMeasuredTempC = calibratedTemp;
+    displayTempC = calibratedTemp;
+    isManualTempSet = true;
+
+    if (thermometerTargetApparatus?.liquid) {
+      thermometerTargetApparatus.liquid.temperatureC = calibratedTemp;
+    }
+
+    const phaseSelect = $("#element-phase-select");
+    if (phaseSelect) {
+      const match = Array.from(phaseSelect.options).find(opt => Math.abs(parseFloat(opt.value) - calibratedTemp) < 0.1);
+      if (match) phaseSelect.value = match.value;
+    }
+  }
+
+  // Update HUD elements
+  const pill = $("#thermometer-metallurgy-pill");
+  if (pill) pill.textContent = spec.pill;
+  const acc = $("#thermometer-accuracy-badge");
+  if (acc) acc.textContent = spec.accuracy;
+
+  document.querySelectorAll(".probe-card-btn, .module-tab-btn").forEach(btn => {
+    btn.classList.toggle("is-active", btn.dataset.mod === modId || btn.id === `mod-tab-${modId.replace("mod_", "")}`);
+  });
+
+  const appCapSelect = $("#apparatus-capacity-select");
+  if (appCapSelect && activeApparatusType === "thermometer") {
+    appCapSelect.value = modId;
+  }
+
+  showToast(`Active Probe: ${spec.name}`);
+  updateThermometerVisuals();
+  updateThermometerHud();
+}
+
+function autoSwitchModuleForTemp(tempC) {
+  let targetMod = currentSensorModule;
+  if (tempC < 0) {
+    targetMod = "mod_a";
+  } else if (tempC <= 1000) {
+    targetMod = "mod_b";
+  } else if (tempC <= 1800) {
+    targetMod = "mod_c";
+  } else {
+    targetMod = "mod_d";
+  }
+  if (targetMod !== currentSensorModule) {
+    setSensorModule(targetMod, false);
+  }
+}
+
+let lastThermoHudMs = 0;
+let lastThermoTickKey = "";
+let lastThermoGlowClass = "";
+
+function updateThermometerHud(force = false) {
+  const cVal = displayTempC;
+  const fVal = (cVal * 9 / 5) + 32;
+  const kVal = cVal + 273.15;
+
+  const spec = MODULE_SPECS[currentSensorModule] || MODULE_SPECS.mod_b;
+  const hudUnit = thermometerUnitMode === "F" || thermometerUnitMode === "K" ? thermometerUnitMode : getActiveLabTempUnit();
+  const tickKey = `${spec.id}|${hudUnit}|${isThermometerToolActive}|${thermometerMountedContainerId || ""}`;
+  const nowMs = performance.now();
+  if (!force && tickKey === lastThermoTickKey && lastThermoHudMs > 0 && nowMs - lastThermoHudMs < 85) {
+    return;
+  }
+  lastThermoHudMs = nowMs;
+
+  const minT = spec.range[0];
+  const maxT = spec.range[1];
+  const span = Math.max(1, maxT - minT);
+  const ratio = Math.max(0.02, Math.min(1.0, (cVal - minT) / span));
+
+  // 0. Update Unit Switcher Softkey Label dynamically (°C / °F / Kelvin)
+  const sw1Btn = $("#telemetry-btn-sw1");
+  if (sw1Btn) {
+    if (thermometerUnitMode === "C") {
+      sw1Btn.textContent = "°C";
+      sw1Btn.title = "Current: Centigrade (°C) · Click for Fahrenheit (°F)";
+      sw1Btn.classList.add("is-active");
+    } else if (thermometerUnitMode === "F") {
+      sw1Btn.textContent = "°F";
+      sw1Btn.title = "Current: Fahrenheit (°F) · Click for Kelvin (K)";
+      sw1Btn.classList.add("is-active");
+    } else if (thermometerUnitMode === "K") {
+      sw1Btn.textContent = "Kelvin";
+      sw1Btn.title = "Current: Kelvin (K) · Click for Centigrade (°C)";
+      sw1Btn.classList.add("is-active");
+    } else {
+      sw1Btn.textContent = "°C";
+      sw1Btn.title = "Current: Centigrade (°C) · Click for Fahrenheit (°F)";
+    }
+  }
+
+  // 1. Top Sweeping Angular Thermal Spectrum Gauge + Calibrated Ticks + Live Cursor
+  const sweepingFill = $("#telemetry-sweeping-fill");
+  const scaleCursor = $("#telemetry-scale-cursor");
+  const scaleTicks = $("#telemetry-scale-ticks");
+  const zoneLabel = $("#telemetry-gauge-zone-label");
+  const pctStr = `${(ratio * 100).toFixed(1)}%`;
+  if (sweepingFill) {
+    sweepingFill.style.width = pctStr;
+  }
+  if (scaleCursor) {
+    scaleCursor.style.left = pctStr;
+  }
+  if (scaleTicks && tickKey !== lastThermoTickKey) {
+    const steps = 4;
+    const htmlTicks = [];
+    for (let i = 0; i <= steps; i++) {
+      const tPt = minT + (span * i) / steps;
+      htmlTicks.push(`<span>${formatBurnerTemp(tPt, hudUnit, 0, true)}</span>`);
+    }
+    scaleTicks.innerHTML = htmlTicks.join("");
+  }
+  lastThermoTickKey = tickKey;
+  if (zoneLabel) {
+    const zoneInfo = getThermalZoneInfo(cVal, true);
+    zoneLabel.textContent = `${zoneInfo.label} · ${Math.round(ratio * 100)}% SCALE`;
+  }
+
+  // 2. Hero Center Temperature Readout
+  const tempDisplay = $("#thermometer-temp-display");
+  const heroUnitTag = $("#telemetry-hero-unit-tag");
+  const subKReadout = $("#telemetry-sub-k-readout");
+
+  if (tempDisplay) {
+    let heroNumStr = "";
+    let heroTagStr = "";
+    if (thermometerUnitMode === "C") {
+      heroNumStr = `${cVal < 0 ? "-" : ""}${Math.abs(cVal).toFixed(2)}`;
+      heroTagStr = "°C (Centigrade)";
+      if (subKReadout) subKReadout.textContent = `${kVal.toFixed(1)} K`;
+    } else if (thermometerUnitMode === "F") {
+      heroNumStr = `${fVal.toFixed(2)}`;
+      heroTagStr = "°F (Fahrenheit)";
+      if (subKReadout) subKReadout.textContent = `${cVal.toFixed(1)} °C`;
+    } else if (thermometerUnitMode === "K") {
+      heroNumStr = `${kVal.toFixed(2)}`;
+      heroTagStr = "K (Kelvin)";
+      if (subKReadout) subKReadout.textContent = `${cVal.toFixed(1)} °C`;
+    } else {
+      heroNumStr = `${cVal < 0 ? "-" : ""}${Math.abs(cVal).toFixed(2)}`;
+      heroTagStr = "°C (Centigrade)";
+      if (subKReadout) subKReadout.textContent = `${fVal.toFixed(1)} °F`;
+    }
+    const cSpan = $("#temp-celsius");
+    if (cSpan) cSpan.textContent = heroNumStr;
+    else tempDisplay.innerHTML = `<span id="temp-celsius">${heroNumStr}</span>`;
+    if (heroUnitTag) heroUnitTag.textContent = heroTagStr;
+  }
+
+  // 3. Four Telemetry Mini-Gauge Tiles (PROBE TEMP, PRESSURE, ROOM TEMP, LIQUID DIP %)
+  // 1) Probe Temperature
+  const cltValElem = $("#telemetry-val-clt");
+  const cltBarElem = $("#telemetry-bar-clt");
+  if (cltValElem) {
+    if (thermometerUnitMode === "F") {
+      cltValElem.textContent = `${fVal.toFixed(1)}°F`;
+    } else if (thermometerUnitMode === "K") {
+      cltValElem.textContent = `${kVal.toFixed(1)}K`;
+    } else {
+      cltValElem.textContent = `${cVal.toFixed(1)}°C`;
+    }
+  }
+  if (cltBarElem) {
+    cltBarElem.style.width = `${(ratio * 100).toFixed(0)}%`;
+  }
+
+  const mounted = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
+  const target = thermometerTargetApparatus || mounted;
+  const gasTelemetry = target?.type === "gaschamber" && target.gasState
+    ? computeGasChamberState({
+        specId: target.gasState.specId,
+        volumeMl: target.preset.capacityMl,
+        tempC: cVal,
+        moles: target.gasState.moles,
+        hvIonizerOn: target.gasState.hvIonizerOn
+      })
+    : null;
+
+  // 2) Pressure: Atmospheric / Vapor / Gas Chamber Pressure
+  const boostValElem = $("#telemetry-val-boost");
+  const boostBarElem = $("#telemetry-bar-boost");
+  if (boostValElem) {
+    let atmP = 1.0;
+    if (gasTelemetry) {
+      atmP = gasTelemetry.pressureAtm;
+    } else if (cVal > 100) {
+      atmP = 1.0 + Math.min(15.0, (cVal - 100) / 45);
+    } else if (cVal < 0) {
+      atmP = Math.max(0.01, 1.0 + (cVal / 300));
+    }
+    boostValElem.textContent = atmP >= 100 ? `${atmP.toFixed(0)} atm` : `${atmP.toFixed(2)} atm`;
+  }
+  if (boostBarElem) {
+    const boostRatio = gasTelemetry
+      ? Math.min(1.0, Math.max(0.05, gasTelemetry.pressureAtm / 12))
+      : Math.min(1.0, Math.max(0.1, (cVal + 50) / 250));
+    boostBarElem.style.width = `${(boostRatio * 100).toFixed(0)}%`;
+  }
+
+  // 3) Room Temp: Ambient Lab Temperature SATP (21.5°C)
+  const iatValElem = $("#telemetry-val-iat");
+  const iatBarElem = $("#telemetry-bar-iat");
+  if (iatValElem) {
+    if (thermometerUnitMode === "F") iatValElem.textContent = "70.7°F";
+    else if (thermometerUnitMode === "K") iatValElem.textContent = "294.6K";
+    else iatValElem.textContent = "21.5°C";
+  }
+  if (iatBarElem) iatBarElem.style.width = "38%";
+
+  // 4) Liquid Dip: Immersion Depth / Target Liquid Volume or Ionization %
+  const oilpValElem = $("#telemetry-val-oilp");
+  const oilpBarElem = $("#telemetry-bar-oilp");
+
+  if (target) {
+    if (gasTelemetry) {
+      const ionPct = Math.min(100, Math.max(0, gasTelemetry.ionizationPct));
+      if (oilpValElem) oilpValElem.textContent = ionPct > 0.05 ? `${ionPct.toFixed(1)}% e⁻` : `${gasTelemetry.phase}`;
+      if (oilpBarElem) oilpBarElem.style.width = `${Math.max(8, Math.round(ionPct))}%`;
+    } else {
+      const vol = target.liquid?.volumeMl || 0;
+      const maxVol = target.preset.capacityMl || 250;
+      const immersionPct = Math.min(100, Math.max(vol > 0 ? 10 : 0, Math.round((vol / maxVol) * 100)));
+      if (oilpValElem) oilpValElem.textContent = `${immersionPct}%`;
+      if (oilpBarElem) oilpBarElem.style.width = `${immersionPct}%`;
+    }
+  } else {
+    if (oilpValElem) oilpValElem.textContent = "0%";
+    if (oilpBarElem) oilpBarElem.style.width = "0%";
+  }
+
+  // 4. Status Ticker Line
+  const tickerMetallurgy = $("#telemetry-ticker-metallurgy");
+  if (tickerMetallurgy) {
+    tickerMetallurgy.textContent = `${spec.name.replace("Module ", "MOD ").slice(0, 26)}`;
+  }
+
+  const targetBadge = $("#thermometer-target-badge");
+  if (targetBadge) {
+    if (target) {
+      if (target.type === "burner") {
+        const w = Math.round(computeBurnerPowerW(target));
+        const st = w > 0 ? `HEATING ${w} W` : "STANDBY";
+        targetBadge.textContent = `${target.preset.label} Burner (${st})${!isThermometerHeld ? " [On Grate]" : ""}`;
+      } else {
+        const vol = target.liquid?.volumeMl || 0;
+        targetBadge.textContent = `${target.preset.label} (${vol > 0 ? formatVolume(vol) : "Empty"})${!isThermometerHeld ? " [Dipped]" : ""}`;
+      }
+    } else {
+      targetBadge.textContent = !isThermometerHeld ? "Iron Bench (Ambient Cooling)" : (isManualTempSet ? "Active Probe (1 atm)" : "Environment (1 atm)");
+    }
+  }
+
+  const accBadge = $("#thermometer-accuracy-badge");
+  if (accBadge) accBadge.textContent = `${spec.accuracy.replace("NIST / ITS-90 Traceable ", "")}`;
+
+  // 5. Intelligent Display Visibility & Psychological Glow Classes
+  const hud = $("#thermometer-hud");
+  if (hud) {
+    const isThermometerInUse = isThermometerToolActive && (
+      isThermometerHeld ||
+      Boolean(thermometerMountedContainerId) ||
+      (activeDragSession && activeDragSession.toolType === "thermometer")
+    );
+    hud.hidden = !isThermometerInUse;
+
+    const nextGlowClass = cVal <= 0
+      ? "glow-cryo"
+      : (cVal <= 35 ? "glow-ambient" : (cVal <= 100 ? "glow-warm" : (cVal <= 1000 ? "glow-boiling" : (cVal <= 1800 ? "glow-incandescent" : "glow-refractory"))));
+    if (nextGlowClass !== lastThermoGlowClass) {
+      hud.classList.remove("glow-cryo", "glow-ambient", "glow-warm", "glow-boiling", "glow-incandescent", "glow-refractory");
+      hud.classList.add(nextGlowClass);
+      lastThermoGlowClass = nextGlowClass;
+    }
+  }
+
+  // 6. Warning Light Indicator (Check sensor/limit warning)
+  const warnIcon = $("#telemetry-icon-sensor");
+  if (warnIcon) {
+    const isExceed = (cVal < spec.range[0] || cVal > spec.range[1]);
+    warnIcon.style.color = isExceed ? "#ef4444" : (cVal > 100 ? "#f97316" : "#eab308");
+  }
+
+  // 7. Update Studio Button Label if open in control room
+  const studioBtnLabel = $("#thermo-studio-btn-label");
+  if (studioBtnLabel) {
+    studioBtnLabel.textContent = isThermometerToolActive ? "+ Thermometer Active in Lab" : "Use Thermometer Tool";
+  }
+
+  // Compatibility elements
+  const pill = $("#thermometer-metallurgy-pill");
+  if (pill) pill.textContent = spec.pill;
+  const statePill = $("#thermometer-state-pill");
+  if (statePill) statePill.textContent = `${cVal.toFixed(2)} °C`;
+  const subReadout = $("#temp-sub-readout");
+  if (subReadout) {
+    subReadout.textContent = `${fVal.toFixed(2)} °F · ${kVal.toFixed(2)} K`;
+  } else {
+    const subTempDisplay = $("#thermometer-sub-temp-display");
+    if (subTempDisplay) subTempDisplay.innerHTML = `<span id="temp-sub-readout">${fVal.toFixed(2)} °F · ${kVal.toFixed(2)} K</span>`;
+  }
+}
+
+let isManualTempSet = false;
+
+function adjustApparatusTemperature(item, deltaC) {
+  const safeTarget = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
+  const candidate = item || safeTarget || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null) || (selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null) || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
+  const target = candidate && candidate.type !== "burner" ? candidate : null;
+
+  if (target) {
+    const isGasTarget = target.type === "gaschamber" && target.gasState;
+    if (!isGasTarget && !target.liquid) target.liquid = { volumeMl: 0, color: new THREE.Color(CHEMICAL_BLUE), temperatureC: 21.5 };
+    const current = isGasTarget ? (target.gasState.temperatureC ?? 21.5) : (target.liquid.temperatureC ?? 21.5);
+    const next = Math.max(-273.15, Math.min(3650, current + deltaC));
+    if (isGasTarget) {
+      target.gasState.temperatureC = next;
+      syncGasChamberVisuals(target, performance.now() / 1000);
+    } else {
+      target.liquid.temperatureC = next;
+    }
+    currentMeasuredTempC = next;
+    isManualTempSet = true;
+    syncVesselThermalBadge(target, true);
+    if (isGasTarget) syncGasChamberControlRoomUI(true);
+    showToast(`${target.preset.label} temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
+    // Thermal limit check on manual adjust
+    const tLimAdj = GLASS_THERMAL_LIMITS[target.type];
+    if (tLimAdj) {
+      if (next >= tLimAdj.burstC) shatterVessel(target, "overheat");
+      else if (next < tLimAdj.minC - 5) shatterVessel(target, "cryo");
+    }
+  } else {
+    const next = Math.max(-273.15, Math.min(3650, currentMeasuredTempC + deltaC));
+    currentMeasuredTempC = next;
+    isManualTempSet = true;
+    showToast(`Probe temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
+  }
+
+  autoSwitchModuleForTemp(currentMeasuredTempC);
+  updateThermometerVisuals(true);
+  updateThermometerHud();
+}
+
+function setApparatusTemperature(item, targetTempC) {
+  const safeTarget = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
+  const candidate = item || safeTarget || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null) || (selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null) || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
+  const target = candidate && candidate.type !== "burner" ? candidate : null;
+  const next = Math.max(-273.15, Math.min(3650, targetTempC));
+
+  if (target) {
+    const isGasTarget = target.type === "gaschamber" && target.gasState;
+    if (!isGasTarget && !target.liquid) target.liquid = { volumeMl: 0, color: new THREE.Color(CHEMICAL_BLUE), temperatureC: 21.5 };
+    if (isGasTarget) {
+      target.gasState.temperatureC = next;
+      syncGasChamberVisuals(target, performance.now() / 1000);
+    } else {
+      target.liquid.temperatureC = next;
+    }
+    currentMeasuredTempC = next;
+    isManualTempSet = true;
+    syncVesselThermalBadge(target, true);
+    if (isGasTarget) syncGasChamberControlRoomUI(true);
+    showToast(`${target.preset.label} set to ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
+    // Thermal limit check on manual set
+    const tLimSet = GLASS_THERMAL_LIMITS[target.type];
+    if (tLimSet) {
+      if (next >= tLimSet.burstC) shatterVessel(target, "overheat");
+      else if (next < tLimSet.minC - 5) shatterVessel(target, "cryo");
+    }
+  } else {
+    currentMeasuredTempC = next;
+    isManualTempSet = true;
+    showToast(`Probe set to: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
+  }
+
+  autoSwitchModuleForTemp(currentMeasuredTempC);
+  updateThermometerVisuals(true);
+  updateThermometerHud();
+}
+
+// Turntable In-Place Orientation Alignment (Faces graduations towards camera)
+function faceApparatusToCamera(id) {
+  const item = activeApparatusMap.get(id);
+  if (!item || !item.group) return;
+  const dx = camera.position.x - item.position.x;
+  const dz = camera.position.z - item.position.z;
+  item.group.rotation.y = Math.atan2(dx, dz);
+}
+
+// --- UI UPDATERS & INTERFACE SYNC ---
+function updateDetailsCard(preset, show = true) {
+  if (!preset) return;
+
+  if (preset.type === "thermometer") {
+    const spec = MODULE_SPECS[currentSensorModule] || MODULE_SPECS.mod_b;
+    $("#details-title").textContent = `Smart Thermometer (${spec.tag})`;
+    $("#details-capacity").textContent = `${spec.range[0]}°C to +${spec.range[1]}°C (${spec.name.split("(")[0].trim()})`;
+    $("#details-diameter-label").textContent = "Probe Metallurgy";
+    $("#details-diameter").textContent = spec.metallurgy;
+    $("#details-height").textContent = `Sheath: ${spec.sheath}`;
+    $("#details-graduation").textContent = `Calibration: ${spec.accuracy}`;
+    $("#details-standard").textContent = `Conditioning: ${spec.conditioning}`;
+    $("#details-tag").textContent = spec.tag;
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapT = $("#details-thermal-wrap");
+    if (thermalWrapT) thermalWrapT.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
+  if (preset.type === "burner") {
+    $("#details-title").textContent = `${preset.label} Electric Burner`;
+    $("#details-capacity").textContent = `${preset.capacityMl} W Max Thermal Output`;
+    $("#details-diameter-label").textContent = "Base Ø";
+    $("#details-diameter").textContent = `≈ ${preset.diameterMm} mm`;
+    $("#details-height").textContent = `≈ ${preset.heightMm} mm (w/ Tripod)`;
+    $("#details-graduation").textContent = "Dual-Ring (20+10 Ports)";
+    $("#details-standard").textContent = preset.standard || "DIN EN 61010";
+    $("#details-tag").textContent = "THERMAL";
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapB = $("#details-thermal-wrap");
+    if (thermalWrapB) thermalWrapB.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
+  if (preset.type === "dropper") {
+    const doseStr = selectedTransferDoseMl === "all" ? "All" : formatVolume(selectedTransferDoseMl);
+    $("#details-title").textContent = "Calibrated Volumetric Dropper";
+    $("#details-capacity").textContent = `${formatVolume(pipetteMaxCapacityMl, false)} Max Barrel`;
+    $("#details-diameter-label").textContent = "Transfer Dose";
+    $("#details-diameter").textContent = doseStr;
+    $("#details-height").textContent = "Borosilicate 3.3 Capillary";
+    $("#details-graduation").textContent = "±0.01 mL (Micro ±0.005 mL)";
+    $("#details-standard").textContent = "DIN ISO 7712 / Ex 20°C";
+    $("#details-tag").textContent = "ISO 7712";
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapD = $("#details-thermal-wrap");
+    if (thermalWrapD) thermalWrapD.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
+  if (preset.type === "labspec") {
+    $("#details-title").textContent = preset.label || "Lab Standards Reference";
+    $("#details-capacity").textContent = "0.5 mL – 15 L Apparatus";
+    $("#details-diameter-label").textContent = "Glass Type";
+    $("#details-diameter").textContent = "Borosilicate 3.3 (Type I)";
+    $("#details-height").textContent = "CTE 3.3×10⁻⁶ / K · 121°C";
+    $("#details-graduation").textContent = "DIN / ISO Calibrated";
+    $("#details-standard").textContent = preset.standard || "DIN 12331 / ISO 1773 / ISO 3819";
+    $("#details-tag").textContent = preset.tag || "ISO REF";
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapL = $("#details-thermal-wrap");
+    if (thermalWrapL) thermalWrapL.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
+  const isFlask = preset.type === "flask";
+  const isRoundFlask = preset.type === "roundflask";
+  const isTestTube = preset.type === "testtube";
+  const isGasChamber = preset.type === "gaschamber";
+  const titleKind = isFlask
+    ? "Flask"
+    : (isRoundFlask
+      ? "Round Flask"
+      : (isTestTube ? "Test Tube" : (isGasChamber ? "Gas Chamber" : "Beaker")));
+
+  $("#details-title").textContent = `${preset.label} ${titleKind}`;
+  $("#details-capacity").textContent = formatVolume(preset.capacityMl);
+  $("#details-diameter-label").textContent = isFlask ? "Base Ø" : "Outer Ø";
+  $("#details-diameter").textContent = `≈ ${preset.diameterMm} mm`;
+  $("#details-height").textContent = `≈ ${preset.heightMm} mm`;
+  $("#details-graduation").textContent = isGasChamber ? "Sealed HV Quartz + e⁻ Probe" : `≈ ${formatVolume(preset.graduationMl)}`;
+  $("#details-standard").textContent = preset.standard || "DIN/ISO";
+  $("#details-tag").textContent = isFlask
+    ? "ISO 1773"
+    : (isRoundFlask
+      ? "DIN 12347"
+      : (isTestTube ? "ISO 4142" : (isGasChamber ? "DIN 12463" : "ISO 3819")));
+
+  const neckWrap = $("#details-neck-wrap");
+  if (neckWrap) {
+    if ((isFlask || isRoundFlask) && preset.neckDiameterMm) {
+      neckWrap.hidden = false;
+      $("#details-neck").textContent = `≈ ${preset.neckDiameterMm} mm`;
+    } else {
+      neckWrap.hidden = true;
+    }
+  }
+
+  // ── Thermal Limit row for glassware ──
+  const thermalWrap = $("#details-thermal-wrap");
+  const thermalEl   = $("#details-thermal-limit");
+  if (thermalWrap && thermalEl) {
+    const tLimDC = GLASS_THERMAL_LIMITS[preset.type];
+    if (tLimDC) {
+      thermalEl.textContent = `${tLimDC.minC}°C min · Warn ${tLimDC.warnC}°C · Burst ${tLimDC.burstC}°C`;
+      thermalWrap.hidden = false;
+    } else {
+      thermalWrap.hidden = true;
+    }
+  }
+
+  const detailsCard = $("#capacity-details");
+  if (detailsCard) detailsCard.hidden = !show;
+  const infoBtn = $("#capacity-info");
+  if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+}
+
+function inspectApparatusDetails(id) {
+  const item = activeApparatusMap.get(id);
+  if (!item) return;
+
+  setApparatusType(item.type, false);
+  const capSelect = $("#capacity-select");
+  if (capSelect) capSelect.value = String(item.capacityMl);
+  updateDetailsCard(item.preset, true);
+  const infoBtn = $("#capacity-info");
+  if (infoBtn) infoBtn.focus({ preventScroll: true });
+}
+
+// Multi-Page Control Room Navigation
+function navigateToDockPage(page) {
+  const catPage = $("#dock-page-categories");
+  const measPage = $("#dock-page-measuring");
+  const thermPage = $("#dock-page-thermometer");
+  const burnerPage = $("#dock-page-burner");
+  const title = $("#panel-main-title");
+
+  [catPage, measPage, thermPage, burnerPage].forEach(p => {
+    p?.classList.remove("is-active");
+    if (p) p.hidden = true;
+  });
+
+  if (page === "thermometer") {
+    thermPage?.classList.add("is-active");
+    if (thermPage) thermPage.hidden = false;
+    if (title) title.textContent = "Thermometer";
+  } else if (page === "measuring") {
+    measPage?.classList.add("is-active");
+    if (measPage) measPage.hidden = false;
+    if (title) title.textContent = "Equipments";
+    if (activeApparatusType === "burner") {
+      setApparatusType("beaker", false);
+    }
+  } else if (page === "burner") {
+    burnerPage?.classList.add("is-active");
+    if (burnerPage) burnerPage.hidden = false;
+    if (title) title.textContent = "Lab Burner";
+    setApparatusType("burner");
+    syncBurnerControlRoomUI();
+  } else {
+    catPage?.classList.add("is-active");
+    if (catPage) catPage.hidden = false;
+    if (title) title.textContent = "Tools & Bench";
+  }
+}
+
+function updateApparatusActionDock(type) {
+  const dock = $("#apparatus-action-dock");
+  if (!dock) return;
+
+  const thermoSettingsBtn = $("#thermo-settings-launch-btn");
+  if (thermoSettingsBtn) {
+    thermoSettingsBtn.hidden = (type !== "thermometer");
+  }
+
+  const dropperExactDock = $("#dropper-exact-dock");
+  if (dropperExactDock) {
+    dropperExactDock.hidden = (type !== "dropper");
+  }
+
+  const gasChamberDock = $("#gaschamber-control-dock");
+  if (gasChamberDock) {
+    gasChamberDock.hidden = (type !== "gaschamber");
+  }
+
+  const tagElem = $("#action-dock-tag");
+  const subElem = $("#action-dock-sub");
+  const labelElem = $("#action-field-label");
+  const selectElem = $("#apparatus-capacity-select");
+  const primaryLabel = $("#primary-btn-label");
+
+  if (type === "beaker") {
+    if (tagElem) tagElem.textContent = "GRIFFIN BEAKER SELECTED";
+    if (subElem) subElem.textContent = "DIN 12331 / ISO 3819 Low Form";
+    if (labelElem) labelElem.textContent = "Capacity (Volume):";
+    if (primaryLabel) primaryLabel.textContent = "Add Beaker to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="0.5">0.5 mL (Micro Scale)</option>
+        <option value="1">1 mL (Micro Scale)</option>
+        <option value="2">2 mL (Micro Scale)</option>
+        <option value="5">5 mL (Micro Scale)</option>
+        <option value="10">10 mL</option>
+        <option value="25">25 mL</option>
+        <option value="50">50 mL</option>
+        <option value="100">100 mL</option>
+        <option value="250" selected>250 mL (Standard Lab Ref)</option>
+        <option value="500">500 mL</option>
+        <option value="1000">1000 mL (1 L)</option>
+        <option value="2000">2000 mL (2 L)</option>
+        <option value="5000">5000 mL (5 L)</option>
+        <option value="10000">10000 mL (10 L)</option>
+        <option value="15000">15000 mL (15 L)</option>
+      `;
+      const currentVal = $("#beaker-capacity-select")?.value || "250";
+      selectElem.value = currentVal;
+    }
+  } else if (type === "flask") {
+    if (tagElem) tagElem.textContent = "CONICAL FLASK SELECTED";
+    if (subElem) subElem.textContent = "ISO 1773 Erlenmeyer Narrow Neck";
+    if (labelElem) labelElem.textContent = "Capacity (Volume):";
+    if (primaryLabel) primaryLabel.textContent = "Add Flask to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="0.5">0.5 mL (Micro Scale)</option>
+        <option value="1">1 mL (Micro Scale)</option>
+        <option value="2">2 mL (Micro Scale)</option>
+        <option value="5">5 mL (Micro Scale)</option>
+        <option value="10">10 mL</option>
+        <option value="25">25 mL</option>
+        <option value="50">50 mL</option>
+        <option value="100">100 mL</option>
+        <option value="250" selected>250 mL (Standard Lab Ref)</option>
+        <option value="500">500 mL</option>
+        <option value="1000">1000 mL (1 L)</option>
+        <option value="2000">2000 mL (2 L)</option>
+        <option value="5000">5000 mL (5 L)</option>
+        <option value="10000">10000 mL (10 L)</option>
+        <option value="15000">15000 mL (15 L)</option>
+      `;
+      const currentVal = $("#flask-capacity-select")?.value || "250";
+      selectElem.value = currentVal;
+    }
+  } else if (type === "roundflask") {
+    if (tagElem) tagElem.textContent = "ROUND-BOTTOM FLASK SELECTED";
+    if (subElem) subElem.textContent = "DIN 12347 / ISO 1773 Spherical Boiling";
+    if (labelElem) labelElem.textContent = "Capacity (Volume):";
+    if (primaryLabel) primaryLabel.textContent = "Add Round Flask to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="0.5">0.5 mL (Micro Scale)</option>
+        <option value="1">1 mL (Micro Scale)</option>
+        <option value="2">2 mL (Micro Scale)</option>
+        <option value="5">5 mL (Micro Scale)</option>
+        <option value="10">10 mL</option>
+        <option value="25">25 mL</option>
+        <option value="50">50 mL</option>
+        <option value="100">100 mL</option>
+        <option value="250" selected>250 mL (Standard Lab Ref)</option>
+        <option value="500">500 mL</option>
+        <option value="1000">1000 mL (1 L)</option>
+        <option value="2000">2000 mL (2 L)</option>
+        <option value="5000">5000 mL (5 L)</option>
+        <option value="10000">10000 mL (10 L)</option>
+        <option value="15000">15000 mL (15 L)</option>
+      `;
+      const currentVal = $("#roundflask-capacity-select")?.value || "250";
+      selectElem.value = currentVal;
+    }
+  } else if (type === "gaschamber") {
+    if (tagElem) tagElem.textContent = "GAS CHAMBER SELECTED";
+    if (subElem) subElem.textContent = "DIN 12463 · Phase, B.P./M.P. & e⁻ Ionizer";
+    if (labelElem) labelElem.textContent = "Chamber Volume:";
+    if (primaryLabel) primaryLabel.textContent = "Add Gas Chamber to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="50">50 mL (Micro Quartz Cell)</option>
+        <option value="100">100 mL (Analytical Cell)</option>
+        <option value="250" selected>250 mL (Quartz Ref Cell)</option>
+        <option value="500">500 mL (Plasma Chamber)</option>
+        <option value="1000">1000 mL (1 L High-Pressure)</option>
+        <option value="2000">2000 mL (2 L Spectroscopy)</option>
+        <option value="5000">5000 mL (5 L Reactor Cell)</option>
+      `;
+      const currentVal = $("#gaschamber-capacity-select")?.value || "250";
+      selectElem.value = currentVal;
+    }
+    syncGasChamberControlRoomUI(true);
+  } else if (type === "testtube") {
+    if (tagElem) tagElem.textContent = "TEST TUBE SELECTED";
+    if (subElem) subElem.textContent = "ISO 4142 Borosilicate Round-Bottom";
+    if (labelElem) labelElem.textContent = "Tube Volume:";
+    if (primaryLabel) primaryLabel.textContent = "Add Test Tube to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="5">5 mL (20×85 mm Micro)</option>
+        <option value="10">10 mL (24×108 mm Culture)</option>
+        <option value="15">15 mL (27×125 mm Assay)</option>
+        <option value="20">20 mL (30×142 mm Standard)</option>
+        <option value="25" selected>25 mL (34×158 mm Lab Ref)</option>
+        <option value="50">50 mL (42×190 mm Macro)</option>
+        <option value="100">100 mL (52×225 mm Boiling)</option>
+        <option value="150">150 mL (58×250 mm Heavy)</option>
+        <option value="250">250 mL (66×285 mm Giant)</option>
+      `;
+      const currentVal = $("#testtube-capacity-select")?.value || "25";
+      selectElem.value = currentVal;
+    }
+  } else if (type === "dropper") {
+    if (tagElem) tagElem.textContent = "CALIBRATED DROPPER PIPETTE";
+    if (subElem) subElem.textContent = "DIN ISO 7712 Exact Volumetric Transfer";
+    if (labelElem) labelElem.textContent = "Exact Pick / Drop Dose:";
+    if (primaryLabel) primaryLabel.textContent = isPipetteToolActive ? "Dropper Active in Lab" : "Use Dropper Tool";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="0.05">0.05 mL (1 Drop)</option>
+        <option value="0.1">0.1 mL (2 Drops)</option>
+        <option value="0.25">0.25 mL (5 Drops)</option>
+        <option value="0.5">0.5 mL (10 Drops)</option>
+        <option value="1" selected>1 mL (Exact · Standard)</option>
+        <option value="2">2 mL</option>
+        <option value="5">5 mL</option>
+        <option value="10">10 mL</option>
+        <option value="25">25 mL</option>
+        <option value="50">50 mL</option>
+        <option value="100">100 mL</option>
+        <option value="150">150 mL</option>
+        <option value="200">200 mL</option>
+        <option value="250">250 mL</option>
+        <option value="300">300 mL</option>
+        <option value="400">400 mL</option>
+        <option value="500">500 mL</option>
+        <option value="600">600 mL</option>
+        <option value="750">750 mL</option>
+        <option value="1000">1000 mL (1 L)</option>
+        <option value="2000">2000 mL (2 L)</option>
+        <option value="5000">5000 mL (5 L)</option>
+        <option value="10000">10000 mL (10 L)</option>
+        <option value="15000">15000 mL (15 L)</option>
+        <option value="all">All Solution (Up to 15 L)</option>
+      `;
+      const curStr = String(selectedTransferDoseMl);
+      if (![...selectElem.options].some(o => o.value === curStr) && selectedTransferDoseMl !== "all") {
+        const opt = document.createElement("option");
+        opt.value = curStr;
+        opt.textContent = `${formatVolume(selectedTransferDoseMl, false)} (Exact)`;
+        selectElem.insertBefore(opt, selectElem.querySelector('option[value="all"]'));
+      }
+      selectElem.value = curStr;
+    }
+  } else if (type === "thermometer") {
+    if (tagElem) tagElem.textContent = "SMART MODULAR THERMOMETER HUB";
+    if (subElem) subElem.textContent = "ITS-90 Traceable · 118 Elements Multi-Range";
+    if (labelElem) labelElem.textContent = "Interchangeable Sensor Module:";
+    if (primaryLabel) primaryLabel.textContent = isThermometerToolActive ? "Thermometer Active in Lab" : "Use Thermometer Tool";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="mod_a">Mod A: Cryo (-273°C to 0°C) · SS 316L</option>
+        <option value="mod_b" selected>Mod B: Standard (0°C to 1000°C) · Inconel</option>
+        <option value="mod_c">Mod C: High-Temp (1000°C to 1800°C) · Noble</option>
+        <option value="mod_d">Mod D: Refractory (1800°C to 3500°C+) · W-Re</option>
+      `;
+      selectElem.value = currentSensorModule;
+    }
+  } else if (type === "burner") {
+    if (tagElem) tagElem.textContent = "HYBRID LAB BURNER SELECTED";
+    if (subElem) subElem.textContent = "DIN EN 61010 · Dual-Ring Flame Stage";
+    if (labelElem) labelElem.textContent = "Burner Wattage:";
+    if (primaryLabel) primaryLabel.textContent = "Add Burner to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="800">800 W (155×136 mm Compact)</option>
+        <option value="1200" selected>1200 W (180×152 mm Hybrid Ref)</option>
+        <option value="1800">1800 W (210×170 mm High-Output)</option>
+        <option value="2500">2500 W (245×190 mm 10L–15L Reactor)</option>
+      `;
+    }
+  } else if (type === "labspec") {
+    if (tagElem) tagElem.textContent = "ISO & DIN CHEMICAL LAB STANDARDS";
+    if (subElem) subElem.textContent = "Borosilicate 3.3 · DIN 12331 · ISO 1773";
+    if (labelElem) labelElem.textContent = "Technical Standard Reference:";
+    if (primaryLabel) primaryLabel.textContent = "View Detailed Specifications";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="boro33" selected>Borosilicate 3.3: Glass CTE 3.3×10⁻⁶/K · Autoclave 121°C</option>
+        <option value="iso1773">ISO 1773: Narrow-Neck Erlenmeyer Conical Flasks</option>
+        <option value="din12331">DIN 12331 / ISO 3819: Griffin Low-Form Beakers</option>
+        <option value="iso7712">DIN ISO 7712: Calibrated Pasteur Volumetric Pipettes</option>
+        <option value="astm1c">ASTM 1C / ISO 1770: Precision Laboratory Immersion Thermometers</option>
+      `;
+    }
+  }
+}
+
+function setApparatusType(type, resetCapacity = true) {
+  activeApparatusType = type;
+  const isDropper = type === "dropper";
+  const isThermometer = type === "thermometer";
+  const isLabSpec = type === "labspec";
+  const isBurner = type === "burner";
+
+  // Active state on measuring equipment cards
+  $("#card-beaker")?.classList.toggle("is-active", type === "beaker");
+  $("#card-flask")?.classList.toggle("is-active", type === "flask");
+  $("#card-roundflask")?.classList.toggle("is-active", type === "roundflask");
+  $("#card-gaschamber")?.classList.toggle("is-active", type === "gaschamber");
+  $("#card-testtube")?.classList.toggle("is-active", type === "testtube");
+  $("#card-dropper")?.classList.toggle("is-active", type === "dropper");
+  $("#card-thermometer")?.classList.toggle("is-active", type === "thermometer");
+  $("#card-labspec")?.classList.toggle("is-active", type === "labspec");
+
+  updateApparatusActionDock(type);
+
+  if (isThermometer) {
+    if (!isThermometerToolActive) toggleThermometerTool(true);
+    selectApparatus("thermometer", { focus: false, render: false });
+  } else if (isDropper) {
+    if (!isPipetteToolActive) togglePipetteTool(true);
+    selectApparatus("dropper", { focus: false, render: false });
+  } else if (isLabSpec) {
+    // lab spec standard card
+  } else {
+    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer") selectApparatus(null);
+
+    const activeCap = type === "flask"
+      ? ($("#flask-capacity-select")?.value || 250)
+      : (type === "roundflask"
+        ? ($("#roundflask-capacity-select")?.value || 250)
+        : (type === "gaschamber"
+          ? ($("#gaschamber-capacity-select")?.value || 250)
+          : (type === "testtube"
+            ? ($("#testtube-capacity-select")?.value || 25)
+            : (isBurner ? 1200 : ($("#beaker-capacity-select")?.value || 250)))));
+
+    const capSelect = $("#capacity-select");
+    if (capSelect) capSelect.value = String(activeCap);
+
+    const currentPreset = getPreset(activeApparatusType, activeCap);
+    updateDetailsCard(currentPreset, !$("#capacity-details")?.hidden);
+
+    if (isPlacementActive && placementReticle) {
+      const rEff = getApparatusWorldRadius(currentPreset);
+      placementReticle.scale.set(rEff, 1, rEff);
+    }
+  }
+}
+
+function getApparatusSVGIcon(type) {
+  if (type === "burner") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M12 2.5c2.2 3.1 4.2 5.3 4.2 8.4a4.2 4.2 0 1 1-8.4 0c0-1.9.9-3.7 2.2-5.2.2 1.3 1 2.2 2 2.5 0-2.1.4-3.9 0-5.7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <rect x="6" y="17.5" width="12" height="6" rx="1.4" stroke="currentColor" stroke-width="1.6"/>
+      <circle cx="9.2" cy="20.5" r="0.9" fill="currentColor"/>
+      <circle cx="14.8" cy="20.5" r="1" stroke="currentColor" stroke-width="1.3"/>
+    </svg>`;
+  }
+  if (type === "thermometer") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M14 14.76V5a2 2 0 1 0-4 0v9.76a4 4 0 1 0 4 0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M12 9v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="12" cy="17" r="1.6" fill="currentColor"/>
+    </svg>`;
+  }
+  if (type === "dropper") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M14 4l6 6M17 7l-9 9-4 1 1-4 9-9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M4 20l-1 1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (type === "flask") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M9 3h6M10 3v6l-5.5 12c-.7 1.6.4 3.5 2.2 3.5h12.6c1.8 0 2.9-1.9 2.2-3.5L14 9V3"/>
+      <path d="M8 16h8M7 20h10"/>
+    </svg>`;
+  }
+  if (type === "roundflask") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M9 3h6M10 3v6.2a6.6 6.6 0 1 0 4 0V3"/>
+      <path d="M8.2 17h7.6M9.2 20h5.6"/>
+    </svg>`;
+  }
+  if (type === "gaschamber") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <rect x="6.5" y="7" width="11" height="16" rx="2.5" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M9 4h6M12 4v3M7 13h10M7 18h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="10.2" cy="10.5" r="0.9" fill="currentColor"/>
+      <circle cx="13.8" cy="15.5" r="0.9" fill="currentColor"/>
+      <circle cx="11.5" cy="20.2" r="0.9" fill="currentColor"/>
+    </svg>`;
+  }
+  if (type === "testtube") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M8.5 3h7M9.5 3v16a2.5 2.5 0 0 0 5 0V3"/>
+      <path d="M9.5 10h3M9.5 14h2.5"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 24 28" aria-hidden="true">
+    <path d="M6 3h12l-1.2 22H7.2L6 3Z"/>
+    <path d="M7 7h10M8.5 11h7M9 16h6"/>
+  </svg>`;
+}
+
+function renderInventoryList() {
+  const items = getAllActiveApparatus();
+  $("#active-count").textContent = String(items.length);
+  $("#inventory-caption").textContent = items.length
+    ? `${items.length} ${items.length === 1 ? "glassware" : "items"} on bench`
+    : "No glassware on bench.";
+
+  const container = $("#inventory-list");
+  if (!container) return;
+
+  if (!items.length) {
+    container.innerHTML = `<div class="empty-inventory">
+      ${getApparatusSVGIcon("beaker")}
+      <strong>Bench is empty</strong>
+      <span>Click Drop on Bench to add glassware.</span>
+    </div>`;
+    return;
+  }
+
+  container.innerHTML = items.map(it => {
+    let subStr = "";
+    if (it.type === "burner") {
+      const w = Math.round(computeBurnerPowerW(it));
+      const spec = getBurnerFlameSpecById(it.burnerState?.fuelSpecId);
+      const st = it.burnerState?.lit ? `🔥 ${w} W · ${spec.symbol}` : `Standby (${spec.symbol})`;
+      subStr = `${it.preset.diameterMm}×${it.preset.heightMm} mm · ${st}`;
+    } else if (it.type === "gaschamber") {
+      const gs = it.gasState;
+      const tel = computeGasChamberState({
+        specId: gs?.specId,
+        volumeMl: it.preset.capacityMl,
+        tempC: gs?.temperatureC ?? 21.5,
+        moles: gs?.moles ?? 0.01,
+        hvIonizerOn: !!gs?.hvIonizerOn
+      });
+      const heatStr = it.mountedOnBurnerId ? " · On Burner" : "";
+      subStr = `${tel.spec.symbol} · ${tel.phase} · ${tel.pressureAtm.toFixed(2)} atm · ${tel.electronsFormatted} e⁻${heatStr}`;
+    } else {
+      const liqMl = it.liquid?.volumeMl ?? 0;
+      const liqStr = liqMl > 0 ? ` · ${formatVolume(liqMl)} Solution` : " · Empty";
+      const heatStr = it.mountedOnBurnerId ? " · On Burner" : "";
+      subStr = `${it.preset.diameterMm}×${it.preset.heightMm} mm${liqStr}${heatStr}`;
+    }
+
+    return `
+      <article class="inventory-item${it.id === selectedApparatusId ? " is-selected" : ""}" data-id="${it.id}">
+        <span class="inventory-item-icon">${getApparatusSVGIcon(it.type)}</span>
+        <button class="inventory-select" data-action="select" type="button" aria-label="Select ${getApparatusDisplayName(it)} ${it.id}" aria-pressed="${it.id === selectedApparatusId}">
+          <strong>${getApparatusDisplayName(it)} · ${it.id}</strong>
+          <small>${subStr}</small>
+        </button>
+        <button class="item-action rotate" data-action="rotate" type="button" title="Rotate (Hold R on keyboard, or click to turn)" aria-label="Rotate apparatus">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.8 1.03 6.44 2.7L21 8M21 3v5h-5"/></svg>
+        </button>
+        <button class="item-action" data-action="info" type="button" title="Specifications" aria-label="View specifications">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>
+        </button>
+      </article>
+    `;
+  }).join("");
+}
+
+function renderRecycleList() {
+  const items = [...recycledApparatusMap.values()];
+  const countBadge = $("#recycle-count");
+  if (countBadge) countBadge.textContent = String(items.length);
+
+  const emptyBtn = $("#empty-bin");
+  if (emptyBtn) emptyBtn.disabled = items.length === 0;
+
+  const container = $("#recycle-list");
+  if (!container) return;
+
+  if (!items.length) {
+    container.innerHTML = `<div class="empty-inventory">
+      ${getApparatusSVGIcon("beaker")}
+      <strong>Recycle Bin is empty</strong>
+      <span>Deleted glassware will appear here.</span>
+    </div>`;
+    return;
+  }
+
+  container.innerHTML = items.map(it => `
+    <article class="recycle-item" data-id="${it.id}">
+      <div class="recycle-item-top">
+        <strong>${getApparatusDisplayName(it)} · ${it.id}</strong>
+      </div>
+      <small>Deleted from 3D bench</small>
+      <div class="recycle-item-actions">
+        <button class="restore-button" data-action="restore" type="button">Restore</button>
+        <button class="delete-forever-button" data-action="delete" type="button">Delete</button>
+      </div>
+    </article>
+  `).join("");
+}
+
+function updateUI() {
+  renderInventoryList();
+  renderRecycleList();
+  syncBurnerControlRoomUI();
+  syncGasChamberControlRoomUI();
+}
+
+function togglePlacementMode(forceState) {
+  isPlacementActive = typeof forceState === "boolean" ? forceState : !isPlacementActive;
+
+  if (isPlacementActive && isPipetteToolActive) {
+    togglePipetteTool(false);
+  }
+  if (isPlacementActive && isThermometerHeld) {
+    toggleThermometerTool(false);
+  }
+
+  const btn = $("#add-beaker");
+  const sceneElem = $("#scene");
+  const ghost = $("#drag-ghost");
+
+  btn?.classList.toggle("is-placing", isPlacementActive);
+  btn?.setAttribute("aria-pressed", String(isPlacementActive));
+
+  sceneElem?.classList.toggle("is-placing", isPlacementActive);
+
+  const title = $("#place-beaker-title");
+  const state = $("#place-beaker-state");
+
+  if (title) title.textContent = isPlacementActive ? "Click Bench to Drop" : "Drop on Bench";
+  if (state) state.textContent = isPlacementActive ? "ACTIVE" : "READY";
+
+  if (placementReticle) {
+    placementReticle.visible = isPlacementActive;
+    if (isPlacementActive) {
+      const curPreset = getPreset(activeApparatusType, getActiveCapacityForType(activeApparatusType));
+      const rEff = getApparatusWorldRadius(curPreset);
+      placementReticle.scale.set(rEff, 1, rEff);
+      updateReticleVisuals(true);
+    } else {
+      updateReticleVisuals(true, null);
+    }
+  }
+
+  if (!isPlacementActive) {
+    ghost?.classList.remove("is-visible");
+    sceneElem?.classList.remove("is-hovered");
+  }
+}
+
+function getActiveCapacityForType(type) {
+  if (type === "burner") return 1200;
+  if (type === "flask") return Number($("#flask-capacity-select")?.value || $("#capacity-select")?.value || 250);
+  if (type === "roundflask") return Number($("#roundflask-capacity-select")?.value || $("#capacity-select")?.value || 250);
+  if (type === "gaschamber") return Number($("#gaschamber-capacity-select")?.value || $("#capacity-select")?.value || 250);
+  if (type === "testtube") return Number($("#testtube-capacity-select")?.value || $("#capacity-select")?.value || 25);
+  return Number($("#beaker-capacity-select")?.value || $("#capacity-select")?.value || 250);
+}
+
+function handleBenchDrop(evt) {
+  if (!isCurrentDropValid) {
+    if (placementReticle) {
+      const origScale = placementReticle.scale.x;
+      placementReticle.scale.set(origScale * 1.14, 1, origScale * 1.14);
+      setTimeout(() => {
+        if (placementReticle) placementReticle.scale.set(origScale, 1, origScale);
+      }, 140);
+    }
+    return false;
+  }
+
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const intersectPt = raycastPlaneIntersection(evt, plane);
+  if (!intersectPt) return false;
+
+  const candidatePos = { x: intersectPt.x, z: intersectPt.z };
+  const cap = getActiveCapacityForType(activeApparatusType);
+  addApparatus(activeApparatusType, cap, { position: candidatePos, frame: false });
+  togglePlacementMode(false);
+  return true;
+}
+
+// --- RAYCASTING & POINTER INTERACTIONS ---
+let cachedCanvasRect = null;
+let cachedCanvasRectAtMs = 0;
+
+function updateRaycasterFromPointer(evt) {
+  const now = performance.now();
+  if (!cachedCanvasRect || now - cachedCanvasRectAtMs > 200) {
+    cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+    cachedCanvasRectAtMs = now;
+  }
+  const rect = cachedCanvasRect;
+  mouseCoords.x = ((evt.clientX - rect.left) / rect.width) * 2 - 1;
+  mouseCoords.y = -((evt.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouseCoords, camera);
+}
+
+function findApparatusUnderPointer(evt) {
+  updateRaycasterFromPointer(evt);
+  const items = getAllActiveApparatus();
+  if (!items.length) return null;
+
+  const groups = items.filter(it => !it.deleted && it.group).map(it => it.group);
+  const hits = raycaster.intersectObjects(groups, true);
+
+  for (const hit of hits) {
+    let curr = hit.object;
+    while (curr && !curr.userData.beakerId) curr = curr.parent;
+    if (curr?.userData.beakerId) {
+      const rec = activeApparatusMap.get(curr.userData.beakerId);
+      if (rec) return { record: rec, point: hit.point.clone(), hitObject: hit.object };
+    }
+  }
+  return null;
+}
+
+function raycastPlaneIntersection(evt, plane) {
+  updateRaycasterFromPointer(evt);
+  const target = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(plane, target) ? target : null;
+}
+
+let lastHoverRaycastMs = 0;
+
+function getCameraXZBasis() {
+  camera.updateMatrixWorld();
+  const rightVec = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const camDir = new THREE.Vector3();
+  camera.getWorldDirection(camDir);
+
+  let rx = rightVec.x;
+  let rz = rightVec.z;
+  const rLen = Math.hypot(rx, rz);
+  if (rLen > 1e-4) {
+    rx /= rLen;
+    rz /= rLen;
+  } else {
+    rx = 1;
+    rz = 0;
+  }
+
+  // Forward on XZ is strictly perpendicular to screen-right (immune to top-down gimbal flip)
+  let fx = rz;
+  let fz = -rx;
+  const fHorizLen = Math.hypot(camDir.x, camDir.z);
+  if (fHorizLen > 1e-3) {
+    // Ensure forwardXZ aligns with horizontal camera look direction
+    if (fx * camDir.x + fz * camDir.z < 0) {
+      fx = -fx;
+      fz = -fz;
+    }
+  }
+
+  return {
+    rightXZ: { x: rx, z: rz },
+    forwardXZ: { x: fx, z: fz },
+    camDir
+  };
+}
+
+function clampSafeDragPlaneY(rawY, fallbackY = 0) {
+  const base = Number.isFinite(fallbackY) ? Math.max(0, fallbackY) : 0;
+  const candidate = Number.isFinite(rawY) ? Math.max(0, rawY) : base;
+  if (!camera) return candidate;
+  const maxBelowEye = Math.max(0, camera.position.y - 0.45);
+  return Math.min(candidate, maxBelowEye);
+}
+
+function createDragPlaneCapture(evt, planeY, itemX, itemZ, baseY = 0) {
+  cachedCanvasRect = null;
+  cachedCanvasRectAtMs = 0;
+
+  const safeY = clampSafeDragPlaneY(planeY, baseY);
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -safeY);
+  const hitPt = raycastPlaneIntersection(evt, plane);
+  const rayDown = -raycaster.ray.direction.y;
+  const hitDist = hitPt ? Math.hypot(hitPt.x - itemX, hitPt.z - itemZ) : Infinity;
+  const camDist = camera
+    ? Math.max(0.25, Math.hypot(camera.position.x - itemX, camera.position.y - safeY, camera.position.z - itemZ))
+    : 8;
+  const validInitialHit = Boolean(hitPt && rayDown >= 0.30 && hitDist <= Math.max(12, camDist * 2.5));
+
+  return {
+    dragPlaneY: safeY,
+    prevClientX: evt.clientX,
+    prevClientY: evt.clientY,
+    accumX: itemX,
+    accumZ: itemZ,
+    hasPrevHit: validInitialHit,
+    prevHitX: validInitialHit ? hitPt.x : itemX,
+    prevHitZ: validInitialHit ? hitPt.z : itemZ
+  };
+}
+
+function resolveDragTargetXZ(evt, session, fallbackX, fallbackZ) {
+  if (!session) {
+    return { x: fallbackX, z: fallbackZ };
+  }
+
+  const curX = Number.isFinite(session.accumX) ? session.accumX : fallbackX;
+  const curZ = Number.isFinite(session.accumZ) ? session.accumZ : fallbackZ;
+  const prevCX = Number.isFinite(session.prevClientX) ? session.prevClientX : evt.clientX;
+  const prevCY = Number.isFinite(session.prevClientY) ? session.prevClientY : evt.clientY;
+  const dPxX = evt.clientX - prevCX;
+  const dPxY = evt.clientY - prevCY;
+  session.prevClientX = evt.clientX;
+  session.prevClientY = evt.clientY;
+
+  if (dPxX === 0 && dPxY === 0) {
+    return { x: curX, z: curZ };
+  }
+
+  const rect = renderer.domElement.getBoundingClientRect();
+  const { rightXZ, forwardXZ, camDir } = getCameraXZBasis();
+  const dragY = Number.isFinite(session.dragPlaneY) ? session.dragPlaneY : 0;
+
+  // True 1:1 perspective world-units-per-pixel at the object's current zoom distance
+  const camDist = Math.max(
+    0.25,
+    Math.hypot(camera.position.x - curX, camera.position.y - dragY, camera.position.z - curZ)
+  );
+  const fovRad = THREE.MathUtils.degToRad(camera.fov || 38);
+  const worldPerPx = (2 * camDist * Math.tan(fovRad * 0.5)) / Math.max(1, rect.height);
+
+  // Calibrated screen-space step (clamps grazing depth gain to <= 1.82x so shallow angles never explode)
+  const downSlope = Math.max(0.55, -camDir.y);
+  const fbDx = (dPxX * worldPerPx * rightXZ.x) - ((dPxY * worldPerPx / downSlope) * forwardXZ.x);
+  const fbDz = (dPxX * worldPerPx * rightXZ.z) - ((dPxY * worldPerPx / downSlope) * forwardXZ.z);
+
+  let stepDx = fbDx;
+  let stepDz = fbDz;
+
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -dragY);
+  const hitPt = raycastPlaneIntersection(evt, plane);
+  const rayDown = -raycaster.ray.direction.y;
+
+  if (hitPt && rayDown >= 0.30 && Math.abs(hitPt.x) < 120 && Math.abs(hitPt.z) < 120) {
+    if (session.hasPrevHit) {
+      const rayDx = hitPt.x - session.prevHitX;
+      const rayDz = hitPt.z - session.prevHitZ;
+      const rayStep = Math.hypot(rayDx, rayDz);
+      const maxReasonableStep = Math.max(0.75, camDist * 0.55, Math.hypot(fbDx, fbDz) * 3.5);
+      if (Number.isFinite(rayStep) && rayStep <= maxReasonableStep) {
+        // Smoothstep blend: 100% exact ray-plane for steep angles (>= 31°), smooth transition to zoom-calibrated screen drag for shallow/grazing angles
+        const t = Math.max(0, Math.min(1, (rayDown - 0.30) / (0.52 - 0.30)));
+        const exactWeight = t * t * (3 - 2 * t);
+        stepDx = fbDx + (rayDx - fbDx) * exactWeight;
+        stepDz = fbDz + (rayDz - fbDz) * exactWeight;
+      }
+    }
+    session.prevHitX = hitPt.x;
+    session.prevHitZ = hitPt.z;
+    session.hasPrevHit = true;
+  } else {
+    session.hasPrevHit = false;
+  }
+
+  const nextX = Math.max(-45, Math.min(45, curX + stepDx));
+  const nextZ = Math.max(-45, Math.min(45, curZ + stepDz));
+  session.accumX = nextX;
+  session.accumZ = nextZ;
+
+  return { x: nextX, z: nextZ };
+}
+
+function onPointerDown(evt) {
+  if (!renderer) return;
+
+  // Ignore 3D clicks if pointer is over any UI controls / dock / HUD
+  if (evt.target?.closest && evt.target.closest("#control-panel, .floating-hud, .pipette-floating-hud, .thermometer-floating-hud, #recycle-drawer, .lab-recycle-hub, .lab-recycle-drawer, .apparatus-action-dock, #top-bar")) {
+    return;
+  }
+
+  // --- A. RIGHT-CLICK ACTIONS (evt.button === 2) ---
+  if (evt.button === 2) {
+    evt.preventDefault();
+    evt.stopImmediatePropagation();
+
+    // 1. Thermometer Right-Click: Drop/Place on Bench or Mount inside Container
+    if (isThermometerToolActive && isThermometerHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit) {
+        // Mount inside container
+        const target = hit.record;
+        isThermometerHeld = false;
+        thermometerMountedContainerId = target.id;
+        thermometerTargetApparatus = target;
+
+        const dipY = getMountedThermometerY(target);
+
+        if (thermometer3DGroup) {
+          thermometer3DGroup.position.set(target.position.x, dipY, target.position.z);
+          thermometer3DGroup.rotation.z = 0.12;
+          thermometer3DGroup.visible = true;
+        }
+
+        if (target.type === "burner" && target.burnerState) {
+          isManualTempSet = false;
+        } else if (target.liquid && target.liquid.volumeMl > 0) {
+          isManualTempSet = false;
+          currentMeasuredTempC = target.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+        }
+        if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+        playLabImpactSound("tool_metal");
+        showToast(`Thermometer immersed in ${getApparatusDisplayName(target)} (Left-click to pick up)`);
+        updateThermometerHud();
+        syncOrbitInteractionLock();
+      } else {
+        // Place on ground bench plane (y = 0)
+        const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const hitPt = raycastPlaneIntersection(evt, floorPlane);
+        if (hitPt) {
+          isThermometerHeld = false;
+          thermometerMountedContainerId = null;
+          thermometerTargetApparatus = null;
+
+          if (thermometer3DGroup) {
+            thermometer3DGroup.position.set(hitPt.x, 0.15, hitPt.z);
+            thermometer3DGroup.rotation.z = 0.22;
+            thermometerBenchPos.copy(thermometer3DGroup.position);
+            thermometerBenchRotZ = 0.22;
+            thermometer3DGroup.visible = true;
+          }
+
+          if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+          showToast("Thermometer placed on lab bench (Left-click to pick up)");
+          updateThermometerHud();
+          syncOrbitInteractionLock();
+        }
+      }
+      return;
+    }
+
+    // 2. Pipette / Dropper Right-Click:
+    if (isPipetteToolActive && isPipetteHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit) {
+        const targetItem = hit.record;
+        if (evt.shiftKey) {
+          // Mount inside container on Shift + Right-Click
+          isPipetteHeld = false;
+          pipetteMountedContainerId = targetItem.id;
+          pipetteTargetApparatus = targetItem;
+
+          if (pipette3DGroup) {
+            pipette3DGroup.position.set(targetItem.position.x, getMountedPipetteY(targetItem), targetItem.position.z);
+            pipette3DGroup.rotation.z = 0.08;
+            pipette3DGroup.visible = true;
+          }
+
+          showToast(`Dropper placed in ${getApparatusDisplayName(targetItem)} (Left-click to pick up)`);
+          updatePipetteHudHint();
+          syncOrbitInteractionLock();
+        } else {
+          // Standard Right-click = Aspirate liquid
+          if (aspirateLiquidFromContainer(targetItem)) {
+            lastAspiratedFromId = targetItem.id;
+          }
+        }
+        return;
+      } else {
+        // Drop on bench ground plane
+        const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const hitPt = raycastPlaneIntersection(evt, floorPlane);
+        if (hitPt) {
+          const curScale = pipette3DGroup ? (pipette3DGroup.scale.y || 0.6) : 0.6;
+          const tipLength = 0.38 * curScale;
+
+          isPipetteHeld = false;
+          pipetteMountedContainerId = null;
+          pipetteTargetApparatus = null;
+
+          if (pipette3DGroup) {
+            pipette3DGroup.position.set(hitPt.x, 0.04 + tipLength * 0.5, hitPt.z);
+            pipette3DGroup.rotation.z = 0.25;
+            pipetteBenchPos.copy(pipette3DGroup.position);
+            pipetteBenchRotZ = 0.25;
+            pipette3DGroup.visible = true;
+          }
+
+          showToast("Dropper placed on lab bench (Left-click to pick up)");
+          updatePipetteHudHint();
+          syncOrbitInteractionLock();
+        }
+        return;
+      }
+    }
+
+    return;
+  }
+
+  // --- B. LEFT-CLICK ACTIONS (evt.button === 0) ---
+  if (evt.button !== 0) return;
+
+  // 1. Direct 3D Click & Drag on RESTING Thermometer (whether on bench or in beaker)
+  updateRaycasterFromPointer(evt);
+  if (isThermometerToolActive && !isThermometerHeld && thermometer3DGroup && thermometer3DGroup.visible) {
+    const thermHits = raycaster.intersectObject(thermometer3DGroup, true);
+    if (thermHits.length > 0) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isThermometerHeld = true;
+      thermometerMountedContainerId = null;
+      syncOrbitInteractionLock();
+      if (thermometerGroundReticle) {
+        thermometerGroundReticle.visible = true;
+        thermometerGroundReticle.position.set(thermometer3DGroup.position.x, 0.006, thermometer3DGroup.position.z);
+      }
+      selectApparatus("thermometer", { focus: false });
+      const dragCap = createDragPlaneCapture(
+        evt,
+        thermometer3DGroup.position.y,
+        thermometer3DGroup.position.x,
+        thermometer3DGroup.position.z
+      );
+      activeDragSession = {
+        toolType: "thermometer",
+        pointerId: evt.pointerId,
+        startX: evt.clientX,
+        startY: evt.clientY,
+        startItemX: thermometer3DGroup.position.x,
+        startItemZ: thermometer3DGroup.position.z,
+        ...dragCap,
+        moved: false
+      };
+      try {
+        renderer.domElement.setPointerCapture(evt.pointerId);
+      } catch {}
+      $("#scene")?.classList.add("is-dragging");
+      updateThermometerHud();
+      return;
+    }
+  }
+
+  // 2. Direct 3D Click & Drag on RESTING Dropper (whether on bench or in beaker)
+  if (isPipetteToolActive && !isPipetteHeld && pipette3DGroup && pipette3DGroup.visible) {
+    const dropHits = raycaster.intersectObject(pipette3DGroup, true);
+    if (dropHits.length > 0) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isPipetteHeld = true;
+      pipetteMountedContainerId = null;
+      syncOrbitInteractionLock();
+      selectApparatus("dropper", { focus: false });
+      const dragCap = createDragPlaneCapture(
+        evt,
+        pipette3DGroup.position.y,
+        pipette3DGroup.position.x,
+        pipette3DGroup.position.z
+      );
+      activeDragSession = {
+        toolType: "dropper",
+        pointerId: evt.pointerId,
+        startX: evt.clientX,
+        startY: evt.clientY,
+        startItemX: pipette3DGroup.position.x,
+        startItemZ: pipette3DGroup.position.z,
+        ...dragCap,
+        moved: false
+      };
+      try {
+        renderer.domElement.setPointerCapture(evt.pointerId);
+      } catch {}
+      $("#scene")?.classList.add("is-dragging");
+      updatePipetteHudHint();
+      return;
+    }
+  }
+
+  // 3. If a tool was actively in-hand without dragging (e.g. toggled from dock button)
+  if (isThermometerToolActive && isThermometerHeld && !activeDragSession) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      const target = hit.record;
+      isThermometerHeld = false;
+      thermometerMountedContainerId = target.id;
+      thermometerTargetApparatus = target;
+
+      const dipY = getMountedThermometerY(target);
+
+      if (thermometer3DGroup) {
+        thermometer3DGroup.position.set(target.position.x, dipY, target.position.z);
+        thermometer3DGroup.rotation.z = 0.12;
+      }
+      if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+      selectApparatus(target.id, { focus: false });
+      showToast(`Thermometer mounted in ${getApparatusDisplayName(target)}`);
+      updateThermometerHud();
+      syncOrbitInteractionLock();
+      return;
+    }
+
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPt = raycastPlaneIntersection(evt, plane);
+    if (hitPt) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isThermometerHeld = false;
+      thermometerMountedContainerId = null;
+      thermometerTargetApparatus = null;
+      if (thermometer3DGroup) {
+        thermometer3DGroup.position.set(hitPt.x, 0.15, hitPt.z);
+        thermometer3DGroup.rotation.z = 0.22;
+        thermometerBenchPos.copy(thermometer3DGroup.position);
+        thermometerBenchRotZ = 0.22;
+      }
+      if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+      showToast("Thermometer placed on lab bench");
+      updateThermometerHud();
+      syncOrbitInteractionLock();
+      return;
+    }
+    return;
+  }
+
+  if (isPipetteToolActive && isPipetteHeld && !activeDragSession) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      dispenseLiquidIntoContainer(hit.record);
+      if (pipetteVolumeMl === 0) lastAspiratedFromId = null;
+      return;
+    }
+
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPt = raycastPlaneIntersection(evt, plane);
+    if (hitPt) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isPipetteHeld = false;
+      pipetteMountedContainerId = null;
+      pipetteTargetApparatus = null;
+      const curScale = pipette3DGroup ? (pipette3DGroup.scale.y || 0.6) : 0.6;
+      const tipLength = 0.38 * curScale;
+      if (pipette3DGroup) {
+        pipette3DGroup.position.set(hitPt.x, 0.04 + tipLength * 0.5, hitPt.z);
+        pipette3DGroup.rotation.z = 0.25;
+        pipetteBenchPos.copy(pipette3DGroup.position);
+        pipetteBenchRotZ = 0.25;
+      }
+      showToast("Dropper placed on lab bench");
+      updatePipetteHudHint();
+      syncOrbitInteractionLock();
+      return;
+    }
+    return;
+  }
+
+  // 4. PLACEMENT MODE
+  if (isPlacementActive) {
+    evt.preventDefault();
+    evt.stopImmediatePropagation();
+    handleBenchDrop(evt);
+    return;
+  }
+
+  // 5. REGULAR APPARATUS SELECTION & DRAG (Beaker, Conical Flask, Electric Burner)
+  const hit = findApparatusUnderPointer(evt);
+  if (!hit) {
+    selectApparatus(null);
+    return;
+  }
+
+  const { record, point, hitObject } = hit;
+  evt.preventDefault();
+  evt.stopImmediatePropagation();
+  selectApparatus(record.id, { focus: false });
+
+  // Interactive 3D Front Touchscreen & Physical Controls on Smart Burner
+  if (record.type === "burner" && hitObject?.userData?.burnerControl) {
+    const ctrl = hitObject.userData.burnerControl;
+    if (ctrl === "power" && record.burnerState) {
+      const spec = getBurnerFlameSpecById(record.burnerState.fuelSpecId);
+      if (spec.isCombustible === false) {
+        record.burnerState.lit = false;
+        defaultBurnerSettings.lit = false;
+        syncBurner3DVisuals(record, performance.now() / 1000);
+        syncBurnerControlRoomUI();
+        showToast(`${spec.name} is Non-Flammable Inert — cannot ignite`);
+        return;
+      }
+      const nextLit = !record.burnerState.lit;
+      record.burnerState.lit = nextLit;
+      defaultBurnerSettings.lit = nextLit;
+      syncBurner3DVisuals(record, performance.now() / 1000);
+      syncBurnerControlRoomUI();
+      showToast(`Burner ${record.id}: ${nextLit ? "POWER ON" : "POWER OFF"}`);
+      return;
+    }
+    if ((ctrl === "preset_low" || ctrl === "preset_med" || ctrl === "preset_max") && record.burnerState) {
+      const spec = getBurnerFlameSpecById(record.burnerState.fuelSpecId);
+      if (spec.isCombustible === false) {
+        showToast(`${spec.name} is Non-Flammable Inert — switch to a fuel gas to ignite`);
+        return;
+      }
+      const val = ctrl === "preset_low" ? 25 : (ctrl === "preset_med" ? 65 : 100);
+      const flow = ctrl === "preset_low" ? 50 : (ctrl === "preset_med" ? 75 : 100);
+      const air = ctrl === "preset_low" ? 65 : (ctrl === "preset_med" ? 75 : 92);
+      record.burnerState.lit = true;
+      record.burnerState.intensity = val;
+      record.burnerState.fuelValve = flow;
+      record.burnerState.airValve = air;
+      defaultBurnerSettings.lit = true;
+      defaultBurnerSettings.intensity = val;
+      defaultBurnerSettings.fuelValve = flow;
+      defaultBurnerSettings.airValve = air;
+      syncBurner3DVisuals(record, performance.now() / 1000);
+      syncBurnerControlRoomUI();
+      showToast(`Burner ${record.id}: HEAT ${val}%`);
+      return;
+    }
+    if (ctrl === "dimmer" && record.burnerState) {
+      activeDragSession = {
+        toolType: "burner_dimmer",
+        id: record.id,
+        pointerId: evt.pointerId,
+        startX: evt.clientX,
+        startIntensity: record.burnerState.intensity,
+        moved: false
+      };
+      syncOrbitInteractionLock();
+      try {
+        renderer.domElement.setPointerCapture(evt.pointerId);
+      } catch {}
+      return;
+    }
+  }
+
+  const baseY = getVesselBaseY(record);
+  const rawHitY = Number.isFinite(point?.y) ? Math.min(point.y, baseY + 0.35) : baseY;
+  const dragCap = createDragPlaneCapture(evt, rawHitY, record.position.x, record.position.z, baseY);
+
+  activeDragSession = {
+    id: record.id,
+    pointerId: evt.pointerId,
+    startX: evt.clientX,
+    startY: evt.clientY,
+    startItemX: record.position.x,
+    startItemZ: record.position.z,
+    ...dragCap,
+    moved: false,
+    collidingWithId: null
+  };
+
+  syncOrbitInteractionLock();
+  $("#scene")?.classList.add("is-dragging");
+
+  try {
+    renderer.domElement.setPointerCapture(evt.pointerId);
+  } catch {}
+}
+
+function onPointerMove(evt) {
+  if (!renderer) return;
+  updatePointerInteractions(evt);
+}
+
+const _dragObstacles = [];
+
+function updatePointerInteractions(evt) {
+  // If pointer is interacting with UI panels/HUD, do not alter 3D tool tracking
+  if (evt?.target?.closest && evt.target.closest("#control-panel, .floating-hud, #recycle-drawer, .apparatus-action-dock, #top-bar")) {
+    return;
+  }
+
+  // 0. ROTARY DIMMER DIAL DRAG ON ELECTRIC BURNER
+  if (activeDragSession && activeDragSession.toolType === "burner_dimmer") {
+    const burner = activeApparatusMap.get(activeDragSession.id);
+    if (burner?.burnerState) {
+      const dx = evt.clientX - activeDragSession.startX;
+      const nextIntensity = Math.max(0, Math.min(100, Math.round(activeDragSession.startIntensity + dx * 0.55)));
+      burner.burnerState.intensity = nextIntensity;
+      defaultBurnerSettings.intensity = nextIntensity;
+      syncBurner3DVisuals(burner, performance.now() / 1000);
+      syncBurnerControlRoomUI();
+      activeDragSession.moved = true;
+    }
+    return;
+  }
+
+  // 1. APPARATUS (BEAKER / CONICAL FLASK / BURNER) 3D DRAGGING - HIGHEST PRIORITY!
+  if (activeDragSession && !activeDragSession.toolType) {
+    const item = activeApparatusMap.get(activeDragSession.id);
+
+    if (item && activeDragSession.startX !== undefined) {
+      const targetPos = resolveDragTargetXZ(
+        evt,
+        activeDragSession,
+        activeDragSession.startItemX,
+        activeDragSession.startItemZ
+      );
+      const isVessel = isBurnerMountableType(item.type);
+
+      // Free Electric Burners do not block glassware horizontally so vessels can slide smoothly up onto a burner grate
+      const obstacles = _dragObstacles;
+      obstacles.length = 0;
+      for (const it of activeApparatusMap.values()) {
+        if (it.deleted || it.id === item.id) continue;
+        if (isVessel && it.type === "burner") {
+          const occupant = getVesselMountedOnBurner(it.id);
+          if (!occupant || occupant.id === item.id) continue;
+        }
+        if (item.type === "burner" && it.mountedOnBurnerId === item.id) {
+          continue; // Vessel riding on this burner moves with it
+        }
+        obstacles.push(it);
+      }
+
+      const carriedOnBurner = item.type === "burner" ? getVesselMountedOnBurner(item.id) : null;
+      const dragRadius = carriedOnBurner
+        ? Math.max(item.radiusWorld, carriedOnBurner.radiusWorld)
+        : item.radiusWorld;
+      const collisionResult = solveSlidingCollision(item.position, targetPos, dragRadius, obstacles);
+
+      // Keep virtual drag cursor leashed near the actual apparatus so obstacle collisions never wind up lag
+      const leashDx = activeDragSession.accumX - collisionResult.x;
+      const leashDz = activeDragSession.accumZ - collisionResult.z;
+      const leashDist = Math.hypot(leashDx, leashDz);
+      const maxLeash = Math.max(0.45, dragRadius * 1.25);
+      if (leashDist > maxLeash) {
+        activeDragSession.accumX = collisionResult.x + (leashDx / leashDist) * maxLeash;
+        activeDragSession.accumZ = collisionResult.z + (leashDz / leashDist) * maxLeash;
+      }
+
+      if (Math.hypot(collisionResult.x - item.position.x, collisionResult.z - item.position.z) > 0.0002) {
+        item.position.x = collisionResult.x;
+        item.position.z = collisionResult.z;
+        markShadowMapDirty();
+
+        // Check whether a dragged Beaker/Flask enters or leaves a free Electric Burner grate
+        if (isVessel) {
+          const hoveredBurner = findAvailableBurnerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
+          if (hoveredBurner && hoveredBurner.burnerState) {
+            item.mountedOnBurnerId = hoveredBurner.id;
+            item.baseY = hoveredBurner.burnerState.crownWorldY;
+          } else {
+            item.mountedOnBurnerId = null;
+            item.baseY = 0;
+          }
+        }
+
+        const curBaseY = getVesselBaseY(item);
+        item.group.position.set(collisionResult.x, curBaseY, collisionResult.z);
+        activeDragSession.moved = true;
+
+        // If dragging an Electric Burner, carry any vessel resting on top of it (and its tools)
+        const carriedVessel = item.type === "burner" ? getVesselMountedOnBurner(item.id) : null;
+        if (carriedVessel) {
+          carriedVessel.position.x = collisionResult.x;
+          carriedVessel.position.z = collisionResult.z;
+          const vBaseY = getVesselBaseY(carriedVessel);
+          carriedVessel.group.position.set(collisionResult.x, vBaseY, collisionResult.z);
+
+          if (thermometerMountedContainerId === carriedVessel.id && thermometer3DGroup) {
+            const dipY = getMountedThermometerY(carriedVessel);
+            thermometer3DGroup.position.set(carriedVessel.position.x, dipY, carriedVessel.position.z);
+          }
+          if (pipetteMountedContainerId === carriedVessel.id && pipette3DGroup) {
+            const hW = carriedVessel.preset.heightMm * SCALE_FACTOR;
+            const curScale = pipette3DGroup.scale.y || 0.6;
+            const tipLength = 0.38 * curScale;
+            pipette3DGroup.position.set(carriedVessel.position.x, vBaseY + hW * 0.72 + tipLength, carriedVessel.position.z);
+          }
+        }
+
+        // Sync mounted thermometer smoothly with dragged container
+        if (thermometerMountedContainerId === item.id && thermometer3DGroup) {
+          const hW = item.preset.heightMm * SCALE_FACTOR;
+          const fillRatio = Math.max(0, Math.min(1.0, (item.liquid?.volumeMl || 0) / item.preset.capacityMl));
+          const dipY = curBaseY + Math.max(hW * 0.14, hW * (fillRatio * 0.45 + 0.16));
+          thermometer3DGroup.position.set(item.position.x, dipY, item.position.z);
+        }
+        // Sync mounted dropper smoothly with dragged container
+        if (pipetteMountedContainerId === item.id && pipette3DGroup) {
+          const hW = item.preset.heightMm * SCALE_FACTOR;
+          const curScale = pipette3DGroup.scale.y || 0.6;
+          const tipLength = 0.38 * curScale;
+          pipette3DGroup.position.set(item.position.x, curBaseY + hW * 0.72 + tipLength, item.position.z);
+        }
+      }
+
+      const myRing = item.group.children.find(c => c.userData.isHighlightRing);
+      if (collisionResult.collidingObstacle) {
+        const obs = collisionResult.collidingObstacle;
+        if (activeDragSession.collidingWithId !== obs.id) {
+          playLabImpactSound("collide_clink");
+        }
+        if (myRing) myRing.material.color.setHex(COLOR_RED);
+
+        const obsRing = obs.group.children.find(c => c.userData.isHighlightRing);
+        if (obsRing) {
+          obsRing.visible = true;
+          obsRing.material.color.setHex(COLOR_RED);
+        }
+        activeDragSession.collidingWithId = obs.id;
+      } else {
+        if (myRing) myRing.material.color.setHex(COLOR_MINT);
+        if (activeDragSession.collidingWithId) {
+          const prevObs = activeApparatusMap.get(activeDragSession.collidingWithId);
+          if (prevObs) {
+            const obsRing = prevObs.group.children.find(c => c.userData.isHighlightRing);
+            if (obsRing) {
+              obsRing.visible = prevObs.id === selectedApparatusId;
+              obsRing.material.color.setHex(COLOR_MINT);
+            }
+          }
+          activeDragSession.collidingWithId = null;
+        }
+      }
+    }
+    return;
+  }
+
+  // 2. PASSIVE UPDATE FOR RESTING TOOLS (When tool is sitting on bench or mounted in container - NO RETURN!)
+  if (isPipetteToolActive && pipette3DGroup && !isPipetteHeld) {
+    if (pipetteMountedContainerId) {
+      const targetItem = activeApparatusMap.get(pipetteMountedContainerId);
+      if (targetItem && !targetItem.deleted) {
+        pipette3DGroup.position.set(targetItem.position.x, getMountedPipetteY(targetItem), targetItem.position.z);
+        pipette3DGroup.rotation.z = 0;
+        pipette3DGroup.visible = true;
+      } else {
+        pipetteMountedContainerId = null;
+      }
+    } else {
+      pipette3DGroup.position.copy(pipetteBenchPos);
+      pipette3DGroup.rotation.z = pipetteBenchRotZ;
+      pipette3DGroup.visible = true;
+    }
+  }
+
+  if (isThermometerToolActive && thermometer3DGroup && !isThermometerHeld) {
+    if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+    if (thermometerMountedContainerId) {
+      const targetItem = activeApparatusMap.get(thermometerMountedContainerId);
+      if (targetItem && !targetItem.deleted) {
+        const dipY = getMountedThermometerY(targetItem);
+        thermometer3DGroup.position.set(targetItem.position.x, dipY, targetItem.position.z);
+        thermometer3DGroup.rotation.z = 0.12;
+        thermometer3DGroup.visible = true;
+        if (targetItem.liquid && targetItem.liquid.volumeMl > 0) {
+          currentMeasuredTempC = targetItem.liquid.temperatureC ?? 21.5;
+        }
+      } else {
+        thermometerMountedContainerId = null;
+      }
+    } else {
+      thermometer3DGroup.position.copy(thermometerBenchPos);
+      thermometer3DGroup.rotation.z = thermometerBenchRotZ;
+      thermometer3DGroup.visible = true;
+    }
+  }
+
+  // 3. ACTIVE PIPETTE FOLLOW & HOVER DIP (When isPipetteHeld)
+  if (isPipetteToolActive && pipette3DGroup && isPipetteHeld) {
+    const hit = findApparatusUnderPointer(evt);
+    const curScale = pipette3DGroup.scale.y || 0.6;
+    const tipLength = 0.38 * curScale;
+
+    if (hit && hit.record.type !== "burner") {
+      const targetItem = hit.record;
+      pipetteTargetApparatus = targetItem;
+      pipette3DGroup.position.set(targetItem.position.x, getMountedPipetteY(targetItem), targetItem.position.z);
+      pipette3DGroup.rotation.z = 0;
+      pipette3DGroup.visible = true;
+      const ring = targetItem.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = true;
+        ring.material.color.setHex(pipetteVolumeMl > 0 ? COLOR_MINT : COLOR_HOVER);
+      }
+      updatePipetteHudHint();
+    } else {
+      if (pipetteTargetApparatus) {
+        const ring = pipetteTargetApparatus.group.children.find(c => c.userData.isHighlightRing);
+        if (ring) {
+          ring.visible = pipetteTargetApparatus.id === selectedApparatusId;
+          ring.material.color.setHex(COLOR_MINT);
+        }
+        pipetteTargetApparatus = null;
+        updatePipetteHudHint();
+      }
+      const hoverY = 0.04;
+      if (activeDragSession && activeDragSession.toolType === "dropper" && activeDragSession.startX !== undefined) {
+        const posXZ = resolveDragTargetXZ(
+          evt,
+          activeDragSession,
+          activeDragSession.startItemX,
+          activeDragSession.startItemZ
+        );
+        pipette3DGroup.position.set(posXZ.x, hoverY + tipLength, posXZ.z);
+        pipette3DGroup.rotation.z = 0.05;
+        pipette3DGroup.visible = true;
+      } else {
+        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -hoverY);
+        const hitPt = raycastPlaneIntersection(evt, plane);
+        if (hitPt) {
+          const targetX = Math.max(-45, Math.min(45, hitPt.x));
+          const targetZ = Math.max(-45, Math.min(45, hitPt.z));
+          pipette3DGroup.position.set(targetX, hoverY + tipLength, targetZ);
+          pipette3DGroup.rotation.z = 0.05;
+          pipette3DGroup.visible = true;
+        }
+      }
+    }
+    if (activeDragSession && activeDragSession.toolType === "dropper") {
+      activeDragSession.moved = true;
+    }
+    return;
+  }
+
+  // 4. ACTIVE THERMOMETER FOLLOW & HOVER DIPPING (When isThermometerHeld)
+  if (isThermometerToolActive && thermometer3DGroup && isThermometerHeld) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit) {
+      const targetItem = hit.record;
+      thermometerTargetApparatus = targetItem;
+      isManualTempSet = false;
+      const dipY = getMountedThermometerY(targetItem);
+
+      thermometer3DGroup.position.set(targetItem.position.x, dipY, targetItem.position.z);
+      thermometer3DGroup.rotation.z = 0.12;
+      thermometer3DGroup.visible = true;
+
+      if (thermometerGroundReticle) {
+        thermometerGroundReticle.visible = true;
+        thermometerGroundReticle.position.set(targetItem.position.x, 0.006, targetItem.position.z);
+      }
+
+      if (targetItem.type === "gaschamber" && targetItem.gasState) {
+        currentMeasuredTempC = targetItem.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+      } else if (targetItem.type !== "burner") {
+        currentMeasuredTempC = (targetItem.liquid && targetItem.liquid.volumeMl > 0)
+          ? (targetItem.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
+          : BURNER_THERMAL_MODEL.ambientC;
+      }
+
+      const ring = targetItem.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = true;
+        ring.material.color.setHex(0xf43f5e);
+      }
+    } else {
+      if (thermometerTargetApparatus) {
+        const ring = thermometerTargetApparatus.group.children.find(c => c.userData.isHighlightRing);
+        if (ring) {
+          ring.visible = thermometerTargetApparatus.id === selectedApparatusId;
+          ring.material.color.setHex(COLOR_MINT);
+        }
+        thermometerTargetApparatus = null;
+      }
+
+      // Smooth cool-down toward ambient environment handled continuously in renderLoop
+
+      if (activeDragSession && activeDragSession.toolType === "thermometer" && activeDragSession.startX !== undefined) {
+        const posXZ = resolveDragTargetXZ(
+          evt,
+          activeDragSession,
+          activeDragSession.startItemX,
+          activeDragSession.startItemZ
+        );
+        thermometer3DGroup.position.set(posXZ.x, 0.22, posXZ.z);
+        thermometer3DGroup.rotation.z = 0.08;
+        thermometer3DGroup.visible = true;
+
+        if (thermometerGroundReticle) {
+          thermometerGroundReticle.visible = true;
+          thermometerGroundReticle.position.set(posXZ.x, 0.006, posXZ.z);
+        }
+      } else {
+        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const hitPt = raycastPlaneIntersection(evt, plane);
+        if (hitPt) {
+          const targetX = Math.max(-45, Math.min(45, hitPt.x));
+          const targetZ = Math.max(-45, Math.min(45, hitPt.z));
+          thermometer3DGroup.position.set(targetX, 0.22, targetZ);
+          thermometer3DGroup.rotation.z = 0.08;
+          thermometer3DGroup.visible = true;
+
+          if (thermometerGroundReticle) {
+            thermometerGroundReticle.visible = true;
+            thermometerGroundReticle.position.set(targetX, 0.006, targetZ);
+          }
+        }
+      }
+    }
+    if (activeDragSession && activeDragSession.toolType === "thermometer") {
+      activeDragSession.moved = true;
+    }
+    return;
+  }
+
+  // 5. PLACEMENT RETICLE
+  if (isPlacementActive) {
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPt = raycastPlaneIntersection(evt, plane);
+
+    if (hitPt && placementReticle) {
+      placementReticle.position.set(hitPt.x, 0.005, hitPt.z);
+      placementReticle.visible = true;
+
+      const curPreset = getPreset(activeApparatusType, getActiveCapacityForType(activeApparatusType));
+      const rEff = getApparatusWorldRadius(curPreset);
+      placementReticle.scale.set(rEff, 1, rEff);
+
+      const canMountOnBurner = isBurnerMountableType(activeApparatusType);
+      const snapBurner = canMountOnBurner ? findAvailableBurnerAt(hitPt.x, hitPt.z, null, rEff) : null;
+
+      if (snapBurner && snapBurner.burnerState) {
+        placementReticle.position.set(
+          snapBurner.position.x,
+          snapBurner.burnerState.crownWorldY + 0.006,
+          snapBurner.position.z
+        );
+        updateReticleVisuals(true, null);
+      } else {
+        let hasCollision = false;
+        let hitObsId = null;
+
+        for (const item of getAllActiveApparatus()) {
+          if (item.deleted || !item.position) continue;
+          const dist = Math.hypot(hitPt.x - item.position.x, hitPt.z - item.position.z);
+          const minDist = rEff + item.radiusWorld + CLEARANCE_PAD;
+
+          if (dist < minDist) {
+            hasCollision = true;
+            hitObsId = item.id;
+            break;
+          }
+        }
+
+        updateReticleVisuals(!hasCollision, hitObsId);
+      }
+    }
+    return;
+  }
+
+  // 6. BENCH HOVER FOR APPARATUS SELECTION (Skip while orbiting/panning & throttle for smooth 60fps 15L motion!)
+  if (evt.buttons && evt.buttons !== 0) return;
+  const nowMs = performance.now();
+  if (nowMs - lastHoverRaycastMs < 48) return;
+  lastHoverRaycastMs = nowMs;
+  const hovered = findApparatusUnderPointer(evt);
+  $("#scene")?.classList.toggle("is-hovered", !!hovered);
+}
+
+function onPointerUp(evt) {
+  if (!activeDragSession || (evt?.pointerId != null && evt.pointerId !== activeDragSession.pointerId)) return;
+
+  try {
+    renderer.domElement.releasePointerCapture(activeDragSession.pointerId);
+  } catch {}
+
+  $("#scene")?.classList.remove("is-dragging", "is-hovered");
+
+  // 0. Burner Rotary Dimmer Dial Drag Finished
+  if (activeDragSession.toolType === "burner_dimmer") {
+    activeDragSession = null;
+    syncOrbitInteractionLock();
+    return;
+  }
+
+  const isCancelOrBlur = !evt || evt.type === "pointercancel" || typeof evt.clientX !== "number";
+
+  // A. Thermometer Drag Session Finished
+  if (activeDragSession.toolType === "thermometer") {
+    if (activeDragSession.moved) {
+      const hit = isCancelOrBlur ? null : findApparatusUnderPointer(evt);
+      if (hit) {
+        const target = hit.record;
+        isThermometerHeld = false;
+        thermometerMountedContainerId = target.id;
+        thermometerTargetApparatus = target;
+        const dipY = getMountedThermometerY(target);
+        if (thermometer3DGroup) {
+          thermometer3DGroup.position.set(target.position.x, dipY, target.position.z);
+          thermometer3DGroup.rotation.z = 0.12;
+        }
+        if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+        isManualTempSet = false;
+        selectApparatus(target.id, { focus: false });
+        playLabImpactSound("tool_metal");
+        showToast(`Thermometer mounted in ${getApparatusDisplayName(target)}`);
+      } else {
+        isThermometerHeld = false;
+        thermometerMountedContainerId = null;
+        thermometerTargetApparatus = null;
+        isManualTempSet = false;
+        if (thermometer3DGroup) {
+          thermometer3DGroup.position.y = 0.15;
+          thermometer3DGroup.rotation.z = 0.22;
+          thermometerBenchPos.copy(thermometer3DGroup.position);
+          thermometerBenchRotZ = 0.22;
+        }
+        if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+        if (!isCancelOrBlur) {
+          playLabImpactSound("tool_metal");
+          showToast("Thermometer placed on lab bench");
+        }
+      }
+      updateThermometerHud();
+    }
+    activeDragSession = null;
+    syncOrbitInteractionLock();
+    return;
+  }
+
+  // B. Dropper Drag Session Finished
+  if (activeDragSession.toolType === "dropper") {
+    if (activeDragSession.moved) {
+      const hit = isCancelOrBlur ? null : findApparatusUnderPointer(evt);
+      if (hit && hit.record.type !== "burner") {
+        const target = hit.record;
+        isPipetteHeld = false;
+        pipetteMountedContainerId = target.id;
+        pipetteTargetApparatus = target;
+        if (pipette3DGroup) {
+          pipette3DGroup.position.set(target.position.x, getMountedPipetteY(target), target.position.z);
+          pipette3DGroup.rotation.z = 0.08;
+        }
+        selectApparatus(target.id, { focus: false });
+        playLabImpactSound("tool_metal");
+        showToast(`Dropper placed in ${getApparatusDisplayName(target)}`);
+      } else {
+        isPipetteHeld = false;
+        pipetteMountedContainerId = null;
+        pipetteTargetApparatus = null;
+        const curScale = pipette3DGroup ? (pipette3DGroup.scale.y || 0.6) : 0.6;
+        const tipLength = 0.38 * curScale;
+        if (pipette3DGroup) {
+          pipette3DGroup.position.y = 0.04 + tipLength * 0.5;
+          pipette3DGroup.rotation.z = 0.25;
+          pipetteBenchPos.copy(pipette3DGroup.position);
+          pipetteBenchRotZ = 0.25;
+        }
+        if (!isCancelOrBlur) {
+          playLabImpactSound("tool_metal");
+          showToast("Dropper placed on lab bench");
+        }
+      }
+      updatePipetteHudHint();
+    }
+    activeDragSession = null;
+    syncOrbitInteractionLock();
+    return;
+  }
+
+  // C. Glassware / Burner Drag Session Finished (Beaker, Conical Flask, or Electric Burner)
+  const id = activeDragSession.id;
+  const collidingId = activeDragSession.collidingWithId;
+
+  const draggedItem = activeApparatusMap.get(id);
+  if (draggedItem) {
+    if (activeDragSession.moved) {
+      playLabImpactSound(
+        (draggedItem.type === "burner" || draggedItem.mountedOnBurnerId) ? "metal_metal" : "glass_metal"
+      );
+    }
+    if (draggedItem.mountedOnBurnerId) {
+      const targetBurner = activeApparatusMap.get(draggedItem.mountedOnBurnerId);
+      if (targetBurner && !targetBurner.deleted) {
+        draggedItem.position.x = targetBurner.position.x;
+        draggedItem.position.z = targetBurner.position.z;
+        const baseY = getVesselBaseY(draggedItem);
+        draggedItem.group.position.set(targetBurner.position.x, baseY, targetBurner.position.z);
+        if (thermometerMountedContainerId === draggedItem.id && thermometer3DGroup) {
+          const hW = draggedItem.preset.heightMm * SCALE_FACTOR;
+          const fillRatio = Math.max(0, Math.min(1.0, (draggedItem.liquid?.volumeMl || 0) / draggedItem.preset.capacityMl));
+          thermometer3DGroup.position.set(draggedItem.position.x, baseY + Math.max(hW * 0.14, hW * (fillRatio * 0.45 + 0.16)), draggedItem.position.z);
+        }
+        if (pipetteMountedContainerId === draggedItem.id && pipette3DGroup) {
+          const hW = draggedItem.preset.heightMm * SCALE_FACTOR;
+          const tipLength = 0.38 * (pipette3DGroup.scale.y || 0.6);
+          pipette3DGroup.position.set(draggedItem.position.x, baseY + hW * 0.72 + tipLength, draggedItem.position.z);
+        }
+        if (activeDragSession.moved) {
+          showToast(`${getApparatusDisplayName(draggedItem)} set on Electric Burner ${targetBurner.id}`);
+        }
+      }
+    }
+    const ring = draggedItem.group.children.find(c => c.userData.isHighlightRing);
+    if (ring) ring.material.color.setHex(COLOR_MINT);
+  }
+
+  if (collidingId) {
+    const collidingItem = activeApparatusMap.get(collidingId);
+    if (collidingItem) {
+      const ring = collidingItem.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = collidingItem.id === selectedApparatusId;
+        ring.material.color.setHex(COLOR_MINT);
+      }
+    }
+  }
+
+  activeDragSession = null;
+  markShadowMapDirty();
+  syncOrbitInteractionLock();
+
+  if (id) {
+    updateUI();
+  }
+}
+
+// --- CONTROL ROOM DRAGGABLE EDGE RESIZER (VS CODE / FIGMA / BLENDER STYLE) ---
+function initControlPanelResizer() {
+  const panel = $("#control-panel");
+  const handle = $("#panel-resize-handle");
+  if (!panel || !handle) return;
+
+  // Restore saved width from localStorage if valid
+  try {
+    const savedWidth = localStorage.getItem("lab_control_panel_width");
+    if (savedWidth) {
+      const w = parseInt(savedWidth, 10);
+      if (!isNaN(w) && w >= 260 && w <= 750) {
+        panel.style.setProperty("--panel-width", `${w}px`);
+      }
+    }
+  } catch {}
+
+  let isDragging = false;
+  let startX = 0;
+  let startWidth = 0;
+
+  const onPointerDown = (evt) => {
+    if (evt.button !== 0) return;
+    isDragging = true;
+    startX = evt.clientX;
+    startWidth = panel.getBoundingClientRect().width;
+    try {
+      handle.setPointerCapture(evt.pointerId);
+    } catch {}
+    handle.classList.add("is-resizing");
+    document.body.classList.add("is-resizing-panel");
+    evt.preventDefault();
+    evt.stopPropagation();
+  };
+
+  const onPointerMove = (evt) => {
+    if (!isDragging) return;
+    // Right-docked panel expands leftward as cursor moves left from inner edge handle
+    const deltaX = startX - evt.clientX;
+    const maxAllowedWidth = Math.min(window.innerWidth - 40, 750);
+    const newWidth = Math.max(260, Math.min(maxAllowedWidth, Math.round(startWidth + deltaX)));
+    panel.style.setProperty("--panel-width", `${newWidth}px`);
+    if (typeof handleResize === "function") {
+      handleResize();
+    }
+    evt.preventDefault();
+  };
+
+  const onPointerUp = (evt) => {
+    if (!isDragging) return;
+    isDragging = false;
+    handle.classList.remove("is-resizing");
+    document.body.classList.remove("is-resizing-panel");
+    try {
+      handle.releasePointerCapture(evt.pointerId);
+    } catch {}
+
+    const curWidth = Math.round(panel.getBoundingClientRect().width);
+    try {
+      localStorage.setItem("lab_control_panel_width", String(curWidth));
+    } catch {}
+    if (typeof handleResize === "function") {
+      handleResize();
+    }
+  };
+
+  const onDblClick = (evt) => {
+    evt.preventDefault();
+    panel.style.setProperty("--panel-width", "316px");
+    try {
+      localStorage.removeItem("lab_control_panel_width");
+    } catch {}
+    if (typeof handleResize === "function") {
+      handleResize();
+    }
+    showToast("Control Room width reset to default (316px)");
+  };
+
+  const signal = labAbortController?.signal;
+  handle.addEventListener("pointerdown", onPointerDown, { signal });
+  handle.addEventListener("pointermove", onPointerMove, { signal });
+  handle.addEventListener("pointerup", onPointerUp, { signal });
+  handle.addEventListener("pointercancel", onPointerUp, { signal });
+  handle.addEventListener("dblclick", onDblClick, { signal });
+}
+
+// --- SETUP EVENT LISTENERS ---
+function bindEventListeners() {
+  lastBurnerCtrlSig = "";
+  lastBurnerReadoutHtml = "";
+  lastLiveTexUploadMs = 0;
+  lastThermoHudMs = 0;
+  lastThermoTickKey = "";
+  lastThermoGlowClass = "";
+  labAbortController?.abort();
+  labAbortController = new AbortController();
+  const signal = labAbortController.signal;
+  const on = (target, type, handler, options) => {
+    if (!target) return;
+    const opts = typeof options === "boolean"
+      ? { capture: options, signal }
+      : { ...(options || {}), signal };
+    target.addEventListener(type, handler, opts);
+  };
+
+  initControlPanelResizer();
+
+  // 1. Control Room Multi-Page Navigation (Categories <-> Measurement Equipments / Lab Burner)
+  on($("#cat-card-measuring"), "click", () => {
+    navigateToDockPage("measuring");
+  });
+  on($("#cat-card-burner"), "click", () => {
+    navigateToDockPage("burner");
+  });
+  on($("#measuring-back-btn"), "click", () => {
+    navigateToDockPage("categories");
+  });
+  on($("#burner-back-btn"), "click", () => {
+    navigateToDockPage("categories");
+  });
+  on($("#measuring-dropdown-toggle"), "click", () => {
+    const grid = $(".measuring-grid");
+    const dock = $("#apparatus-action-dock");
+    if (grid) {
+      const nextHidden = !grid.hidden;
+      grid.hidden = nextHidden;
+      if (dock) dock.hidden = nextHidden;
+    }
+  });
+
+  // Keyboard activation for accessible role="button" equipment cards
+  document.querySelectorAll(".measuring-card[role='button']").forEach(card => {
+    on(card, "keydown", evt => {
+      if (evt.key === "Enter" || evt.key === " ") {
+        evt.preventDefault();
+        card.click();
+      }
+    });
+  });
+
+  // 2. Measuring Equipment Cards: Beaker (Click, DblClick, Drag, and Specs)
+  on($("#card-beaker"), "click", () => {
+    setApparatusType("beaker");
+  });
+  on($("#card-beaker"), "dblclick", () => {
+    setApparatusType("beaker");
+    const cap = $("#apparatus-capacity-select")?.value || 250;
+    addApparatus("beaker", cap);
+  });
+  on($("#card-beaker"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    const cap = $("#apparatus-capacity-select")?.value || 250;
+    startDockDrag(evt, "beaker", cap);
+  });
+
+  // 3. Measuring Equipment Cards: Conical Flask (Click, DblClick, Drag, and Specs)
+  on($("#card-flask"), "click", () => {
+    setApparatusType("flask");
+  });
+  on($("#card-flask"), "dblclick", () => {
+    setApparatusType("flask");
+    const cap = $("#apparatus-capacity-select")?.value || 250;
+    addApparatus("flask", cap);
+  });
+  on($("#card-flask"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    const cap = $("#apparatus-capacity-select")?.value || 250;
+    startDockDrag(evt, "flask", cap);
+  });
+
+  // 3b. Measuring Equipment Card: Test Tube (Click, DblClick, Drag)
+  on($("#card-testtube"), "click", () => {
+    setApparatusType("testtube");
+  });
+  on($("#card-testtube"), "dblclick", () => {
+    setApparatusType("testtube");
+    const cap = $("#apparatus-capacity-select")?.value || 25;
+    addApparatus("testtube", cap);
+  });
+  on($("#card-testtube"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    const cap = $("#apparatus-capacity-select")?.value || 25;
+    startDockDrag(evt, "testtube", cap);
+  });
+
+  // 3c. Measuring Equipment Card: Round-Bottom Flask (Click, DblClick, Drag)
+  on($("#card-roundflask"), "click", () => {
+    setApparatusType("roundflask");
+  });
+  on($("#card-roundflask"), "dblclick", () => {
+    setApparatusType("roundflask");
+    const cap = $("#apparatus-capacity-select")?.value || 250;
+    addApparatus("roundflask", cap);
+  });
+  on($("#card-roundflask"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    const cap = $("#apparatus-capacity-select")?.value || 250;
+    startDockDrag(evt, "roundflask", cap);
+  });
+
+  // 3d. Measuring Equipment Card: Gas Containment & Ionization Chamber
+  on($("#card-gaschamber"), "click", () => {
+    setApparatusType("gaschamber");
+  });
+  on($("#card-gaschamber"), "dblclick", () => {
+    setApparatusType("gaschamber");
+    const cap = $("#apparatus-capacity-select")?.value || $("#gaschamber-capacity-select")?.value || 250;
+    addApparatus("gaschamber", cap);
+  });
+  on($("#card-gaschamber"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    const cap = $("#gaschamber-capacity-select")?.value || $("#apparatus-capacity-select")?.value || 250;
+    startDockDrag(evt, "gaschamber", cap);
+  });
+
+  on($("#gaschamber-species-select"), "change", evt => {
+    const specId = evt.target.value;
+    defaultGasChamberSettings.specId = specId;
+    const target = getSelectedOrPrimaryGasChamber();
+    if (target && target.gasState) {
+      target.gasState.specId = specId;
+      syncGasChamberVisuals(target, performance.now() / 1000);
+      syncVesselThermalBadge(target, true);
+      renderInventoryList();
+    }
+    syncGasChamberControlRoomUI(true);
+    const sp = getGasChamberSpecById(specId);
+    showToast(`Gas Chamber loaded: ${sp.name} (${sp.symbol}) · IE₁ ${sp.ionizationEnergyEv.toFixed(2)} eV`);
+  });
+
+  on($("#gaschamber-fill-select"), "change", evt => {
+    const mult = parseFloat(evt.target.value) || 1.0;
+    defaultGasChamberSettings.fillMult = mult;
+    const target = getSelectedOrPrimaryGasChamber();
+    if (target && target.gasState) {
+      target.gasState.fillMult = mult;
+      target.gasState.moles = ((target.preset.capacityMl / 1000) / 24.16) * mult;
+      syncGasChamberVisuals(target, performance.now() / 1000);
+      syncVesselThermalBadge(target, true);
+      renderInventoryList();
+    }
+    syncGasChamberControlRoomUI(true);
+    showToast(`Gas Charge Quantity set to ${mult}× STP`);
+  });
+
+  on($("#gaschamber-ionizer-btn"), "click", () => {
+    const target = getSelectedOrPrimaryGasChamber();
+    const cur = target?.gasState ? !!target.gasState.hvIonizerOn : !!defaultGasChamberSettings.hvIonizerOn;
+    const next = !cur;
+    defaultGasChamberSettings.hvIonizerOn = next;
+    if (target && target.gasState) {
+      target.gasState.hvIonizerOn = next;
+      syncGasChamberVisuals(target, performance.now() / 1000);
+      syncVesselThermalBadge(target, true);
+      renderInventoryList();
+    }
+    syncGasChamberControlRoomUI(true);
+    showToast(`HV Cathode e⁻ Ionizer: ${next ? "ON (6 kV Field Active)" : "OFF"}`);
+  });
+
+  on($("#gaschamber-stp-btn"), "click", () => {
+    defaultGasChamberSettings.fillMult = 1.0;
+    const target = getSelectedOrPrimaryGasChamber();
+    if (target && target.gasState) {
+      target.gasState.fillMult = 1.0;
+      target.gasState.moles = (target.preset.capacityMl / 1000) / 24.16;
+      target.gasState.temperatureC = BURNER_THERMAL_MODEL.ambientC;
+      target.wasBurnerHeated = false;
+      target.thermalStressWarned = false;
+      syncGasChamberVisuals(target, performance.now() / 1000);
+      syncVesselThermalBadge(target, true);
+      renderInventoryList();
+    }
+    syncGasChamberControlRoomUI(true);
+    showToast("Gas Chamber purged & reset to STP (21.5 °C · 1.0 atm)");
+  });
+
+  // 4. Measuring Equipment Cards: Pipette Dropper (Click, DblClick, Drag, and Dose)
+  on($("#card-dropper"), "click", () => {
+    setApparatusType("dropper");
+  });
+  on($("#card-dropper"), "dblclick", () => {
+    setApparatusType("dropper");
+    togglePipetteTool(true);
+  });
+  on($("#card-dropper"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "dropper", 5);
+  });
+
+  // 5. Measuring Equipment Cards: Smart Modular Thermometer Hub
+  on($("#card-thermometer"), "click", () => {
+    setApparatusType("thermometer");
+  });
+  on($("#card-thermometer"), "dblclick", () => {
+    setApparatusType("thermometer");
+    navigateToDockPage("thermometer");
+  });
+  on($("#card-thermometer"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "thermometer", 100);
+  });
+
+  // 6b. Lab Burner Page Controls (Bench Trigger, Ignition, Scale, Dimmer, Fuel, Gas Presets)
+  on($("#burner-stage-add-btn"), "click", () => {
+    setApparatusType("burner");
+    const existing = getPrimaryBurner();
+    const burner = existing || addApparatus("burner", 1200);
+    if (burner) {
+      selectApparatus(burner.id, { focus: true });
+      showToast(existing ? `Focused Burner ${burner.id} on bench` : `1200 W Electric Burner (${burner.id}) added to bench`);
+    }
+  });
+
+  on($("#burner-power-toggle"), "click", () => {
+    const hadBurner = !!getPrimaryBurner();
+    const burner = ensureBurnerOnBench();
+    if (!burner) return;
+    const spec = getBurnerFlameSpecById(burner.burnerState.fuelSpecId);
+    if (spec.isCombustible === false) {
+      updateActiveBurnerSettings({ lit: false });
+      showToast(`${spec.name} is Non-Flammable (Inert) — switch to CH₄, H₂, C₃H₈, etc. to ignite`);
+      return;
+    }
+    const nextLit = hadBurner ? !burner.burnerState.lit : true;
+    updateActiveBurnerSettings({ lit: nextLit });
+    showToast(`Burner ${burner.id}: ${nextLit ? "IGNITION ON" : "OFF"}`);
+  });
+
+  document.querySelectorAll("[data-burner-unit]").forEach(btn => {
+    on(btn, "click", () => {
+      const unit = btn.dataset.burnerUnit;
+      if (unit) {
+        setBurnerTempUnit(unit);
+        const searchQ = $("#burner-element-search")?.value || "";
+        populateBurnerSpectraSelect(searchQ);
+      }
+    });
+  });
+
+  on($("#burner-intensity-slider"), "input", evt => {
+    updateActiveBurnerSettings({ intensity: Number(evt.target.value) });
+  });
+  on($("#burner-fuel-slider"), "input", evt => {
+    const flow = Number(evt.target.value);
+    updateActiveBurnerSettings({ fuelValve: flow, airValve: Math.round(50 + flow * 0.42) });
+  });
+
+  // Gas & All 118 Chemical Elements Flame Emission Selectors
+  const applyFlameFeedSelection = specId => {
+    const spec = getBurnerFlameSpecById(specId);
+    ensureBurnerOnBench();
+    if (spec.isCombustible === false) {
+      updateActiveBurnerSettings({ fuelSpecId: spec.id, lit: false });
+      renderInventoryList();
+      showToast(`${spec.name}: Non-Flammable Inert Gas (Does Not Burn)`);
+      return;
+    }
+    updateActiveBurnerSettings({ fuelSpecId: spec.id });
+    renderInventoryList();
+    showToast(`Gas: ${spec.name} · Max ${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}`);
+  };
+
+  document.querySelectorAll("[data-flame-id]").forEach(chip => {
+    on(chip, "click", () => {
+      const id = chip.dataset.flameId;
+      if (!id) return;
+      const searchInput = $("#burner-element-search");
+      if (searchInput && searchInput.value) {
+        searchInput.value = "";
+        populateBurnerSpectraSelect("", id);
+      }
+      applyFlameFeedSelection(id);
+    });
+  });
+
+  on($("#burner-element-select"), "change", evt => {
+    applyFlameFeedSelection(evt.target.value);
+  });
+
+  on($("#burner-element-search"), "input", evt => {
+    const q = evt.target.value;
+    populateBurnerSpectraSelect(q);
+    const select = $("#burner-element-select");
+    if (q.trim() && select && select.options.length === 1 && select.options[0].value) {
+      const matchedId = select.options[0].value;
+      if (matchedId.startsWith("gas:") || matchedId.startsWith("el:")) {
+        applyFlameFeedSelection(matchedId);
+      }
+    }
+  });
+
+  document.querySelectorAll("[data-intensity-preset]").forEach(btn => {
+    on(btn, "click", () => {
+      const pct = Number(btn.dataset.intensityPreset);
+      if (!Number.isFinite(pct)) return;
+      const burner = ensureBurnerOnBench();
+      const spec = getBurnerFlameSpecById(burner?.burnerState?.fuelSpecId);
+      if (pct > 0 && spec.isCombustible === false) {
+        updateActiveBurnerSettings({ lit: false, intensity: pct });
+        showToast(`${spec.name} is Non-Flammable Inert — switch to CH₄, H₂, etc. to burn`);
+        return;
+      }
+      updateActiveBurnerSettings({ lit: pct > 0, intensity: pct });
+    });
+  });
+
+  document.querySelectorAll("[data-burner-preset]").forEach(btn => {
+    on(btn, "click", () => {
+      const mode = btn.dataset.burnerPreset;
+      if (mode === "off") {
+        updateActiveBurnerSettings({ lit: false });
+      } else {
+        const burner = ensureBurnerOnBench();
+        const spec = getBurnerFlameSpecById(burner?.burnerState?.fuelSpecId);
+        if (spec.isCombustible === false) {
+          showToast(`${spec.name} is Non-Flammable Inert — switch to CH₄, H₂, etc. to burn`);
+          return;
+        }
+        if (mode === "low") {
+          updateActiveBurnerSettings({ lit: true, intensity: 25, fuelValve: 50, airValve: 65 });
+        } else if (mode === "med") {
+          updateActiveBurnerSettings({ lit: true, intensity: 65, fuelValve: 75, airValve: 75 });
+        } else if (mode === "max") {
+          updateActiveBurnerSettings({ lit: true, intensity: 100, fuelValve: 100, airValve: 92 });
+        }
+      }
+    });
+  });
+
+  // 7. Interactive Action Dock below the 2x2 Grid
+  const showActiveApparatusSpecs = forceShow => {
+    const details = $("#capacity-details");
+    const nextShow = typeof forceShow === "boolean" ? forceShow : (details ? details.hidden : true);
+    if (activeApparatusType === "thermometer") {
+      const spec = MODULE_SPECS[currentSensorModule] || MODULE_SPECS.mod_b;
+      updateDetailsCard({
+        type: "thermometer",
+        label: spec.name,
+        standard: `${spec.sheath} · ${spec.conditioning}`,
+        tag: spec.tag
+      }, nextShow);
+    } else if (activeApparatusType === "dropper") {
+      updateDetailsCard({ type: "dropper" }, nextShow);
+    } else if (activeApparatusType === "labspec") {
+      updateDetailsCard({
+        type: "labspec",
+        label: "Borosilicate 3.3 Glassware Standards",
+        standard: "DIN 12331 / ISO 1773 / ISO 3819 / ASTM 1C",
+        tag: "ISO REF"
+      }, nextShow);
+    } else if (activeApparatusType === "burner") {
+      const preset = getPreset("burner", getActiveCapacityForType("burner"));
+      updateDetailsCard(preset, nextShow);
+    } else {
+      const cap = $("#apparatus-capacity-select")?.value || getActiveCapacityForType(activeApparatusType);
+      const vesselType = activeApparatusType === "flask" || activeApparatusType === "roundflask" || activeApparatusType === "testtube" || activeApparatusType === "gaschamber"
+        ? activeApparatusType
+        : "beaker";
+      const preset = getPreset(vesselType, cap);
+      updateDetailsCard(preset, nextShow);
+    }
+  };
+
+  on($("#apparatus-primary-action-btn"), "click", () => {
+    if (activeApparatusType === "beaker") {
+      const cap = $("#apparatus-capacity-select")?.value || 250;
+      addApparatus("beaker", cap);
+    } else if (activeApparatusType === "flask") {
+      const cap = $("#apparatus-capacity-select")?.value || 250;
+      addApparatus("flask", cap);
+    } else if (activeApparatusType === "roundflask") {
+      const cap = $("#apparatus-capacity-select")?.value || 250;
+      addApparatus("roundflask", cap);
+    } else if (activeApparatusType === "gaschamber") {
+      const cap = $("#apparatus-capacity-select")?.value || 250;
+      addApparatus("gaschamber", cap);
+    } else if (activeApparatusType === "testtube") {
+      const cap = $("#apparatus-capacity-select")?.value || 25;
+      addApparatus("testtube", cap);
+    } else if (activeApparatusType === "dropper") {
+      togglePipetteTool(!isPipetteToolActive);
+    } else if (activeApparatusType === "thermometer") {
+      toggleThermometerTool(!isThermometerToolActive);
+    } else if (activeApparatusType === "labspec") {
+      showActiveApparatusSpecs();
+    }
+  });
+
+  on($("#apparatus-specs-toggle-btn"), "click", () => {
+    showActiveApparatusSpecs();
+  });
+
+  on($("#apparatus-capacity-select"), "change", evt => {
+    const val = evt.target.value;
+    if (activeApparatusType === "beaker") {
+      const bSel = $("#beaker-capacity-select");
+      if (bSel) bSel.value = val;
+      const capSelect = $("#capacity-select");
+      if (capSelect) capSelect.value = val;
+      const preset = getPreset("beaker", val);
+      updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+    } else if (activeApparatusType === "flask") {
+      const fSel = $("#flask-capacity-select");
+      if (fSel) fSel.value = val;
+      const capSelect = $("#capacity-select");
+      if (capSelect) capSelect.value = val;
+      const preset = getPreset("flask", val);
+      updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+    } else if (activeApparatusType === "roundflask") {
+      const rfSel = $("#roundflask-capacity-select");
+      if (rfSel) rfSel.value = val;
+      const capSelect = $("#capacity-select");
+      if (capSelect) capSelect.value = val;
+      const preset = getPreset("roundflask", val);
+      updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+    } else if (activeApparatusType === "gaschamber") {
+      const gcSel = $("#gaschamber-capacity-select");
+      if (gcSel) gcSel.value = val;
+      const capSelect = $("#capacity-select");
+      if (capSelect) capSelect.value = val;
+      const preset = getPreset("gaschamber", val);
+      updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+      syncGasChamberControlRoomUI(true);
+    } else if (activeApparatusType === "testtube") {
+      const tSel = $("#testtube-capacity-select");
+      if (tSel) tSel.value = val;
+      const capSelect = $("#capacity-select");
+      if (capSelect) capSelect.value = val;
+      const preset = getPreset("testtube", val);
+      updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+    } else if (activeApparatusType === "dropper") {
+      setTransferDose(val, true);
+    } else if (activeApparatusType === "thermometer") {
+      setSensorModule(val);
+    }
+  });
+
+  // 8. 118 Elements Phase Transition Quick Presets in Floating HUD
+  on($("#element-phase-select"), "change", evt => {
+    const val = evt.target.value;
+    if (val === "custom") return;
+    const targetTemp = parseFloat(val);
+    if (isNaN(targetTemp)) return;
+
+    let targetMod = "mod_b";
+    if (targetTemp < 0) targetMod = "mod_a";
+    else if (targetTemp <= 1000) targetMod = "mod_b";
+    else if (targetTemp <= 1800) targetMod = "mod_c";
+    else targetMod = "mod_d";
+
+    setSensorModule(targetMod, false);
+    setApparatusTemperature(thermometerTargetApparatus, targetTemp);
+  });
+
+  // Modular Probe Switcher Tab Buttons in Floating HUD
+  on($("#mod-tab-a"), "click", () => setSensorModule("mod_a"));
+  on($("#mod-tab-b"), "click", () => setSensorModule("mod_b"));
+  on($("#mod-tab-c"), "click", () => setSensorModule("mod_c"));
+  on($("#mod-tab-d"), "click", () => setSensorModule("mod_d"));
+
+  // Thermometer HUD Thermal Action Buttons
+  on($("#thermal-cool-large-btn"), "click", () => adjustApparatusTemperature(thermometerTargetApparatus, -50));
+  on($("#thermal-cool-btn"), "click", () => adjustApparatusTemperature(thermometerTargetApparatus, -5));
+  on($("#thermal-heat-btn"), "click", () => adjustApparatusTemperature(thermometerTargetApparatus, 5));
+  on($("#thermal-heat-large-btn"), "click", () => adjustApparatusTemperature(thermometerTargetApparatus, 50));
+  on($("#thermal-reset-btn"), "click", () => {
+    isManualTempSet = false;
+    setSensorModule("mod_b", false);
+    setApparatusTemperature(thermometerTargetApparatus, 21.5);
+    const phaseSelect = $("#element-phase-select");
+    if (phaseSelect) phaseSelect.value = "21.5";
+    showToast("Reset to Standard Laboratory Ambient (21.5 °C / 70.7 °F SATP)");
+  });
+  on($("#thermal-boil-btn"), "click", () => setApparatusTemperature(thermometerTargetApparatus, 100));
+  on($("#thermal-ice-btn"), "click", () => setApparatusTemperature(thermometerTargetApparatus, 0));
+  on($("#thermometer-exit-btn"), "click", () => toggleThermometerTool(false));
+
+  // Thermometer Studio & Navigation Handlers
+  on($("#thermometer-back-btn"), "click", () => {
+    navigateToDockPage("measuring");
+  });
+  on($("#thermo-settings-launch-btn"), "click", () => {
+    navigateToDockPage("thermometer");
+  });
+  on($("#thermo-open-control-room-btn"), "click", () => {
+    const panel = $("#control-panel");
+    const reopenBtn = $("#panel-reopen");
+    if (panel?.classList.contains("is-hidden")) {
+      panel.classList.remove("is-hidden");
+      if (reopenBtn) reopenBtn.hidden = true;
+    }
+    navigateToDockPage("thermometer");
+  });
+  on($("#thermo-studio-toggle-tool-btn"), "click", () => {
+    toggleThermometerTool();
+  });
+  on($("#thermo-studio-dock-btn"), "click", () => {
+    toggleThermometerTool(false);
+    isThermometerHeld = false;
+    thermometerMountedContainerId = null;
+    selectApparatus(null);
+    showToast("Thermometer returned to dock storage");
+  });
+
+  // Unit Toggle Buttons (°C, °F, K, All) synchronized across Thermometer, Burner & All Vessels
+  on($("#unit-btn-c"), "click", () => setBurnerTempUnit("C", { syncThermometer: true, announce: false }));
+  on($("#unit-btn-f"), "click", () => setBurnerTempUnit("F", { syncThermometer: true, announce: false }));
+  on($("#unit-btn-k"), "click", () => setBurnerTempUnit("K", { syncThermometer: true, announce: false }));
+  on($("#unit-btn-all"), "click", () => {
+    thermometerUnitMode = "all";
+    updateThermometerVisuals(true);
+    updateThermometerHud();
+  });
+
+  // Cyber-Lab Telemetry Instrument Softkeys (Sw1 cycles global °C / °F / K across Thermometer, Burner & Vessels)
+  on($("#telemetry-btn-sw1"), "click", () => {
+    const nextUnit = thermometerUnitMode === "C" ? "F" : (thermometerUnitMode === "F" ? "K" : "C");
+    setBurnerTempUnit(nextUnit, { syncThermometer: true, announce: true });
+  });
+
+  on($("#telemetry-btn-sw2"), "click", () => {
+    isManualTempSet = false;
+    setSensorModule("mod_b", false);
+    setApparatusTemperature(thermometerTargetApparatus, 21.5);
+    const phaseSelect = $("#element-phase-select");
+    if (phaseSelect) phaseSelect.value = "21.5";
+    showToast("Reset to Standard Ambient SATP (21.5 °C)");
+  });
+
+  on($("#telemetry-btn-sw3"), "click", () => {
+    const sequence = ["mod_a", "mod_b", "mod_c", "mod_d"];
+    const nextIdx = (sequence.indexOf(currentSensorModule) + 1) % sequence.length;
+    setSensorModule(sequence[nextIdx], true);
+  });
+
+  on($("#telemetry-btn-sw4"), "click", () => {
+    const targetTemp = Math.abs(displayTempC - 100) < 5 ? 0 : 100;
+    setApparatusTemperature(thermometerTargetApparatus, targetTemp);
+  });
+
+  // Legacy tab compatibility triggers
+  on($("#tab-beaker"), "click", () => setApparatusType("beaker"));
+  on($("#tab-flask"), "click", () => setApparatusType("flask"));
+  on($("#tab-dropper"), "click", () => setApparatusType("dropper"));
+
+  on($("#add-beaker"), "pointerdown", evt => {
+    startDockDrag(evt, activeApparatusType, getActiveCapacityForType(activeApparatusType));
+  });
+  on($("#add-beaker"), "click", () => {
+    if (dockDragSession?.hasMoved) return;
+    if (activeApparatusType === "dropper") {
+      togglePipetteTool();
+    } else if (activeApparatusType === "thermometer") {
+      toggleThermometerTool();
+    } else if (activeApparatusType === "labspec") {
+      showActiveApparatusSpecs();
+    } else {
+      togglePlacementMode();
+    }
+  });
+
+  on($("#add-dropper"), "pointerdown", evt => {
+    startDockDrag(evt, "dropper", 5);
+  });
+  on($("#add-dropper"), "click", () => {
+    if (!dockDragSession?.hasMoved) togglePipetteTool(true);
+  });
+
+  // Pipette Launcher, Exit & Flush
+  on($("#pipette-tool-toggle"), "click", () => togglePipetteTool());
+  on($("#pipette-exit-btn"), "click", () => togglePipetteTool(false));
+  on($("#pipette-flush-btn"), "click", () => flushPipette());
+
+  // Direct Pick & Drop Action Buttons in Dock & HUD
+  on($("#dock-pick-btn"), "click", executeDirectPick);
+  on($("#dock-drop-btn"), "click", executeDirectDrop);
+  on($("#hud-pick-btn"), "click", executeDirectPick);
+  on($("#hud-drop-btn"), "click", executeDirectDrop);
+
+  // Dose Presets Pills (1 mL .. 1000 mL, 5 L, All)
+  document.querySelectorAll(".dose-pill").forEach(pill => {
+    on(pill, "click", () => {
+      setTransferDose(pill.dataset.dose, true);
+    });
+  });
+
+  // Shared exact mL input applier for Dock (#custom-dose-input) and Floating HUD (#hud-dose-input)
+  const applyExactDoseFromInput = inputEl => {
+    if (!inputEl) return;
+    const raw = (inputEl.value ?? "").trim();
+    const num = parseFloat(raw);
+    if (!Number.isFinite(num) || num <= 0) {
+      showToast("Enter an exact positive volume in mL (e.g. 1, 250, 400, 600, 1000)");
+      inputEl.focus();
+      return;
+    }
+    setTransferDose(num, true);
+  };
+
+  on($("#custom-dose-apply"), "click", () => applyExactDoseFromInput($("#custom-dose-input")));
+  on($("#custom-dose-input"), "keydown", evt => {
+    if (evt.key === "Enter") {
+      evt.preventDefault();
+      applyExactDoseFromInput($("#custom-dose-input"));
+    }
+  });
+
+  on($("#hud-dose-apply"), "click", () => applyExactDoseFromInput($("#hud-dose-input")));
+  on($("#hud-dose-input"), "keydown", evt => {
+    if (evt.key === "Enter") {
+      evt.preventDefault();
+      applyExactDoseFromInput($("#hud-dose-input"));
+    }
+  });
+  on($("#hud-dose-select"), "change", evt => {
+    const val = evt.target.value;
+    if (val === "custom") {
+      $("#hud-dose-input")?.focus();
+      return;
+    }
+    setTransferDose(val, true);
+  });
+
+  // Direct Spatial Keyboard Controls:
+  // - [R] key: Smooth in-place turntable rotation of selected apparatus (Shift+R for reverse)
+  // - [Space]: Quick Pick liquid from target/selected container
+  // - [Shift+Space]: Quick Drop liquid into target/selected container
+  // - [Delete] / [Backspace]: Kick selected apparatus to Recycle Bin
+  // - [P]: Toggle Pipette Dropper Tool
+  on(window, "keydown", evt => {
+    const activeEl = document.activeElement;
+    const isInputActive = ["INPUT", "SELECT", "TEXTAREA"].includes(activeEl?.tagName);
+    if (isInputActive) return;
+
+    if (evt.key === "Shift") {
+      isShiftKeyDown = true;
+      return;
+    }
+
+    // 'R' / 'r' hotkey: Rotate selected apparatus in-place
+    if (evt.key === "r" || evt.key === "R" || evt.code === "KeyR") {
+      evt.preventDefault();
+      isRKeyDown = true;
+      isShiftKeyDown = evt.shiftKey;
+      return;
+    }
+
+    // 'Space' hotkey: Quick Pick / Drop (do not hijack focused buttons/links)
+    const isButtonFocused = !!(activeEl && (activeEl.tagName === "BUTTON" || activeEl.tagName === "A" || activeEl.getAttribute?.("role") === "button"));
+    if (evt.code === "Space" && !isPlacementActive && !isButtonFocused) {
+      evt.preventDefault();
+      if (evt.shiftKey) {
+        executeDirectDrop();
+      } else {
+        executeDirectPick();
+      }
+      return;
+    }
+
+    // 1. Backspace: RETURN TO STORAGE DOCK / SHELF (Wapis lab se hat kar apni jagah par wapis chala jaye)
+    if (evt.key === "Backspace" || evt.code === "Backspace") {
+      if (isThermometerToolActive || selectedApparatusId === "thermometer") {
+        evt.preventDefault();
+        toggleThermometerTool(false);
+        isThermometerHeld = false;
+        thermometerMountedContainerId = null;
+        if (selectedApparatusId === "thermometer") {
+          selectApparatus(null);
+        }
+        showToast("Thermometer returned to dock storage");
+        return;
+      }
+      if (isPipetteToolActive || selectedApparatusId === "dropper") {
+        evt.preventDefault();
+        togglePipetteTool(false);
+        flushPipette();
+        isPipetteHeld = false;
+        pipetteMountedContainerId = null;
+        if (selectedApparatusId === "dropper") {
+          selectApparatus(null);
+        }
+        showToast("Dropper returned to dock storage");
+        return;
+      }
+      if (selectedApparatusId) {
+        evt.preventDefault();
+        returnApparatusToStorage(selectedApparatusId);
+        return;
+      }
+    }
+
+    // 2. Delete: PERMANENTLY REMOVE / SEND TO RECYCLE BIN (Khatam / Delete ho jaye)
+    if (evt.key === "Delete" || evt.code === "Delete") {
+      if (selectedApparatusId && selectedApparatusId !== "dropper" && selectedApparatusId !== "thermometer") {
+        evt.preventDefault();
+        const idToRemove = selectedApparatusId;
+        removeToRecycleBin(idToRemove);
+        showToast("Apparatus sent to Recycle Bin");
+        return;
+      }
+      if (isThermometerToolActive || selectedApparatusId === "thermometer") {
+        evt.preventDefault();
+        toggleThermometerTool(false);
+        isThermometerHeld = false;
+        thermometerMountedContainerId = null;
+        if (selectedApparatusId === "thermometer") {
+          selectApparatus(null);
+        }
+        showToast("Thermometer removed from lab");
+        return;
+      }
+      if (isPipetteToolActive || selectedApparatusId === "dropper") {
+        evt.preventDefault();
+        togglePipetteTool(false);
+        flushPipette();
+        isPipetteHeld = false;
+        pipetteMountedContainerId = null;
+        if (selectedApparatusId === "dropper") {
+          selectApparatus(null);
+        }
+        showToast("Dropper removed from lab");
+        return;
+      }
+    }
+
+    // Key 'P' hotkey toggles Pipette Tool!
+    if (evt.key === "p" || evt.key === "P") {
+      evt.preventDefault();
+      togglePipetteTool();
+      return;
+    }
+
+    // Key 'T' hotkey toggles Thermometer Tool!
+    if (evt.key === "t" || evt.key === "T") {
+      evt.preventDefault();
+      toggleThermometerTool();
+      return;
+    }
+
+    if (evt.key === "Escape") {
+      if (isPipetteToolActive) {
+        evt.preventDefault();
+        togglePipetteTool(false);
+      }
+      if (isThermometerToolActive) {
+        evt.preventDefault();
+        toggleThermometerTool(false);
+      }
+      if (isPlacementActive) {
+        evt.preventDefault();
+        togglePlacementMode(false);
+      }
+      const drawer = $("#recycle-drawer");
+      if (drawer && !drawer.hidden) {
+        toggleRecycleDrawer(false);
+      }
+      const details = $("#capacity-details");
+      if (details && !details.hidden) {
+        details.hidden = true;
+        $("#capacity-info")?.setAttribute("aria-expanded", "false");
+      }
+      if (selectedApparatusId) {
+        selectApparatus(null);
+      }
+    }
+
+    if (evt.key === "+" || evt.key === "=") {
+      evt.preventDefault();
+      const targetType = (activeApparatusType === "flask" || activeApparatusType === "roundflask" || activeApparatusType === "gaschamber" || activeApparatusType === "testtube" || activeApparatusType === "burner")
+        ? activeApparatusType
+        : "beaker";
+      addApparatus(targetType, getActiveCapacityForType(targetType));
+    }
+  });
+
+  on(window, "keyup", evt => {
+    if (evt.key === "r" || evt.key === "R" || evt.code === "KeyR") {
+      isRKeyDown = false;
+    }
+    if (evt.key === "Shift") {
+      isShiftKeyDown = false;
+    }
+  });
+
+  on(window, "blur", () => {
+    isRKeyDown = false;
+    isShiftKeyDown = false;
+    isMouseRotatingId = null;
+  });
+
+  on($("#capacity-select"), "change", evt => {
+    const preset = getPreset(activeApparatusType, evt.target.value);
+    updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+    if (isPlacementActive && placementReticle) {
+      const rEff = getApparatusWorldRadius(preset);
+      placementReticle.scale.set(rEff, 1, rEff);
+    }
+  });
+
+  on($("#capacity-info"), "click", () => {
+    showActiveApparatusSpecs();
+  });
+
+  // Inventory actions
+  on($("#inventory-list"), "click", evt => {
+    const btn = evt.target.closest("button[data-action]");
+    const article = evt.target.closest(".inventory-item");
+    if (!article) return;
+
+    const id = article.dataset.id;
+    const action = btn?.dataset.action || "select";
+
+    if (action === "select") selectApparatus(id);
+    if (action === "rotate") {
+      selectApparatus(id, { focus: false, render: false });
+      article.closest("#inventory-list")?.querySelectorAll(".inventory-item").forEach(el => {
+        el.classList.toggle("is-selected", el.dataset.id === selectedApparatusId);
+      });
+      const item = activeApparatusMap.get(id);
+      if (item && item.group) {
+        item.group.rotation.y += Math.PI / 4; // Turn 45 degrees
+        markShadowMapDirty();
+      }
+    }
+    if (action === "info") {
+      selectApparatus(id, { focus: false, render: false });
+      inspectApparatusDetails(id);
+      renderInventoryList();
+    }
+    if (action === "remove") removeToRecycleBin(id);
+  });
+
+  // Mouse hold on rotate button keeps rotating apparatus
+  on($("#inventory-list"), "mousedown", evt => {
+    const btn = evt.target.closest("button[data-action='rotate']");
+    if (!btn) return;
+    const article = evt.target.closest(".inventory-item");
+    if (!article) return;
+    isMouseRotatingId = article.dataset.id;
+    btn.classList.add("is-rotating");
+  });
+
+  on(window, "mouseup", () => {
+    if (isMouseRotatingId) {
+      document.querySelectorAll(".item-action.rotate").forEach(b => b.classList.remove("is-rotating"));
+      isMouseRotatingId = null;
+    }
+  });
+
+  // Bidirectional Hover Highlighting
+  on($("#inventory-list"), "mouseover", evt => {
+    const article = evt.target.closest(".inventory-item");
+    if (!article) return;
+    const id = article.dataset.id;
+    const item = activeApparatusMap.get(id);
+    if (item && item.id !== selectedApparatusId) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = true;
+        ring.material.color.setHex(COLOR_HOVER);
+        const r = getApparatusWorldRadius(item.preset) / 1.12;
+        ring.scale.set(r * 1.25, r * 1.25, 1);
+      }
+    }
+  });
+
+  on($("#inventory-list"), "mouseout", evt => {
+    const article = evt.target.closest(".inventory-item");
+    if (!article) return;
+    const id = article.dataset.id;
+    const item = activeApparatusMap.get(id);
+    if (item && item.id !== selectedApparatusId) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = false;
+        ring.material.color.setHex(COLOR_MINT);
+        const r = getApparatusWorldRadius(item.preset) / 1.12;
+        ring.scale.set(r * 1.15, r * 1.15, 1);
+      }
+    }
+  });
+
+  // Recycle Bin actions
+  on($("#recycle-list"), "click", evt => {
+    const btn = evt.target.closest("button[data-action]");
+    const article = evt.target.closest(".recycle-item");
+    if (!btn || !article) return;
+
+    const id = article.dataset.id;
+    const action = btn.dataset.action;
+
+    if (action === "restore") restoreFromRecycleBin(id);
+    if (action === "delete") permanentlyDelete(id);
+  });
+
+  // Control Dock Collapse & Reopen
+  const panel = $("#control-panel");
+  const reopenBtn = $("#panel-reopen");
+
+  on($("#panel-collapse"), "click", () => {
+    panel?.classList.add("is-hidden");
+    if (reopenBtn) reopenBtn.hidden = false;
+  });
+
+  on(reopenBtn, "click", () => {
+    panel?.classList.remove("is-hidden");
+    if (reopenBtn) reopenBtn.hidden = true;
+  });
+
+  // In-Lab Floating Recycle Hub Trigger
+  const toggleRecycleDrawer = open => {
+    const drawer = $("#recycle-drawer");
+    if (drawer) drawer.hidden = !open;
+    $("#recycle-trigger")?.setAttribute("aria-expanded", String(open));
+  };
+
+  on($("#recycle-trigger"), "click", () => {
+    const drawer = $("#recycle-drawer");
+    toggleRecycleDrawer(drawer ? drawer.hidden : true);
+  });
+
+  on($("#recycle-close"), "click", () => toggleRecycleDrawer(false));
+  on($("#empty-bin"), "click", emptyRecycleBin);
+
+  // Scene pointer interactions
+  const sceneElem = $("#scene");
+  on(sceneElem, "contextmenu", evt => {
+    evt.preventDefault();
+  });
+  on(sceneElem, "pointerdown", onPointerDown, true);
+  on(sceneElem, "pointermove", onPointerMove);
+  on(sceneElem, "wheel", cancelCameraAnimation, { passive: true });
+  on(sceneElem, "dblclick", evt => {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit) {
+      selectApparatus(hit.record.id, { focus: true });
+    }
+  });
+  on(sceneElem, "pointerleave", () => {
+    if (!activeDragSession) sceneElem.classList.remove("is-hovered");
+    if (isPlacementActive && placementReticle) placementReticle.visible = false;
+    // Only hide if the tool is actively being carried by pointer; if resting on bench or in container, keep visible!
+    if (isPipetteToolActive && pipette3DGroup && isPipetteHeld) pipette3DGroup.visible = false;
+    if (isThermometerToolActive && thermometer3DGroup && isThermometerHeld) {
+      thermometer3DGroup.visible = false;
+      if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+    }
+  });
+
+  // Global window listeners for dock drag and bench drop
+  on(window, "pointermove", handleDockDragMove);
+  on(window, "pointerup", handleDockDragEnd);
+  on(window, "pointercancel", handleDockDragEnd);
+  on(window, "pointerup", onPointerUp);
+  on(window, "pointercancel", onPointerUp);
+  on(window, "blur", () => {
+    onPointerUp();
+    handleDockDragEnd();
+  });
+}
+
+// --- THREE.JS INITIALIZATION & SCENE SETUP ---
+function initRenderer(container) {
+  renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: false,
+    powerPreference: "high-performance",
+    precision: "highp"
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO));
+  renderer.setSize(container.clientWidth, container.clientHeight, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.02;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.domElement.setAttribute(
+    "aria-label",
+    "3D chemistry apparatus stage. Drag glassware to move, or drag bench background to orbit."
+  );
+  container.prepend(renderer.domElement);
+}
+
+function createStudioSkyDome(horizonHex = "#121824", zenithHex = "#060910") {
+  const geo = new THREE.SphereGeometry(180, 48, 32);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uHorizonColor: { value: new THREE.Color(horizonHex) },
+      uZenithColor: { value: new THREE.Color(zenithHex) }
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uHorizonColor;
+      uniform vec3 uZenithColor;
+      varying vec3 vWorldPos;
+      void main() {
+        float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+        float curve = pow(h, 0.58);
+        vec3 col = mix(uHorizonColor, uZenithColor, smoothstep(0.0, 0.65, curve));
+        // Subtle 4K filmic dither to prevent 8-bit gradient banding
+        float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+        gl_FragColor = vec4(col + dither, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `
+  });
+  const dome = new THREE.Mesh(geo, mat);
+  dome.name = "Studio4KSkyDome";
+  return dome;
+}
+
+function initScene() {
+  const horizonHex = "#121824";
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(horizonHex);
+  // Zero scene fog so 3D Burner OLED & Vessel badges have 0% blurriness from any distance
+  scene.fog = null;
+
+  scene.add(createStudioSkyDome(horizonHex, "#05080f"));
+
+  const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0a0e16, 1.32);
+  scene.add(hemi);
+
+  const keyLight = new THREE.DirectionalLight(0xf1f5f9, 2.2);
+  keyLight.position.set(-5, 11, 7);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.camera.left = -14;
+  keyLight.shadow.camera.right = 14;
+  keyLight.shadow.camera.top = 14;
+  keyLight.shadow.camera.bottom = -14;
+  keyLight.shadow.bias = -0.0001;
+  keyLight.shadow.radius = 2.0;
+  scene.add(keyLight);
+
+  // Optical Borosilicate Rim Light (Right-Back, calibrated for glassware highlights without redundant per-pixel lights)
+  const rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.55);
+  rimLight.position.set(8, 6, -7);
+  scene.add(rimLight);
+
+  // Pure opaque matte cast-iron bench with embedded shader anti-aliased grid (ZERO separate transparent plane sorting conflicts!)
+  const benchGeo = new THREE.PlaneGeometry(240, 240);
+  const benchMat = new THREE.MeshStandardMaterial({
+    color: 0x1c2330,
+    roughness: 0.88,
+    metalness: 0.14,
+    envMapIntensity: 0.08
+  });
+  benchMat.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vBenchWorldPos;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvBenchWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+varying vec3 vBenchWorldPos;
+float benchGridMask(vec2 coord, float scale, float widthPx) {
+  vec2 p = coord / scale;
+  vec2 g = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(0.0001));
+  float line = min(g.x, g.y);
+  return 1.0 - min(line / widthPx, 1.0);
+}`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+float bDist = length(vBenchWorldPos.xz);
+float bFade = 1.0 - smoothstep(8.0, 26.0, bDist);
+float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.05) * 0.14 * bFade;
+float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.25) * 0.25 * bFade;
+vec3 gCol = mix(vec3(0.23, 0.30, 0.40), vec3(0.32, 0.44, 0.58), step(gMinor, gMajor));
+diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));`);
+  };
+  const benchMesh = new THREE.Mesh(benchGeo, benchMat);
+  benchMesh.rotation.x = -Math.PI / 2;
+  benchMesh.position.y = 0.0;
+  benchMesh.renderOrder = -2;
+  benchMesh.receiveShadow = true;
+  scene.add(benchMesh);
+
+  try {
+    const pmremGen = new THREE.PMREMGenerator(renderer);
+    const room = new RoomEnvironment();
+    const envTexture = pmremGen.fromScene(room, 0.04).texture;
+    scene.environment = envTexture;
+    room.dispose?.();
+    pmremGen.dispose();
+  } catch (err) {
+    console.warn("PMREM environment map could not be initialized:", err);
+  }
+
+  initPlacementReticle();
+  initPipette3DModel();
+  initThermometer3DModel();
+}
+
+function initCameraAndControls(container) {
+  camera = new THREE.PerspectiveCamera(
+    38,
+    container.clientWidth / Math.max(1, container.clientHeight),
+    0.025, // High depth-buffer precision across foreground and horizon
+    260
+  );
+  camera.position.set(7.8, 6.2, 9.7);
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.052; // Silky smooth classic inertia
+  controls.zoomSpeed = 0.85;      // Original controlled zoom speed
+  controls.rotateSpeed = 0.72;    // Original buttery turntable orbit
+  controls.panSpeed = 0.75;       // Smooth panning
+  controls.enablePan = true;
+  controls.screenSpacePanning = false;
+  controls.enableRotate = true;
+  controls.enableZoom = true;
+  controls.zoomToCursor = true;   // Cursor-aimed zoom
+  controls.minDistance = 0.60;    // Prevent clipping inside glassware/burners where zoomToCursor stalls
+  controls.maxDistance = 120;
+  controls.minPolarAngle = 0.06;
+  controls.maxPolarAngle = Math.PI * 0.445;
+  controls.target.set(0, 0.48, 0);
+  controls.update();
+
+  // Immediately yield any automatic focus/auto-frame animation when the user zooms or orbits
+  controls.addEventListener("start", cancelCameraAnimation);
+}
+
+function handleResize() {
+  const container = $("#scene");
+  if (!renderer || !camera || !container) return;
+
+  cachedCanvasRect = null;
+  cachedCanvasRectAtMs = 0;
+  const w = Math.max(1, container.clientWidth);
+  const h = Math.max(1, container.clientHeight);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO));
+  renderer.setSize(w, h, false);
+}
+
+function renderLoop() {
+  animFrameId = requestAnimationFrame(renderLoop);
+  const nowMs = performance.now();
+  if (typeof document !== "undefined" && document.hidden) {
+    lastRenderTimeMs = nowMs;
+    return;
+  }
+  const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastRenderTimeMs) / 1000));
+  lastRenderTimeMs = nowMs;
+  const timeSec = nowMs / 1000;
+
+  controls?.update();
+
+  // Smooth Ground Clearance Guard (never call lookAt here so OrbitControls zoom/orbit never jams!)
+  if (controls && camera) {
+    if (controls.target.y < 0.05) controls.target.y = 0.05;
+    if (camera.position.y < 0.16) camera.position.y = 0.16;
+  }
+
+  // Animate Electric Burners & advance thermal transfer (direct mount + radiant fire proximity!)
+  let anyThermalChanged = false;
+  const activeBurners = getActiveBurners();
+  for (const burner of activeBurners) {
+    syncBurner3DVisuals(burner, timeSec);
+  }
+
+  for (const vessel of activeApparatusMap.values()) {
+    const isGasChamber = vessel.type === "gaschamber" && Boolean(vessel.gasState);
+    if (vessel.deleted || vessel.type === "burner" || (!vessel.liquid && !isGasChamber)) continue;
+    const curT = isGasChamber
+      ? (vessel.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
+      : (vessel.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
+    let totalHeatW = 0;
+    let maxCapTempC = BURNER_THERMAL_MODEL.ambientC;
+    const hasLiquid = !isGasChamber && (vessel.liquid.volumeMl ?? 0) > 0.005;
+
+    for (const burner of activeBurners) {
+      const powerW = computeBurnerPowerW(burner);
+      if (powerW <= 0) continue;
+      const spec = getBurnerFlameSpecById(burner.burnerState.fuelSpecId);
+      const flameMaxC = spec.flameTempC ?? 1950;
+      const eff = computeBurnerCouplingEff(burner.burnerState);
+
+      if (vessel.mountedOnBurnerId === burner.id) {
+        totalHeatW += powerW * eff;
+        maxCapTempC = Math.max(
+          maxCapTempC,
+          isGasChamber
+            ? Math.min(1180, flameMaxC * 0.58)
+            : (hasLiquid ? BURNER_THERMAL_MODEL.boilingPointC : Math.min(620, flameMaxC * 0.36))
+        );
+      } else {
+        const dx = vessel.position.x - burner.position.x;
+        const dz = vessel.position.z - burner.position.z;
+        const surfaceGap = Math.max(0, Math.hypot(dx, dz) - (burner.radiusWorld + vessel.radiusWorld));
+        const crownY = burner.burnerState?.crownWorldY ?? 1.4;
+        const dy = Math.abs((vessel.baseY || 0) - crownY);
+        if (surfaceGap <= 1.65 && dy <= 2.4) {
+          const prox = Math.pow(1 - surfaceGap / 1.65, 1.85);
+          totalHeatW += powerW * eff * 0.42 * prox;
+          const proxLimitC = BURNER_THERMAL_MODEL.ambientC + (flameMaxC * 0.14) * prox;
+          maxCapTempC = Math.max(
+            maxCapTempC,
+            isGasChamber
+              ? Math.min(580, proxLimitC * 1.15)
+              : (hasLiquid ? Math.min(BURNER_THERMAL_MODEL.boilingPointC, proxLimitC) : Math.min(480, proxLimitC))
+          );
+        }
+      }
+    }
+
+    if (totalHeatW > 0.5) {
+      const massG = isGasChamber
+        ? Math.max(12, (vessel.preset.capacityMl || 250) * 0.08)
+        : Math.max(35, vessel.liquid.volumeMl > 0 ? vessel.liquid.volumeMl : 35);
+      const heatLossW = BURNER_THERMAL_MODEL.heatLossWPerC * Math.max(0, curT - BURNER_THERMAL_MODEL.ambientC);
+      const netPowerW = totalHeatW - heatLossW;
+      const rateScale = isGasChamber
+        ? Math.max(5.5, Math.min(20.0, (vessel.preset.capacityMl || 250) / 80))
+        : Math.max(4.5, Math.min(26.0, massG / 380));
+      const dT = ((netPowerW * rateScale) / (massG * BURNER_THERMAL_MODEL.waterCp)) * dt;
+      const nextT = curT > maxCapTempC
+        ? curT + (maxCapTempC - curT) * Math.min(1, dt * 0.14)
+        : Math.max(BURNER_THERMAL_MODEL.ambientC, Math.min(maxCapTempC, curT + dT));
+      if (Math.abs(nextT - curT) > 0.0005) {
+        if (isGasChamber) vessel.gasState.temperatureC = nextT;
+        else vessel.liquid.temperatureC = nextT;
+        vessel.wasBurnerHeated = true;
+        anyThermalChanged = true;
+
+        // ── Thermal Burst Check (real Borosilicate 3.3 / Quartz limits) ──
+        const tLim = GLASS_THERMAL_LIMITS[vessel.type];
+        if (tLim) {
+          if (nextT >= tLim.burstC) {
+            shatterVessel(vessel, "overheat");
+            continue;
+          }
+          if (nextT < tLim.minC - 5) {
+            shatterVessel(vessel, "cryo");
+            continue;
+          }
+          // Stress warning zone (85–99% of burst threshold)
+          if (nextT >= tLim.warnC && !vessel.thermalStressWarned) {
+            vessel.thermalStressWarned = true;
+            showToast(`⚠️ ${getApparatusDisplayName(vessel)} approaching thermal limit — ${Math.round(nextT)}°C!`, 3200);
+          }
+        }
+
+        syncVesselThermalBadge(vessel);
+        if (thermometerMountedContainerId === vessel.id || thermometerTargetApparatus?.id === vessel.id) {
+          currentMeasuredTempC = nextT;
+          autoSwitchModuleForTemp(currentMeasuredTempC);
+        }
+      }
+    } else if (vessel.wasBurnerHeated) {
+      if (Math.abs(curT - BURNER_THERMAL_MODEL.ambientC) > 0.05) {
+        const coolT = curT + (BURNER_THERMAL_MODEL.ambientC - curT) * Math.min(1, dt * 0.06);
+        if (isGasChamber) vessel.gasState.temperatureC = coolT;
+        else vessel.liquid.temperatureC = coolT;
+        anyThermalChanged = true;
+        syncVesselThermalBadge(vessel);
+        if (thermometerMountedContainerId === vessel.id || thermometerTargetApparatus?.id === vessel.id) {
+          currentMeasuredTempC = coolT;
+        }
+      } else {
+        if (isGasChamber) vessel.gasState.temperatureC = BURNER_THERMAL_MODEL.ambientC;
+        else vessel.liquid.temperatureC = BURNER_THERMAL_MODEL.ambientC;
+        vessel.wasBurnerHeated = false;
+        anyThermalChanged = true;
+        syncVesselThermalBadge(vessel, true);
+      }
+    }
+
+    if (isGasChamber) {
+      syncGasChamberVisuals(vessel, timeSec);
+    }
+  }
+
+  if (anyThermalChanged && Math.floor(timeSec * 5) !== Math.floor((timeSec - dt) * 5)) {
+    syncBurnerControlRoomUI();
+    syncGasChamberControlRoomUI();
+  }
+
+  // Real-time Thermometer Probe Thermal Exchange (Heats dynamically on active Burner, cools with environment when removed/off)
+  const mountedProbeObj = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
+  const probeTarget = (isThermometerHeld ? thermometerTargetApparatus : null) || mountedProbeObj;
+
+  if (probeTarget?.type === "burner") {
+    isManualTempSet = false;
+    const flameTargetC = computeBurnerFlameTempC(probeTarget);
+    const rate = flameTargetC > currentMeasuredTempC ? 1.15 : 0.38;
+    const delta = flameTargetC - currentMeasuredTempC;
+    if (Math.abs(delta) > 0.01) {
+      currentMeasuredTempC += delta * Math.min(1, dt * rate);
+      autoSwitchModuleForTemp(currentMeasuredTempC);
+    } else {
+      currentMeasuredTempC = flameTargetC;
+    }
+  } else if (probeTarget && (probeTarget.liquid || probeTarget.gasState)) {
+    const liqTempC = probeTarget.type === "gaschamber"
+      ? (probeTarget.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
+      : (probeTarget.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
+    const delta = liqTempC - currentMeasuredTempC;
+    if (Math.abs(delta) > 0.01) {
+      currentMeasuredTempC += delta * Math.min(1, dt * 3.2);
+      autoSwitchModuleForTemp(currentMeasuredTempC);
+    } else {
+      currentMeasuredTempC = liqTempC;
+    }
+  } else if (!isManualTempSet) {
+    // Removed from burner / resting on cold Iron bench -> cool steadily toward ambient room temp (21.5 °C)
+    const amb = BURNER_THERMAL_MODEL.ambientC;
+    const delta = amb - currentMeasuredTempC;
+    if (Math.abs(delta) > 0.015) {
+      currentMeasuredTempC += delta * Math.min(1, dt * 0.42);
+      autoSwitchModuleForTemp(currentMeasuredTempC);
+    } else {
+      currentMeasuredTempC = amb;
+    }
+  }
+
+  // Smooth physical liquid expansion / contraction in thermometer stem & live HUD sync (°C / °F / Kelvin)
+  if (isThermometerToolActive || selectedApparatusId === "thermometer") {
+    const tempDelta = currentMeasuredTempC - displayTempC;
+    if (Math.abs(tempDelta) > 0.005) {
+      displayTempC += tempDelta * Math.min(1, dt * 8.5);
+      updateThermometerVisuals();
+      updateThermometerHud();
+    } else if (displayTempC !== currentMeasuredTempC) {
+      displayTempC = currentMeasuredTempC;
+      updateThermometerVisuals();
+      updateThermometerHud();
+    }
+  } else if (Math.abs(displayTempC - currentMeasuredTempC) > 0.01) {
+    // Keep displayTempC cooling in background even when probe rests on Iron bench
+    displayTempC += (currentMeasuredTempC - displayTempC) * Math.min(1, dt * 8.5);
+  }
+
+  // Keep each vessel's compact thermal display cleanly oriented along the glass wall facing camera
+  orientVesselBadgesToCamera();
+
+  // Instant-Stop Smooth Turntable Rotation (stops immediately when [R] or Rotate button is released!)
+  const isRotating = (isRKeyDown || isMouseRotatingId) && (selectedApparatusId || isMouseRotatingId || isPipetteToolActive || isThermometerToolActive);
+  const rotTargetId = selectedApparatusId || isMouseRotatingId || (isPipetteToolActive ? "dropper" : null) || (isThermometerToolActive ? "thermometer" : null);
+  if (isRotating && rotTargetId) {
+    lastRotatedTargetId = rotTargetId;
+    const targetRotSpeed = (isShiftKeyDown ? -1 : 1) * 2.15;
+    const smoothAlpha = 1 - Math.exp(-16 * dt);
+    currentRotVelocity += (targetRotSpeed - currentRotVelocity) * smoothAlpha;
+
+    const rotStep = currentRotVelocity * dt;
+    if (lastRotatedTargetId === "dropper") {
+      if (pipette3DGroup) pipette3DGroup.rotation.y += rotStep;
+    } else if (lastRotatedTargetId === "thermometer") {
+      if (thermometer3DGroup) thermometer3DGroup.rotation.y += rotStep;
+    } else {
+      const item = activeApparatusMap.get(lastRotatedTargetId);
+      if (item && item.group) item.group.rotation.y += rotStep;
+    }
+    markShadowMapDirty();
+  } else {
+    currentRotVelocity = 0;
+  }
+
+  updateDroplets();
+  renderer?.render(scene, camera);
+}
+
+function disposeLabStage() {
+  cancelCameraAnimation();
+  if (animFrameId) {
+    cancelAnimationFrame(animFrameId);
+    animFrameId = 0;
+  }
+  if (loadingTimeoutId) {
+    clearTimeout(loadingTimeoutId);
+    loadingTimeoutId = null;
+  }
+  if (toastTimeoutId) {
+    clearTimeout(toastTimeoutId);
+    toastTimeoutId = null;
+  }
+  sceneResizeObserver?.disconnect();
+  sceneResizeObserver = null;
+  labAbortController?.abort();
+  labAbortController = null;
+
+  for (const d of activeDroplets) {
+    scene?.remove(d.mesh);
+    d.mesh.geometry?.dispose?.();
+    d.mesh.material?.dispose?.();
+  }
+  activeDroplets.length = 0;
+  clearGlassShards(); // ── Dispose all persistent glass shard meshes ──
+
+  for (const item of [...activeApparatusMap.values(), ...recycledApparatusMap.values()]) {
+    disposeItemCustomGpuResources(item);
+    item.group?.traverse(child => {
+      if (!child.isMesh) return;
+      if (item.type === "burner") {
+        child.geometry?.dispose?.();
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        mats.forEach(m => m?.dispose?.());
+      } else if (child.userData?.isHighlightRing && child.material) {
+        child.material.dispose?.();
+      } else if (child.parent?.name === "ApparatusLiquidGroup") {
+        child.geometry?.dispose?.();
+      }
+    });
+    item.group?.clear?.();
+  }
+  activeApparatusMap.clear();
+  recycledApparatusMap.clear();
+
+  const disposeSimpleGroup = grp => {
+    if (!grp) return;
+    grp.traverse(child => {
+      if (!child.isMesh) return;
+      child.geometry?.dispose?.();
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      mats.forEach(m => {
+        m?.map?.dispose?.();
+        m?.dispose?.();
+      });
+    });
+    grp.clear?.();
+  };
+  disposeSimpleGroup(pipette3DGroup);
+  pipette3DGroup = null;
+  pipetteBulbMesh = null;
+  pipetteInternalLiquidMesh = null;
+  pipetteGraduationMesh = null;
+  thermometerStemMesh?.userData?.glassMat?.dispose?.();
+  thermometerStemMesh?.userData?.solidMat?.dispose?.();
+  disposeSimpleGroup(thermometer3DGroup);
+  thermometer3DGroup = null;
+  thermometerLiquidColumn = null;
+  thermometerBulbMesh = null;
+  thermometerStemMesh = null;
+  thermometerTipMesh = null;
+  thermometerGraduationMesh = null;
+  thermometerPointerCollar = null;
+  cachedCanvasRect = null;
+  cachedCanvasRectAtMs = 0;
+  disposeSimpleGroup(thermometerGroundReticle);
+  thermometerGroundReticle = null;
+  disposeSimpleGroup(placementReticle);
+  placementReticle = null;
+
+  if (scene) {
+    scene.environment?.dispose?.();
+    scene.traverse(obj => {
+      if (obj.isMesh) {
+        obj.geometry?.dispose?.();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach(m => m?.dispose?.());
+      }
+    });
+    scene.clear?.();
+  }
+
+  controls?.dispose?.();
+  controls = null;
+  if (renderer?.domElement?.parentNode) {
+    renderer.domElement.parentNode.removeChild(renderer.domElement);
+  }
+  renderer?.dispose?.();
+  renderer = null;
+  scene = null;
+  camera = null;
+
+  sharedContactShadowTex?.dispose?.();
+  sharedContactShadowTex = null;
+
+  for (const tex of graduationTextureCache.values()) {
+    tex?.dispose?.();
+  }
+  graduationTextureCache.clear();
+
+  for (const asset of modelAssetCache.values()) {
+    asset.glassGeometry?.dispose();
+    asset.holderGeometry?.dispose();
+    asset.holderMaterial?.dispose();
+    asset.labelGeometry?.dispose();
+    asset.spoutGeometry?.dispose();
+    asset.selectionGeometry?.dispose();
+    asset.glassMaterial?.dispose();
+    asset.edgeMaterial?.dispose();
+    asset.labelMaterial?.map?.dispose();
+    asset.labelMaterial?.dispose();
+  }
+  modelAssetCache.clear();
+  isSceneBooted = false;
+  isPipetteToolActive = false;
+  isPipetteHeld = false;
+  isThermometerToolActive = false;
+  isThermometerHeld = false;
+  isPlacementActive = false;
+  if (typeof document !== "undefined") {
+    const pHud = $("#pipette-hud");
+    if (pHud) pHud.hidden = true;
+    const tHud = $("#thermometer-hud");
+    if (tHud) tHud.hidden = true;
+    $("#scene")?.classList.remove("is-pipette", "is-thermometer", "is-placing", "is-dragging", "is-hovered");
+  }
+}
+
+function initLabStage() {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const prevDispose = globalThis.__chemistryLabDispose;
+  if (typeof prevDispose === "function") {
+    prevDispose();
+  }
+  globalThis.__chemistryLabDispose = disposeLabStage;
+
+  const container = $("#scene");
+  const loading = $("#scene-loading");
+  if (!container) return;
+
+  try {
+    initRenderer(container);
+    initScene();
+    initCameraAndControls(container);
+
+    raycaster = new THREE.Raycaster();
+    mouseCoords = new THREE.Vector2();
+
+    bindEventListeners();
+    populateBurnerSpectraSelect("", defaultBurnerSettings.fuelSpecId);
+    populateGasChamberSpeciesSelect(defaultGasChamberSettings.specId);
+    syncGasChamberControlRoomUI(true);
+    navigateToDockPage("categories");
+    setApparatusType("beaker", false);
+    updateDetailsCard(getPreset("beaker", 250), false);
+    setTransferDose(1);
+    updateUI();
+
+    sceneResizeObserver = new ResizeObserver(handleResize);
+    sceneResizeObserver.observe(container);
+    window.addEventListener("resize", handleResize, { passive: true, signal: labAbortController?.signal });
+    window.addEventListener("beforeunload", disposeLabStage, { signal: labAbortController?.signal });
+
+    renderLoop();
+
+    if (loading) {
+      loading.classList.add("is-hidden");
+      loadingTimeoutId = window.setTimeout(() => { loading.hidden = true; }, 550);
+    }
+
+    // Default starting apparatus pair:
+    // 1. 250 mL Beaker initialized with 100 mL Blue Copper Sulfate Solution (Liquid source)
+    // 2. 250 mL Conical Flask initialized Clean & Empty (0 mL) for precise liquid transfer testing
+    addApparatus("beaker", 250, {
+      position: { x: -1.3, z: 0 },
+      frame: false,
+      liquidMl: 100,
+      liquidColor: CHEMICAL_BLUE
+    });
+
+    addApparatus("flask", 250, {
+      position: { x: 1.3, z: 0 },
+      frame: false,
+      liquidMl: 0,
+      liquidColor: CHEMICAL_PINK
+    });
+
+    isSceneBooted = true;
+    autoFrameScene({ animate: !prefersReducedMotion });
+
+  } catch (err) {
+    console.error("Chemistry Lab failed to initialize:", err);
+    if (loading) {
+      loading.classList.remove("is-hidden");
+      loading.innerHTML = "<strong>3D stage could not start</strong><span>Check WebGL hardware support and reload.</span>";
+    }
+  }
+}
+
+// Boot on client
+if (typeof window !== "undefined") {
+  initLabStage();
+}

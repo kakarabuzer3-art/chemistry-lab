@@ -1,0 +1,1109 @@
+// Clean UI markup with Multi-Page Control Room (Categories -> Measurement Equipments Sub-Page)
+// Built with 2x2 Equipment Grid, Corner '+' Buttons, Inline mL Selectors, and Clean Dock (No Recycle Bin)
+export const legacyMarkup = `<main class="app-shell">
+    <section id="scene" class="scene" aria-label="Interactive 3D chemistry apparatus laboratory scene">
+      <div class="scene-loading" id="scene-loading" role="status">
+        <span class="loading-ring" aria-hidden="true"></span>
+        <span>Preparing your chemistry lab…</span>
+      </div>
+
+      <!-- In-Lab Floating Recycle Hub (Directly on 3D Lab Bench, Outside Control Room) -->
+      <button class="lab-recycle-hub" id="recycle-trigger" type="button" aria-expanded="false" aria-controls="recycle-drawer" title="Open Lab Recycle Bin">
+        <span class="hub-trash-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg>
+        </span>
+        <span class="hub-label">Recycle Bin</span>
+        <span class="hub-count" id="recycle-count">0</span>
+      </button>
+
+      <!-- Active Pipette Tool Indicator Overlay (Shows current drawn liquid & quick actions) -->
+      <div class="pipette-floating-hud" id="pipette-hud" hidden aria-live="polite">
+        <div class="pipette-hud-indicator">
+          <span class="pipette-color-dot" id="pipette-color-swatch" aria-hidden="true"></span>
+        </div>
+        <div class="pipette-hud-content">
+          <div class="pipette-hud-title-row">
+            <span class="pipette-hud-title">Pipette Dropper</span>
+            <span class="pipette-hud-volume"><span id="pipette-vol-num">0 mL</span> / <span id="pipette-cap-num">1 mL</span></span>
+          </div>
+          <div class="pipette-hud-hint" id="pipette-hud-hint">Right-Click: Pick liquid · Left-Click: Drop liquid · Hold [R]: Rotate</div>
+        </div>
+        <div class="pipette-hud-dose-bar" title="Set exact pick/drop volume in mL (e.g. 1, 250, 400, 500, 600, 1000)">
+          <span class="hud-dose-label">Dose</span>
+          <input class="hud-dose-input" id="hud-dose-input" type="number" min="0.01" max="15000" step="any" value="1" aria-label="Exact transfer volume in mL"/>
+          <span class="hud-dose-unit">mL</span>
+          <button class="hud-action-btn hud-dose-set" id="hud-dose-apply" type="button" title="Apply exact dose">Set</button>
+          <select class="hud-dose-select" id="hud-dose-select" aria-label="Quick volume presets">
+            <option value="0.05">0.05 mL</option>
+            <option value="0.5">0.5 mL</option>
+            <option value="1" selected>1 mL</option>
+            <option value="5">5 mL</option>
+            <option value="10">10 mL</option>
+            <option value="50">50 mL</option>
+            <option value="100">100 mL</option>
+            <option value="250">250 mL</option>
+            <option value="400">400 mL</option>
+            <option value="500">500 mL</option>
+            <option value="600">600 mL</option>
+            <option value="1000">1000 mL (1 L)</option>
+            <option value="2000">2000 mL (2 L)</option>
+            <option value="5000">5000 mL (5 L)</option>
+            <option value="15000">15000 mL (15 L)</option>
+            <option value="all">All</option>
+          </select>
+        </div>
+        <div class="pipette-hud-actions">
+          <button class="hud-action-btn hud-pick" id="hud-pick-btn" type="button" title="Right-Click container or tap here to Pick exact dose">⤓ Pick</button>
+          <button class="hud-action-btn hud-drop" id="hud-drop-btn" type="button" title="Left-Click container or tap here to Drop exact dose">⤒ Drop</button>
+          <button class="pipette-flush-btn" id="pipette-flush-btn" type="button" title="Flush / empty pipette">Flush</button>
+          <button class="pipette-hud-exit" id="pipette-exit-btn" type="button" title="Exit Pipette Tool (Esc)">✕</button>
+        </div>
+      </div>
+
+      <!-- Active Smart Modular Multi-Range Thermometer HUD (118 Elements Hub) -->
+      <!-- Advanced Cyber-Lab Telemetry Thermometer Instrument (HULKTECH Industrial Architecture) -->
+      <div class="thermometer-telemetry-chassis thermometer-floating-hud" id="thermometer-hud" hidden aria-live="polite">
+        <!-- Main Digital Screen Bezel -->
+        <div class="telemetry-screen-bezel">
+          <!-- Top Sweeping Angular Thermal Spectrum / Energy Gauge -->
+          <div class="telemetry-top-bar-area">
+            <div class="telemetry-scale-ticks" id="telemetry-scale-ticks">
+              <span>0°</span>
+              <span>250°</span>
+              <span>500°</span>
+              <span>750°</span>
+              <span>1000°C</span>
+            </div>
+            <div class="telemetry-sweeping-gauge-track">
+              <div class="telemetry-sweeping-gauge-fill" id="telemetry-sweeping-fill" style="width: 25%;"></div>
+              <div class="telemetry-scale-cursor" id="telemetry-scale-cursor" style="left: 25%;"></div>
+              <span class="telemetry-gauge-label" id="telemetry-gauge-zone-label">ROOM TEMP · 0–1000°C</span>
+            </div>
+          </div>
+
+          <!-- Main Core Matrix: Softkeys + 4 Telemetry Quadrants + Hero Temperature -->
+          <div class="telemetry-core-grid">
+            <!-- Left Softkeys: Sw1 (Unit Toggle), Sw2 (Reset) -->
+            <div class="telemetry-side-column left-column">
+              <button class="telemetry-soft-btn soft-sw1 is-active" id="telemetry-btn-sw1" type="button" title="Active Scale: Centigrade (°C) · Click for Fahrenheit (°F)">°C</button>
+              <button class="telemetry-soft-btn soft-sw2" id="telemetry-btn-sw2" type="button" title="Reset to Room Temperature (21.5°C)">21.5°</button>
+            </div>
+
+            <!-- Center Telemetry Display -->
+            <div class="telemetry-center-display">
+              <!-- Top Row: Probe Temp & Pressure -->
+              <div class="telemetry-metrics-row top-row">
+                <div class="telemetry-mini-tile left-tile">
+                  <div class="tile-val-row">
+                    <span class="tile-num" id="telemetry-val-clt">21.5°C</span>
+                  </div>
+                  <div class="tile-mini-bar-track">
+                    <div class="tile-mini-bar-fill" id="telemetry-bar-clt" style="width: 58%;"></div>
+                  </div>
+                  <span class="tile-label">PROBE TEMP</span>
+                </div>
+
+                <div class="telemetry-sub-hero-num" id="telemetry-sub-k-readout">294.65 K</div>
+
+                <div class="telemetry-mini-tile right-tile">
+                  <div class="tile-val-row">
+                    <span class="tile-num" id="telemetry-val-boost">1.00 atm</span>
+                  </div>
+                  <div class="tile-mini-bar-track">
+                    <div class="tile-mini-bar-fill" id="telemetry-bar-boost" style="width: 42%;"></div>
+                  </div>
+                  <span class="tile-label">PRESSURE</span>
+                </div>
+              </div>
+
+              <!-- Center Giant Hero Temperature Readout -->
+              <div class="telemetry-hero-temp-row">
+                <div class="telemetry-hero-value" id="thermometer-temp-display">
+                  <span id="temp-celsius">21.50</span>
+                </div>
+                <div class="telemetry-hero-unit-tag" id="telemetry-hero-unit-tag">°C (Standard)</div>
+              </div>
+
+              <!-- Bottom Row: Room Temp & Liquid Dip -->
+              <div class="telemetry-metrics-row bottom-row">
+                <div class="telemetry-mini-tile left-tile">
+                  <div class="tile-val-row">
+                    <span class="tile-num" id="telemetry-val-iat">21.5°C</span>
+                  </div>
+                  <div class="tile-mini-bar-track">
+                    <div class="tile-mini-bar-fill" id="telemetry-bar-iat" style="width: 35%;"></div>
+                  </div>
+                  <span class="tile-label">ROOM TEMP</span>
+                </div>
+
+                <!-- Center Instrument Warning / Status Lights -->
+                <div class="telemetry-center-icons">
+                  <span class="telemetry-warning-icon is-active" id="telemetry-icon-sensor" title="Probe Sensor Active">
+                    <svg viewBox="0 0 24 24" fill="none" class="t-svg"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+                  </span>
+                  <span class="telemetry-battery-icon is-active" id="telemetry-icon-battery" title="Lithium Power 3.8V Nominal">
+                    <svg viewBox="0 0 24 24" fill="none" class="t-svg"><rect x="2" y="6" width="16" height="12" rx="2" stroke="currentColor" stroke-width="2"/><path d="M20 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 12h3M12 10.5v3M10.5 12h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </span>
+                </div>
+
+                <div class="telemetry-mini-tile right-tile">
+                  <div class="tile-val-row">
+                    <span class="tile-num" id="telemetry-val-oilp">0%</span>
+                  </div>
+                  <div class="tile-mini-bar-track">
+                    <div class="tile-mini-bar-fill" id="telemetry-bar-oilp" style="width: 0%;"></div>
+                  </div>
+                  <span class="tile-label">LIQUID DIP %</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Softkeys: Sw3, Sw4, Menu -->
+            <div class="telemetry-side-column right-column">
+              <button class="telemetry-soft-btn soft-sw3" id="telemetry-btn-sw3" type="button" title="Cycle Probe Metallurgy Module (A -> B -> C -> D)">Probe</button>
+              <button class="telemetry-soft-btn soft-sw4" id="telemetry-btn-sw4" type="button" title="Quick 0°C / 100°C Boil or Freeze Conditioning">100°C</button>
+              <button class="telemetry-soft-btn soft-menu" id="thermo-open-control-room-btn" type="button" title="Open Full Thermometer Studio in Control Room">Studio</button>
+            </div>
+          </div>
+
+          <!-- Bottom Telemetry Ticker / Status Bar -->
+          <div class="telemetry-bottom-ticker">
+            <span class="telemetry-ticker-blend" id="telemetry-ticker-metallurgy">MOD B: Pt1000 · Inconel</span>
+            <span class="telemetry-ticker-target" id="thermometer-target-badge">Lab Bench</span>
+            <span class="telemetry-ticker-acc" id="thermometer-accuracy-badge">±0.03°C Precise</span>
+            
+            <!-- Compatibility elements for existing JS selectors -->
+            <span id="thermometer-metallurgy-pill" style="display:none;"></span>
+            <span id="thermometer-state-pill" style="display:none;"></span>
+            <span id="thermometer-sub-temp-display" style="display:none;"><span id="temp-sub-readout"></span></span>
+            <button id="unit-btn-c" style="display:none;"></button>
+            <button id="unit-btn-f" style="display:none;"></button>
+            <button id="unit-btn-k" style="display:none;"></button>
+            <button id="unit-btn-all" style="display:none;"></button>
+          </div>
+        </div>
+
+        <!-- Right Side Hardware Flange with Vertical Laser-Etched Branding -->
+        <div class="telemetry-hardware-flange">
+          <button class="telemetry-chassis-exit" id="thermometer-exit-btn" type="button" title="Close Display (Esc or Backspace)">✕</button>
+          
+          <div class="telemetry-chassis-branding">
+            <div class="telemetry-chip-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" class="chip-svg">
+                <rect x="5" y="5" width="14" height="14" rx="2" stroke="currentColor" stroke-width="1.8"/>
+                <path d="M9 9h6v6H9z" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.2"/>
+                <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="telemetry-brand-vertical-text">
+              <span class="brand-hero">THERMO-LAB</span>
+              <span class="brand-sub">PRECISION LAB TELEMETRY</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Drag Ghost for Pointer (Shows structure in control room, transitions to 3D on stage) -->
+      <div class="drag-ghost" id="drag-ghost" aria-hidden="true">
+        <span class="drag-ghost-icon" id="drag-ghost-icon">
+          <svg viewBox="0 0 24 24" fill="none" id="drag-ghost-svg" aria-hidden="true">
+            <path d="M6 4h12l-1.2 15H7.2L6 4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M7 7h10M8.5 10h7M9 14h6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+            <path d="M5 3h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="drag-ghost-title" id="drag-ghost-title">250 mL Beaker</span>
+      </div>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- Sleek Studio Control Dock (Right Side · Ergonomic Multi-Page Control Room) -->
+    <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
+      <header class="panel-header">
+        <div class="panel-heading">
+          <span class="panel-kicker">CHEMISTRY LAB</span>
+          <h2 id="panel-main-title">Tools &amp; Bench</h2>
+        </div>
+        <button class="icon-button panel-collapse" id="panel-collapse" type="button" aria-label="Collapse controls" title="Collapse dock">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+      </header>
+
+      <div class="panel-content">
+        <!-- ========================================== -->
+        <!-- VIEW PAGE 1: CATEGORIES ROOT MENU           -->
+        <!-- ========================================== -->
+        <div class="dock-page is-active" id="dock-page-categories">
+          <div class="category-list-header">
+            <span class="section-eyebrow">EQUIPMENT CATEGORIES</span>
+            <span class="category-count-pill">Suite</span>
+          </div>
+
+          <div class="category-cards-stack" role="region" aria-label="Equipment categories">
+            <!-- Main Category Button: Measurement Equipments (Same sleek card design as apparatus!) -->
+            <button class="category-nav-card" id="cat-card-measuring" type="button" aria-label="Open Measurement Equipments">
+              <div class="cat-card-left">
+                <span class="cat-card-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M6 4h12l-1.2 15H7.2L6 4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M7 7.5h10M8.5 11h7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    <path d="M5 3.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div class="cat-card-text">
+                  <strong class="cat-card-title">Measurement Equipments</strong>
+                  <span class="cat-card-subtitle">Beakers, Flasks, Round Flasks, Test Tubes, Gas Chamber, Droppers &amp; Thermometers</span>
+                </div>
+              </div>
+              <div class="cat-card-right">
+                <span class="cat-card-badge">7 Tools</span>
+                <span class="cat-card-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+              </div>
+            </button>
+
+            <!-- Category Button: Lab Burner (Exact same layout & design style!) -->
+            <button class="category-nav-card" id="cat-card-burner" type="button" aria-label="Open Lab Burner">
+              <div class="cat-card-left">
+                <span class="cat-card-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M12 2.5c2.2 3.2 4.5 5.6 4.5 9a4.5 4.5 0 1 1-9 0c0-2.1 1-4 2.4-5.7.2 1.4 1.1 2.4 2.1 2.7 0-2.3.4-4.2 0-6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M7 20.5h10M9 17.5h6M10.5 17.5v3M13.5 17.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div class="cat-card-text">
+                  <strong class="cat-card-title">Lab Burner &amp; Scale</strong>
+                  <span class="cat-card-subtitle">Bunsen Flame, Heating &amp; Digital Analytical Tarazo</span>
+                </div>
+              </div>
+              <div class="cat-card-right">
+                <span class="cat-card-badge">Heat &amp; Scale</span>
+                <span class="cat-card-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- VIEW PAGE 2: MEASUREMENT EQUIPMENTS SUB-PAGE -->
+        <!-- ========================================== -->
+        <div class="dock-page" id="dock-page-measuring" hidden>
+          <!-- Navigation Back Bar -->
+          <div class="subpage-nav-bar">
+            <button class="subpage-back-button" id="measuring-back-btn" type="button" title="Return to Categories">
+              <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Back to Categories</span>
+            </button>
+          </div>
+
+          <div class="subpage-header" id="measuring-subpage-header">
+            <div class="subpage-header-left">
+              <span class="subpage-header-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                  <path d="M14 2v6h6" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                  <path d="M8 13h8M8 17h6M8 9h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
+            </div>
+            <div class="subpage-header-right">
+              <span class="category-count-pill" id="tools-count-pill">7 TOOLS</span>
+              <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
+                <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Measuring Equipment 2-by-2 Grid (Equal Margin, Equal Padding & Balanced Symmetry) -->
+          <div class="measuring-grid" role="region" aria-label="Measurement equipments list">
+            <!-- Card 1: Griffin Beaker -->
+            <article class="measuring-card" id="card-beaker" data-type="beaker" tabindex="0" role="button" aria-label="Select Beaker (Griffin Low Form)">
+              <div class="card-header-row">
+                <div class="card-type-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M6 4h12l-1.2 15H7.2L6 4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M7 7.5h10M8.5 11h7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    <path d="M5 3.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge" id="badge-beaker">DIN 12331</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Beaker</strong>
+                <span class="card-subtitle">Griffin Low Form</span>
+              </div>
+            </article>
+
+            <!-- Card 2: Conical Flask -->
+            <article class="measuring-card is-active" id="card-flask" data-type="flask" tabindex="0" role="button" aria-label="Select Conical Flask (Erlenmeyer Narrow)">
+              <div class="card-header-row">
+                <div class="card-type-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M9 3.5h6M10 3.5v4l-4.8 11c-.7 1.6.4 3.5 2.2 3.5h11.2c1.8 0 2.9-1.9 2.2-3.5L14 7.5V3.5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M8.5 14.5h7M7.5 18h9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge" id="badge-flask">ISO 1773</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Conical Flask</strong>
+                <span class="card-subtitle">Erlenmeyer Narrow</span>
+              </div>
+            </article>
+
+            <!-- Card 3: Pipette Dropper -->
+            <article class="measuring-card" id="card-dropper" data-type="dropper" tabindex="0" role="button" aria-label="Select Dropper (Calibrated Volumetric)">
+              <div class="card-header-row">
+                <div class="card-type-icon dropper-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M14 4l6 6M17 7l-9 9-4 1 1-4 9-9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M4 20l-1 1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge badge-ready" id="badge-dropper">READY</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Dropper</strong>
+                <span class="card-subtitle">Calibrated Volumetric</span>
+              </div>
+            </article>
+
+            <!-- Card 4: Smart Modular Thermometer (118 Elements Multi-Range Hub) -->
+            <article class="measuring-card" id="card-thermometer" data-type="thermometer" tabindex="0" role="button" aria-label="Select Smart Thermometer Hub">
+              <div class="card-header-row">
+                <div class="card-type-icon thermometer-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M14 14.76V5a2 2 0 1 0-4 0v9.76a4 4 0 1 0 4 0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M12 9v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                    <circle cx="12" cy="17" r="1.6" fill="currentColor"/>
+                    <path d="M10 7h1.5M10 9h1.5M10 11h1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge badge-its90" id="badge-thermometer">ITS-90</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Thermometer</strong>
+                <span class="card-subtitle">Smart Modular Hub</span>
+              </div>
+            </article>
+
+            <!-- Card 5: Test Tube (ISO 4142 Borosilicate Round-Bottom w/ Pedestal Collar) -->
+            <article class="measuring-card" id="card-testtube" data-type="testtube" tabindex="0" role="button" aria-label="Select Test Tube (ISO 4142 Borosilicate)">
+              <div class="card-header-row">
+                <div class="card-type-icon testtube-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M8.5 3h7M9.5 3v12.5a2.5 2.5 0 0 0 5 0V3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M9.5 9.5h3M9.5 13h2.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge badge-testtube" id="badge-testtube">ISO 4142</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Test Tube</strong>
+                <span class="card-subtitle">Borosilicate 3.3 · Round Base</span>
+              </div>
+            </article>
+
+            <!-- Card 6: Round-Bottom Flask (DIN 12347 / ISO 1773 Spherical Boiling Flask) -->
+            <article class="measuring-card" id="card-roundflask" data-type="roundflask" tabindex="0" role="button" aria-label="Select Round-Bottom Flask (DIN 12347 Boiling Flask)">
+              <div class="card-header-row">
+                <div class="card-type-icon roundflask-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M9 3h6M10 3v5.4a6.2 6.2 0 1 0 4 0V3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M8.5 15.5h7M9.5 18h5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge badge-roundflask" id="badge-roundflask">DIN 12347</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Round Flask</strong>
+                <span class="card-subtitle">Spherical Boiling · Boro 3.3</span>
+              </div>
+            </article>
+
+            <!-- Card 7: Gas Containment & Ionization Chamber (DIN 12463 Quartz-Boro Cell) -->
+            <article class="measuring-card" id="card-gaschamber" data-type="gaschamber" tabindex="0" role="button" aria-label="Select Gas Chamber (Phase, Boiling/Melting Point &amp; Electron Ionizer)">
+              <div class="card-header-row">
+                <div class="card-type-icon gaschamber-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <rect x="7" y="6" width="10" height="14" rx="3" stroke="currentColor" stroke-width="1.6"/>
+                    <path d="M9.5 6V3.5h5V6M8.5 3.5h7M12 3.5V2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    <path d="M10 11.5l1.5 2h2l-1.5 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge badge-gaschamber" id="badge-gaschamber">DIN 12463</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Gas Chamber</strong>
+                <span class="card-subtitle">Gas Phase · B.P./M.P. · e⁻</span>
+              </div>
+            </article>
+          </div>
+
+          <!-- Selected Apparatus Interactive Action Dock (Shown cleanly below the 2x2 grid) -->
+          <div class="apparatus-action-dock" id="apparatus-action-dock">
+            <div class="action-dock-header">
+              <span class="action-dock-tag" id="action-dock-tag">CONICAL FLASK SELECTED</span>
+              <span class="action-dock-sub" id="action-dock-sub">ISO 1773 Narrow Neck</span>
+            </div>
+            
+            <div class="action-dock-controls">
+              <!-- Capacity or Dose or Module Selector -->
+              <div class="action-dock-field">
+                <label class="action-dock-label" for="apparatus-capacity-select" id="action-field-label">Capacity (Volume):</label>
+                <select class="action-dock-select" id="apparatus-capacity-select" aria-label="Apparatus Capacity or Option">
+                  <option value="0.5">0.5 mL (Micro Scale)</option>
+                  <option value="1">1 mL (Micro Scale)</option>
+                  <option value="2">2 mL (Micro Scale)</option>
+                  <option value="5">5 mL (Micro Scale)</option>
+                  <option value="10">10 mL</option>
+                  <option value="25">25 mL</option>
+                  <option value="50">50 mL</option>
+                  <option value="100">100 mL</option>
+                  <option value="250" selected>250 mL (Standard Lab Ref)</option>
+                  <option value="500">500 mL</option>
+                  <option value="1000">1000 mL (1 L)</option>
+                  <option value="2000">2000 mL (2 L)</option>
+                  <option value="5000">5000 mL (5 L)</option>
+                  <option value="10000">10000 mL (10 L)</option>
+                  <option value="15000">15000 mL (15 L)</option>
+                </select>
+              </div>
+
+              <!-- Exact Dropper Transfer Dose Controls (Visible when Dropper is selected) -->
+              <div class="transfer-dose-section" id="dropper-exact-dock" hidden>
+                <div class="transfer-dose-label-row">
+                  <span class="dose-subheading">Exact Pick / Drop Volume</span>
+                  <span class="dose-capacity-hint" id="transfer-capacity-hint">Barrel: 1 mL Exact</span>
+                </div>
+                <div class="dose-pills-grid">
+                  <button class="dose-pill is-active" data-dose="1" type="button">1 mL</button>
+                  <button class="dose-pill" data-dose="10" type="button">10 mL</button>
+                  <button class="dose-pill" data-dose="100" type="button">100 mL</button>
+                  <button class="dose-pill" data-dose="250" type="button">250 mL</button>
+                  <button class="dose-pill" data-dose="400" type="button">400 mL</button>
+                  <button class="dose-pill" data-dose="500" type="button">500 mL</button>
+                  <button class="dose-pill" data-dose="600" type="button">600 mL</button>
+                  <button class="dose-pill" data-dose="1000" type="button">1 L</button>
+                  <button class="dose-pill" data-dose="5000" type="button">5 L</button>
+                  <button class="dose-pill dose-pill-all" data-dose="all" type="button">All</button>
+                </div>
+                <div class="custom-dose-row">
+                  <span class="custom-dose-prefix">Exact:</span>
+                  <input class="custom-dose-input" id="custom-dose-input" type="number" min="0.01" max="15000" step="any" value="1" placeholder="e.g. 1, 400, 600" aria-label="Custom exact volume in mL"/>
+                  <span class="custom-dose-unit">mL</span>
+                  <button class="custom-dose-apply" id="custom-dose-apply" type="button">Set</button>
+                </div>
+              </div>
+
+              <!-- Gas Chamber Phase, M.P./B.P. & Electron Emission Dock (Visible when Gas Chamber is selected) -->
+              <div class="gaschamber-control-dock" id="gaschamber-control-dock" hidden>
+                <div class="action-dock-field">
+                  <label class="action-dock-label" for="gaschamber-species-select">Gas / Element Inside Chamber:</label>
+                  <select class="action-dock-select" id="gaschamber-species-select" aria-label="Gas or Element inside Gas Chamber">
+                    <option value="gas:nitrogen">N₂ · Nitrogen (B.P. -195.8 °C · IE₁ 15.58 eV)</option>
+                  </select>
+                </div>
+                <div class="gaschamber-row-split">
+                  <div class="action-dock-field">
+                    <label class="action-dock-label" for="gaschamber-fill-select">Gas Fill Quantity:</label>
+                    <select class="action-dock-select" id="gaschamber-fill-select" aria-label="Gas fill pressure multiplier">
+                      <option value="0.5">0.5× Low Pressure (0.5 atm STP)</option>
+                      <option value="1" selected>1.0× Standard Fill (1.0 atm STP)</option>
+                      <option value="2">2.0× Compressed (2.0 atm STP)</option>
+                      <option value="5">5.0× High-Density (5.0 atm STP)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="gaschamber-actions-row">
+                  <button class="gaschamber-ionizer-btn" id="gaschamber-ionizer-btn" type="button" aria-pressed="false" title="Toggle HV Cathode Discharge Probe for Electron Emission Spectroscopy">
+                    ⚡ Cathode Ionizer: OFF
+                  </button>
+                  <button class="gaschamber-stp-btn" id="gaschamber-stp-btn" type="button" title="Vent and Reset Chamber to 21.5 °C (1 atm STP)">
+                    ⟲ Reset STP
+                  </button>
+                </div>
+                <div class="gaschamber-live-card" id="gaschamber-live-card" aria-live="polite">
+                  <div class="gc-live-head">
+                    <strong id="gc-live-title">N₂ · Nitrogen</strong>
+                    <span class="gc-phase-pill" id="gc-live-phase">GAS</span>
+                  </div>
+                  <div class="gc-live-grid">
+                    <div><span>M.P. / B.P.</span><strong id="gc-live-mpbp">-210.0° / -195.8 °C</strong></div>
+                    <div><span>Pressure</span><strong id="gc-live-press">1.00 atm</strong></div>
+                    <div><span>Ionization IE₁</span><strong id="gc-live-ie">15.58 eV</strong></div>
+                    <div><span>Emitted e⁻</span><strong id="gc-live-electrons">0 e⁻ (0.00%)</strong></div>
+                    <div><span>RMS Speed</span><strong id="gc-live-speed">512 m/s</strong></div>
+                    <div><span>λ Spectrum</span><strong id="gc-live-lambda">Inert Purge</strong></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Primary and Secondary Actions -->
+              <div class="action-dock-buttons">
+                <button class="action-btn-primary" id="apparatus-primary-action-btn" type="button">
+                  <svg viewBox="0 0 16 16" fill="currentColor" class="btn-svg"><path d="M8 2a.75.75 0 0 1 .75.75v4.5h4.5a.75.75 0 0 1 0 1.5h-4.5v4.5a.75.75 0 0 1-1.5 0v-4.5h-4.5a.75.75 0 0 1 0-1.5h4.5v-4.5A.75.75 0 0 1 8 2Z"/></svg>
+                  <span id="primary-btn-label">Add Flask to Bench</span>
+                </button>
+                <div class="action-dock-sub-buttons">
+                  <button class="action-btn-secondary" id="thermo-settings-launch-btn" type="button" title="Open Thermometer Settings Studio in Control Room" hidden>
+                    <span>⚙ Studio Settings</span>
+                  </button>
+                  <button class="action-btn-secondary" id="apparatus-specs-toggle-btn" type="button" title="View Lab Standards and Specifications">
+                    <span>ℹ Standards</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Collapsible Micro Specs Card (Shown when info 'i' is clicked) -->
+          <div class="details-card" id="capacity-details" hidden>
+            <div class="details-title-row">
+              <strong id="details-title">250 mL Beaker</strong>
+              <span class="details-tag" id="details-tag">ISO REF</span>
+            </div>
+            <dl class="details-grid">
+              <div><dt>Capacity</dt><dd id="details-capacity">250 mL</dd></div>
+              <div><dt id="details-diameter-label">Outer Ø</dt><dd id="details-diameter">70 mm</dd></div>
+              <div id="details-neck-wrap" hidden><dt>Neck Ø</dt><dd id="details-neck">34 mm</dd></div>
+              <div><dt>Height</dt><dd id="details-height">95 mm</dd></div>
+              <div><dt>Graduation</dt><dd id="details-graduation">25 mL</dd></div>
+              <div id="details-thermal-wrap"><dt>Thermal Limit</dt><dd id="details-thermal-limit">-18°C .. +505°C (ΔT 160°C)</dd></div>
+              <div class="detail-material"><dt>Spec / Glass</dt><dd id="details-standard">Borosilicate 3.3 (DIN/ISO)</dd></div>
+            </dl>
+          </div>
+
+          <!-- Hidden Compatibility Elements for Engine Bindings -->
+          <div style="display:none;" aria-hidden="true">
+            <select id="capacity-select">
+              <option value="0.5">0.5 mL</option><option value="1">1 mL</option><option value="2">2 mL</option><option value="5">5 mL</option><option value="10">10 mL</option><option value="25">25 mL</option><option value="50">50 mL</option><option value="100">100 mL</option><option value="250" selected>250 mL</option><option value="500">500 mL</option><option value="1000">1 L</option><option value="2000">2 L</option><option value="5000">5 L</option><option value="10000">10 L</option><option value="15000">15 L</option>
+            </select>
+            <select id="beaker-capacity-select">
+              <option value="0.5">0.5 mL</option><option value="1">1 mL</option><option value="2">2 mL</option><option value="5">5 mL</option><option value="10">10 mL</option><option value="25">25 mL</option><option value="50">50 mL</option><option value="100">100 mL</option><option value="250" selected>250 mL</option><option value="500">500 mL</option><option value="1000">1 L</option><option value="2000">2 L</option><option value="5000">5 L</option><option value="10000">10 L</option><option value="15000">15 L</option>
+            </select>
+            <select id="flask-capacity-select">
+              <option value="0.5">0.5 mL</option><option value="1">1 mL</option><option value="2">2 mL</option><option value="5">5 mL</option><option value="10">10 mL</option><option value="25">25 mL</option><option value="50">50 mL</option><option value="100">100 mL</option><option value="250" selected>250 mL</option><option value="500">500 mL</option><option value="1000">1 L</option><option value="2000">2 L</option><option value="5000">5 L</option><option value="10000">10 L</option><option value="15000">15 L</option>
+            </select>
+            <select id="testtube-capacity-select">
+              <option value="5">5 mL</option><option value="10">10 mL</option><option value="15">15 mL</option><option value="20">20 mL</option><option value="25" selected>25 mL</option><option value="50">50 mL</option><option value="100">100 mL</option><option value="150">150 mL</option><option value="250">250 mL</option>
+            </select>
+            <select id="roundflask-capacity-select">
+              <option value="0.5">0.5 mL</option><option value="1">1 mL</option><option value="2">2 mL</option><option value="5">5 mL</option><option value="10">10 mL</option><option value="25">25 mL</option><option value="50">50 mL</option><option value="100">100 mL</option><option value="250" selected>250 mL</option><option value="500">500 mL</option><option value="1000">1 L</option><option value="2000">2 L</option><option value="5000">5 L</option><option value="10000">10 L</option><option value="15000">15 L</option>
+            </select>
+            <select id="gaschamber-capacity-select">
+              <option value="50">50 mL</option><option value="100">100 mL</option><option value="250" selected>250 mL</option><option value="500">500 mL</option><option value="1000">1 L</option><option value="2000">2 L</option><option value="5000">5 L</option>
+            </select>
+            <select id="dropper-dose-select"><option value="1">1 mL</option></select>
+            <select id="thermometer-unit-select"><option value="both">both</option></select>
+            <button id="add-beaker" type="button"></button>
+            <button id="add-dropper" type="button"></button>
+            <button id="capacity-info" type="button"></button>
+            <button id="plus-beaker" type="button"></button>
+            <button id="plus-flask" type="button"></button>
+            <button id="plus-dropper" type="button"></button>
+            <button id="plus-thermometer" type="button"></button>
+            <button id="beaker-info-btn" type="button"></button>
+            <button id="flask-info-btn" type="button"></button>
+            <button id="thermometer-info-btn" type="button"></button>
+            <button id="dropper-flush-corner" type="button"></button>
+          </div>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- VIEW PAGE 3: SMART THERMOMETER STUDIO       -->
+        <!-- ========================================== -->
+        <div class="dock-page" id="dock-page-thermometer" hidden>
+          <!-- Navigation Back Bar -->
+          <div class="subpage-nav-bar">
+            <button class="subpage-back-button" id="thermometer-back-btn" type="button" title="Return to Measurement Equipments">
+              <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Back to Equipments</span>
+            </button>
+          </div>
+
+          <div class="subpage-header" id="thermometer-subpage-header">
+            <div class="subpage-header-left">
+              <span class="subpage-header-icon therm-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg">
+                  <path d="M14 14.76V5a2 2 0 1 0-4 0v9.76a4 4 0 1 0 4 0Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                  <path d="M12 9v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                  <circle cx="12" cy="17" r="1.6" fill="currentColor"/>
+                </svg>
+              </span>
+              <span class="section-eyebrow subpage-title-text">THERMOMETER STUDIO</span>
+            </div>
+            <div class="subpage-header-right">
+              <span class="category-count-pill badge-its90">ITS-90 CERTIFIED</span>
+            </div>
+          </div>
+
+          <!-- Section 1: Modular Probes (4 Interchangeable Metallurgy Sensor Modules) -->
+          <div class="thermo-studio-section">
+            <div class="studio-section-title">
+              <span>INTERCHANGEABLE SENSOR PROBES</span>
+              <span class="studio-section-sub">A-to-Z Metallurgy</span>
+            </div>
+            <div class="probe-module-cards-grid" role="group" aria-label="Sensor Probe Modules">
+              <!-- Mod A: Cryo -->
+              <button class="probe-card-btn" id="mod-tab-a" data-mod="mod_a" type="button">
+                <div class="probe-card-header">
+                  <span class="probe-card-name">MOD A · CRYO</span>
+                  <span class="probe-range-pill">-273°C to 0°C</span>
+                </div>
+                <div class="probe-card-body">
+                  <strong>Rhodium-Iron / Cryo Pt1000</strong>
+                  <small>316L Stainless Steel Vacuum Sheath · Kelvin Bridge</small>
+                </div>
+              </button>
+
+              <!-- Mod B: Standard Lab -->
+              <button class="probe-card-btn is-active" id="mod-tab-b" data-mod="mod_b" type="button">
+                <div class="probe-card-header">
+                  <span class="probe-card-name">MOD B · STANDARD LAB</span>
+                  <span class="probe-range-pill">0°C to 1000°C</span>
+                </div>
+                <div class="probe-card-body">
+                  <strong>Platinum RTD (Pt1000 Class 1/3B)</strong>
+                  <small>Inconel 600 / Hastelloy C-276 · 24-bit ADC ADS124S08</small>
+                </div>
+              </button>
+
+              <!-- Mod C: High-Temp Noble Metals -->
+              <button class="probe-card-btn" id="mod-tab-c" data-mod="mod_c" type="button">
+                <div class="probe-card-header">
+                  <span class="probe-card-name">MOD C · HIGH-TEMP</span>
+                  <span class="probe-range-pill">1000°C to 1800°C</span>
+                </div>
+                <div class="probe-card-body">
+                  <strong>Type B Thermocouple (Pt-Rh Alloy)</strong>
+                  <small>High-Purity Alumina (Al₂O₃) Ceramic Sheath · CJC</small>
+                </div>
+              </button>
+
+              <!-- Mod D: Ultra-High Refractory -->
+              <button class="probe-card-btn" id="mod-tab-d" data-mod="mod_d" type="button">
+                <div class="probe-card-header">
+                  <span class="probe-card-name">MOD D · REFRACTORY</span>
+                  <span class="probe-range-pill">1800°C to 3500°C+</span>
+                </div>
+                <div class="probe-card-body">
+                  <strong>Tungsten-Rhenium (W-Re) / Optical</strong>
+                  <small>Tungsten &amp; Molybdenum Sheaths · High-Speed Pyrometer</small>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Section 2: 118 Chemical Elements Phase Transition Quick Select -->
+          <div class="thermo-studio-section">
+            <div class="studio-section-title">
+              <span>118 CHEMICAL ELEMENTS PHASE TRANSITIONS</span>
+              <span class="studio-section-sub">ITS-90 Fixed Points</span>
+            </div>
+            <div class="studio-field">
+              <select class="action-dock-select" id="element-phase-select" aria-label="118 Elements Phase Transition Quick Jumps">
+                <option value="custom" selected>🔬 Custom Chemical Reading</option>
+                <optgroup label="Module A: Cryogenic (-273°C to 0°C / He, H, N, O)">
+                  <option value="-268.93">Helium (He) · BP: -268.93 °C (4.22 K)</option>
+                  <option value="-259.16">Hydrogen (H₂) · MP: -259.16 °C (13.99 K)</option>
+                  <option value="-252.87">Hydrogen (H₂) · BP: -252.87 °C (20.28 K)</option>
+                  <option value="-248.59">Neon (Ne) · MP: -248.59 °C (24.56 K)</option>
+                  <option value="-195.79">Nitrogen (N₂) · BP: -195.79 °C (77.36 K)</option>
+                  <option value="-182.96">Oxygen (O₂) · BP: -182.96 °C (90.19 K)</option>
+                  <option value="-78.5">Carbon Dioxide (CO₂) · Sublimation: -78.5 °C</option>
+                  <option value="-38.83">Mercury (Hg) · MP: -38.83 °C (ITS-90 Fixed)</option>
+                </optgroup>
+                <optgroup label="Module B: Standard Lab &amp; Metals (0°C to 1000°C / H₂O, Ga, Al, Ag)">
+                  <option value="0.0">Water (H₂O) · Freezing: 0.00 °C (ITS-90 Fixed)</option>
+                  <option value="21.5">Standard Ambient Lab Temp (SATP): 21.50 °C</option>
+                  <option value="29.76">Gallium (Ga) · MP: 29.76 °C (ITS-90 Fixed)</option>
+                  <option value="58.8">Bromine (Br₂) · BP: 58.80 °C (331.95 K)</option>
+                  <option value="100.0">Water (H₂O) · Boiling: 100.00 °C (373.15 K)</option>
+                  <option value="231.93">Tin (Sn) · MP: 231.93 °C (ITS-90 Fixed)</option>
+                  <option value="327.46">Lead (Pb) · MP: 327.46 °C (600.61 K)</option>
+                  <option value="419.53">Zinc (Zn) · MP: 419.53 °C (ITS-90 Fixed)</option>
+                  <option value="650.0">Magnesium (Mg) · MP: 650.00 °C (923.15 K)</option>
+                  <option value="660.32">Aluminum (Al) · MP: 660.32 °C (ITS-90 Fixed)</option>
+                  <option value="961.78">Silver (Ag) · MP: 961.78 °C (ITS-90 Fixed)</option>
+                </optgroup>
+                <optgroup label="Module C: High-Temp Noble Metals (1000°C to 1800°C / Au, Cu, Fe, Pt)">
+                  <option value="1064.18">Gold (Au) · MP: 1064.18 °C (ITS-90 Fixed)</option>
+                  <option value="1084.62">Copper (Cu) · MP: 1084.62 °C (ITS-90 Fixed)</option>
+                  <option value="1414.0">Silicon (Si) · MP: 1414.00 °C (1687.15 K)</option>
+                  <option value="1455.0">Nickel (Ni) · MP: 1455.00 °C (1728.15 K)</option>
+                  <option value="1538.0">Iron (Fe) · MP: 1538.00 °C (1811.15 K)</option>
+                  <option value="1668.0">Titanium (Ti) · MP: 1668.00 °C (1941.15 K)</option>
+                  <option value="1768.2">Platinum (Pt) · MP: 1768.20 °C (2041.35 K)</option>
+                </optgroup>
+                <optgroup label="Module D: Ultra-High Refractory (1800°C to 3500°C+ / Mo, Ta, Re, W, C)">
+                  <option value="1855.0">Zirconium (Zr) · MP: 1855.00 °C (2128.15 K)</option>
+                  <option value="2446.0">Iridium (Ir) · MP: 2446.00 °C (2719.15 K)</option>
+                  <option value="2623.0">Molybdenum (Mo) · MP: 2623.00 °C (2896.15 K)</option>
+                  <option value="3017.0">Tantalum (Ta) · MP: 3017.00 °C (3290.15 K)</option>
+                  <option value="3186.0">Rhenium (Re) · MP: 3186.00 °C (3459.15 K)</option>
+                  <option value="3422.0">Tungsten (W) · MP: 3422.00 °C (Refractory Max)</option>
+                  <option value="3642.0">Carbon (C) · Sublimation: 3642.00 °C (3915 K)</option>
+                </optgroup>
+              </select>
+            </div>
+          </div>
+
+          <!-- Section 3: Rapid Thermal Conditioning (Quick Heating / Cooling) -->
+          <div class="thermo-studio-section">
+            <div class="studio-section-title">
+              <span>RAPID THERMAL CONDITIONING</span>
+              <span class="studio-section-sub">Step Adjustments</span>
+            </div>
+            <div class="thermal-quick-grid">
+              <button class="thermal-action-btn cool-btn" id="thermal-cool-large-btn" type="button" title="Cool (-50°C)">❄ -50°C</button>
+              <button class="thermal-action-btn cool-btn" id="thermal-cool-btn" type="button" title="Cool (-5°C)">❄ -5°C</button>
+              <button class="thermal-action-btn heat-btn" id="thermal-heat-btn" type="button" title="Heat (+5°C)">🔥 +5°C</button>
+              <button class="thermal-action-btn heat-btn" id="thermal-heat-large-btn" type="button" title="Heat (+50°C)">🔥 +50°C</button>
+              <button class="thermal-action-btn ice-btn" id="thermal-ice-btn" type="button" title="Water Freezing Point (0°C)">🧊 0°C Freezing</button>
+              <button class="thermal-action-btn boil-btn" id="thermal-boil-btn" type="button" title="Water Boiling Point (100°C)">♨ 100°C Boiling</button>
+              <button class="thermal-action-btn reset-btn" id="thermal-reset-btn" type="button" title="Reset to Room Temperature (21.5°C SATP)">⟲ 21.5°C Reset</button>
+            </div>
+          </div>
+
+          <!-- Section 4: Primary Lab Actions for Thermometer -->
+          <div class="thermo-studio-section">
+            <div class="action-dock-buttons">
+              <button class="action-btn-primary" id="thermo-studio-toggle-tool-btn" type="button">
+                <svg viewBox="0 0 16 16" fill="currentColor" class="btn-svg"><path d="M8 2a.75.75 0 0 1 .75.75v4.5h4.5a.75.75 0 0 1 0 1.5h-4.5v4.5a.75.75 0 0 1-1.5 0v-4.5h-4.5a.75.75 0 0 1 0-1.5h4.5v-4.5A.75.75 0 0 1 8 2Z"/></svg>
+                <span id="thermo-studio-btn-label">+ Thermometer Active in Lab</span>
+              </button>
+              <button class="action-btn-secondary" id="thermo-studio-dock-btn" type="button" title="Return to Dock Storage">
+                <span>Dock Tool [Backspace]</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- VIEW PAGE 4: LAB BURNER SUB-PAGE            -->
+        <!-- ========================================== -->
+        <div class="dock-page" id="dock-page-burner" hidden>
+          <div class="subpage-nav-bar">
+            <button class="subpage-back-button" id="burner-back-btn" type="button" title="Return to Categories">
+              <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Back to Categories</span>
+            </button>
+          </div>
+
+          <div class="subpage-header" id="burner-subpage-header">
+            <div class="subpage-header-left">
+              <span class="subpage-header-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg">
+                  <path d="M12 2.5c2.2 3.2 4.5 5.6 4.5 9a4.5 4.5 0 1 1-9 0c0-2.1 1-4 2.4-5.7.2 1.4 1.1 2.4 2.1 2.7 0-2.3.4-4.2 0-6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                  <path d="M7 20.5h10M9 17.5h6M10.5 17.5v3M13.5 17.5v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <span class="section-eyebrow subpage-title-text">LAB BURNER</span>
+            </div>
+            <div class="subpage-header-right">
+              <button class="burner-bench-pill-btn" id="burner-stage-add-btn" type="button" title="Add or Focus Electric Burner on 3D Bench">1200 W · BENCH</button>
+            </div>
+          </div>
+
+          <div class="thermo-studio-section burner-control-studio" id="burner-controls-studio">
+
+            <!-- ── Tier 1: Ignition Command & Unit Scale Header ── -->
+            <div class="studio-section-title">
+              <span>FLAME &amp; POWER CONTROLS</span>
+              <div class="burner-header-controls">
+                <div class="burner-unit-switch" role="group" aria-label="Burner Temperature Scale">
+                  <button class="burner-unit-btn is-active" data-burner-unit="C" type="button" title="Centigrade (°C)">°C</button>
+                  <button class="burner-unit-btn" data-burner-unit="F" type="button" title="Fahrenheit (°F)">°F</button>
+                  <button class="burner-unit-btn" data-burner-unit="K" type="button" title="Kelvin (K)">K</button>
+                </div>
+                <span class="burner-status-pill" id="burner-live-status">STANDBY · CH₄</span>
+              </div>
+            </div>
+
+            <div class="burner-power-row">
+              <button class="burner-rocker-btn" id="burner-power-toggle" type="button" aria-pressed="false">
+                <span class="burner-led" id="burner-power-led" aria-hidden="true"></span>
+                <span id="burner-power-label">IGNITION: OFF</span>
+              </button>
+              <span class="burner-unit-tag" id="burner-selected-unit">No burner on bench</span>
+            </div>
+
+            <!-- ── Tier 2: Gas Identity & Verified Real-World Limits ── -->
+            <div class="burner-spectra-studio">
+              <div class="burner-spectra-header">
+                <span class="burner-spectra-title">CHEMISTRY LAB GASES</span>
+                <span class="burner-spectra-pill" id="burner-spectrum-badge">CH₄ · 431 nm</span>
+              </div>
+
+              <div class="burner-gas-chips" id="burner-gas-chips">
+                <button class="burner-gas-chip is-active" data-flame-id="gas:methane"   type="button" title="Natural Gas / Methane (Max 1950°C in air)">CH₄ Gas</button>
+                <button class="burner-gas-chip"           data-flame-id="gas:oxygen"    type="button" title="Oxy-Methane: Pure O₂ + CH₄ (Max 2810°C)">O₂+CH₄</button>
+                <button class="burner-gas-chip"           data-flame-id="gas:hydrogen"  type="button" title="Pure Hydrogen (Max 2045°C equilibrium)">H₂ Clean</button>
+                <button class="burner-gas-chip"           data-flame-id="gas:propane"   type="button" title="Propane LPG (Max 1967°C)">C₃H₈ LPG</button>
+                <button class="burner-gas-chip"           data-flame-id="gas:butane"    type="button" title="n-Butane (Max 1970°C)">C₄H₁₀</button>
+                <button class="burner-gas-chip"           data-flame-id="gas:acetylene" type="button" title="Acetylene in Air (Max 2500°C)">C₂H₂ Air</button>
+                <button class="burner-gas-chip"           data-flame-id="gas:co"        type="button" title="Carbon Monoxide (Max 2121°C)">CO Gas</button>
+                <button class="burner-gas-chip"           data-flame-id="gas:nitrogen"  type="button" title="Nitrogen (Inert Non-Flammable Gas)">N₂ Inert</button>
+              </div>
+
+              <input type="search" id="burner-element-search" class="burner-search-input"
+                placeholder="Search lab gas or flame element (CH4, O2, H2, C3H8, Cu, Na...)"
+                aria-label="Search chemistry lab gas or element"/>
+
+              <select class="action-dock-select burner-element-select" id="burner-element-select"
+                aria-label="Select Chemistry Lab Gas or Flame Test">
+                <option value="gas:methane">CH₄ · Natural Gas / Methane (Max 1950°C)</option>
+              </select>
+
+              <!-- Selected Gas Info Banner (untruncated 2-line wrap) -->
+              <div class="burner-spectrum-banner" id="burner-spectrum-banner">
+                <span class="burner-flame-orb" id="burner-flame-orb" aria-hidden="true"></span>
+                <div class="burner-spectrum-meta">
+                  <strong id="burner-spectrum-name">Natural Gas / Methane (CH₄)</strong>
+                  <small id="burner-spectrum-detail">Auto-ignites 537–580°C · Max air flame 1950°C (O₂: 2810°C)</small>
+                </div>
+              </div>
+
+              <!-- Hard Real-World Max Ceiling Grid (°C | °F | K) -->
+              <div class="burner-maxtemp-card" id="burner-maxtemp-card">
+                <div class="burner-maxtemp-cell">
+                  <span>MAX LIMIT °C</span>
+                  <strong id="burner-max-c" class="is-c">1950 °C</strong>
+                </div>
+                <div class="burner-maxtemp-cell is-divider">
+                  <span>MAX LIMIT °F</span>
+                  <strong id="burner-max-f" class="is-f">3542 °F</strong>
+                </div>
+                <div class="burner-maxtemp-cell">
+                  <span>MAX LIMIT K</span>
+                  <strong id="burner-max-k" class="is-k">2223 K</strong>
+                </div>
+              </div>
+
+              <!-- Auto-Ignition & Live Flame Range Strip -->
+              <div class="burner-limits-strip">
+                <div class="burner-limit-pill">
+                  <span>AUTO-IGNITE / ROLE</span>
+                  <strong id="burner-autoignite-val">537–580 °C</strong>
+                </div>
+                <div class="burner-limit-pill">
+                  <span>LIVE → MAX RANGE</span>
+                  <strong id="burner-range-val">21.5 → 1950 °C</strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- ── Tier 3: Precision Output & Flow Controls ── -->
+            <div class="burner-slider-group">
+              <div class="burner-slider-row">
+                <div class="burner-slider-label">
+                  <span>Flame Dimmer</span>
+                  <strong id="burner-intensity-val">68%</strong>
+                </div>
+                <div class="burner-dimmer-track-wrap">
+                  <div class="burner-dimmer-gradient" aria-hidden="true"></div>
+                  <input type="range" id="burner-intensity-slider" class="burner-range-input burner-dimmer-slider"
+                    min="0" max="100" step="1" value="68" aria-label="Burner Flame Dimmer"/>
+                </div>
+                <div class="burner-preset-row burner-preset-row-5">
+                  <button class="burner-preset-btn" data-intensity-preset="10"  type="button">10%</button>
+                  <button class="burner-preset-btn" data-intensity-preset="25"  type="button">25%</button>
+                  <button class="burner-preset-btn" data-intensity-preset="50"  type="button">50%</button>
+                  <button class="burner-preset-btn" data-intensity-preset="75"  type="button">75%</button>
+                  <button class="burner-preset-btn" data-intensity-preset="100" type="button">100%</button>
+                </div>
+              </div>
+
+              <div class="burner-slider-row">
+                <div class="burner-slider-label">
+                  <span>Gas Valve Flow</span>
+                  <strong id="burner-fuel-val">75%</strong>
+                </div>
+                <input type="range" id="burner-fuel-slider" class="burner-range-input"
+                  min="0" max="100" step="1" value="75" aria-label="Burner Gas Flow"/>
+              </div>
+            </div>
+
+            <div class="burner-preset-row">
+              <button class="burner-preset-btn" data-burner-preset="low"  type="button">Low 25%</button>
+              <button class="burner-preset-btn" data-burner-preset="med"  type="button">Med 65%</button>
+              <button class="burner-preset-btn" data-burner-preset="max"  type="button">Max 100%</button>
+              <button class="burner-preset-btn is-off" data-burner-preset="off" type="button">Turn Off</button>
+            </div>
+
+            <!-- ── Tier 4: Live Bench Telemetry Readout ── -->
+            <div class="burner-thermal-readout" id="burner-target-readout">
+              Tap IGNITION: ON, select a gas, or drag any Beaker/Flask onto the 3D grate to heat.
+            </div>
+          </div>
+
+          <!-- ── DIGITAL ANALYTICAL BALANCE (TARAZO) STUDIO IN BURNER SECTION ── -->
+          <div class="thermo-studio-section balance-control-studio" id="balance-controls-studio">
+            <div class="studio-section-title">
+              <span>DIGITAL BALANCE (TARAZO)</span>
+              <div class="burner-header-controls">
+                <select class="balance-cap-select" id="scale-capacity-select" aria-label="Digital Balance Capacity Model">
+                  <option value="500">500 g · 0.1 mg</option>
+                  <option value="2200" selected>2200 g · 1 mg</option>
+                  <option value="5000">5 kg · 0.01 g</option>
+                  <option value="15000">15 kg · 0.1 g</option>
+                </select>
+                <button class="burner-bench-pill-btn balance-bench-btn" id="scale-stage-add-btn" type="button" title="Add or Focus Digital Balance (Tarazo) on 3D Bench">+ ADD TARAZO</button>
+              </div>
+            </div>
+
+            <!-- Draggable & Clickable Digital Scale Bench Card -->
+            <article class="measuring-card balance-bench-card" id="card-scale" data-type="scale" tabindex="0" role="button" aria-label="Drag or click to add Digital Analytical Balance (Tarazo) to bench">
+              <div class="card-header-row">
+                <div class="card-type-icon balance-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M5 9h14M7 9v2h10V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M4 13.5l1.5-2.5h13l1.5 2.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge badge-balance" id="badge-scale">OIML CLASS II · DRAG</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Digital Balance (Tarazo)</strong>
+                <span class="card-subtitle">Drag onto Bench · Drop Any Vessel on Pan · R Rotate</span>
+              </div>
+            </article>
+
+            <!-- Backlit LCD Readout Preview -->
+            <div class="balance-lcd-panel" id="balance-lcd-panel">
+              <div class="balance-lcd-top">
+                <span class="balance-status-pill" id="balance-status-pill">STABLE</span>
+                <span class="balance-target-tag" id="balance-target-tag">No vessel on pan</span>
+              </div>
+              <div class="balance-lcd-hero">
+                <strong id="balance-hero-val">0.000</strong>
+                <span id="balance-hero-unit">g</span>
+              </div>
+              <div class="balance-lcd-sub" id="balance-tare-meta">
+                Gross 0.00 g · Tare 0.00 g · Max 2200 g (d = 0.001 g)
+              </div>
+            </div>
+
+            <!-- Tactile Balance Softkeys: Tare / Clear Tare / Unit Cycle / Hold -->
+            <div class="balance-action-row">
+              <button class="balance-key-btn is-tare" id="balance-tare-btn" type="button" title="Zero current vessel mass (TARE)">TARE (0)</button>
+              <button class="balance-key-btn" id="balance-clear-tare-btn" type="button" title="Restore Gross Weight">GROSS</button>
+              <button class="balance-key-btn" id="balance-unit-cycle-btn" type="button" title="Cycle Measurement Unit (A-Z)">UNIT ⟳</button>
+              <button class="balance-key-btn" id="balance-hold-btn" type="button" aria-pressed="false" title="Freeze / Hold Reading">HOLD</button>
+            </div>
+
+            <!-- Unit Selector (A to Z: g, kg, mg, µg, mol, mmol, molecules, N, Da, ct, oz, lb...) -->
+            <div class="balance-field-block">
+              <div class="balance-field-head">
+                <label class="gaschamber-label" for="balance-unit-select">Measurement Unit (A–Z Mass / Mol / Force)</label>
+              </div>
+              <div class="balance-unit-chips" id="balance-unit-chips">
+                <button class="burner-gas-chip is-active" data-bal-unit="g" type="button">g</button>
+                <button class="burner-gas-chip" data-bal-unit="kg" type="button">kg</button>
+                <button class="burner-gas-chip" data-bal-unit="mg" type="button">mg</button>
+                <button class="burner-gas-chip" data-bal-unit="ug" type="button">µg</button>
+                <button class="burner-gas-chip" data-bal-unit="mol" type="button">mol</button>
+                <button class="burner-gas-chip" data-bal-unit="mmol" type="button">mmol</button>
+                <button class="burner-gas-chip" data-bal-unit="molecules" type="button">N₀</button>
+                <button class="burner-gas-chip" data-bal-unit="N" type="button">N</button>
+              </div>
+              <select class="action-dock-select" id="balance-unit-select" aria-label="All Weight, Mass, Mole &amp; Force Units"></select>
+            </div>
+
+            <!-- Chemical Formula & Reagent Calculator -->
+            <div class="balance-field-block">
+              <div class="balance-field-head">
+                <label class="gaschamber-label" for="balance-substance-select">Chemical Substance / Formula (M &amp; ρ)</label>
+                <span class="balance-molar-pill" id="balance-molar-mass-pill">M = 18.015 g/mol</span>
+              </div>
+              <select class="action-dock-select" id="balance-substance-select" aria-label="Select Reagent or Element for Balance Formula"></select>
+              <div class="balance-formula-row">
+                <input type="text" id="balance-formula-input" class="balance-formula-input" value="H2O" placeholder="Custom formula: CuSO4.5H2O, Ca(OH)2, NaCl..." aria-label="Custom Chemical Formula"/>
+                <button type="button" id="balance-formula-apply-btn" class="balance-key-btn is-apply">Apply M</button>
+              </div>
+            </div>
+
+            <!-- Kam / Ziyada Calibration & Sample Mass Adjustment -->
+            <div class="balance-field-block">
+              <div class="balance-field-head">
+                <span class="gaschamber-label">Adjust Sample Weight (Kam / Ziyada)</span>
+                <span class="balance-sample-pill" id="balance-added-mass-pill">+0.00 g</span>
+              </div>
+              <div class="balance-step-row">
+                <button type="button" class="balance-step-btn is-minus" data-bal-delta="-10">-10 g</button>
+                <button type="button" class="balance-step-btn is-minus" data-bal-delta="-1">-1 g</button>
+                <button type="button" class="balance-step-btn is-plus" data-bal-delta="1">+1 g</button>
+                <button type="button" class="balance-step-btn is-plus" data-bal-delta="10">+10 g</button>
+                <button type="button" class="balance-step-btn" id="balance-zero-sample-btn" title="Clear manual calibration sample">0 g</button>
+              </div>
+              <div class="balance-formula-row">
+                <input type="number" id="balance-sample-mass-input" class="balance-formula-input" min="0" step="any" placeholder="Enter mass in g (e.g. 58.44)" aria-label="Set Sample Mass in Grams"/>
+                <button type="button" id="balance-sample-set-btn" class="balance-key-btn is-apply">Set (g)</button>
+              </div>
+            </div>
+
+            <!-- All-Quantity Live Telemetry & Formula Substitution -->
+            <div class="balance-telemetry-card" id="balance-telemetry-card">
+              <div class="balance-metrics-grid">
+                <div><span>Grams (g)</span><strong id="bal-val-g">0.000 g</strong></div>
+                <div><span>Kilograms (kg)</span><strong id="bal-val-kg">0.00000 kg</strong></div>
+                <div><span>Milligrams (mg)</span><strong id="bal-val-mg">0.00 mg</strong></div>
+                <div><span>Micrograms (µg)</span><strong id="bal-val-ug">0 µg</strong></div>
+                <div><span>Moles (n = m/M)</span><strong id="bal-val-mol">0.0000 mol</strong></div>
+                <div><span>Millimoles (mmol)</span><strong id="bal-val-mmol">0.00 mmol</strong></div>
+                <div><span>Particles (N = n·Nₐ)</span><strong id="bal-val-molecules">0</strong></div>
+                <div><span>Weight (W = m·g)</span><strong id="bal-val-force">0.000 N</strong></div>
+                <div><span>Molarity (C = n/V)</span><strong id="bal-val-molarity">—</strong></div>
+                <div><span>Imperial (oz / lb)</span><strong id="bal-val-imperial">0.000 oz</strong></div>
+              </div>
+              <div class="balance-formula-equations">
+                <code id="bal-formula-line-1">n = m/M = 0.00 g / 18.02 = 0.0000 mol</code>
+                <code id="bal-formula-line-2">W = m·g = 0.0000 N · N = 0</code>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-divider"></div>
+
+        <!-- Clean Stage Inventory in Control Room (NO Recycle Bin button!) -->
+        <section class="inventory-section" aria-labelledby="inventory-heading">
+          <div class="inventory-title-row">
+            <span class="section-eyebrow" id="inventory-heading">STAGE INVENTORY</span>
+            <span class="count-badge" id="active-count">0</span>
+          </div>
+          <p class="inventory-caption" id="inventory-caption">No glassware on bench.</p>
+          <div class="inventory-list" id="inventory-list" aria-live="polite"></div>
+        </section>
+      </div>
+
+      <!-- Draggable Mouse Resizer Handle (Width expansion / resizing like VS Code & Figma) -->
+      <div class="panel-resize-handle" id="panel-resize-handle" title="Drag to resize panel width · Double-click to reset" role="separator" aria-orientation="vertical"></div>
+    </aside>
+
+    <!-- In-Lab Floating Recycle Drawer (Bottom-Left bench corner, clear of Right Control Room) -->
+    <section class="lab-recycle-drawer" id="recycle-drawer" hidden aria-labelledby="recycle-heading">
+      <div class="drawer-header">
+        <div>
+          <span class="section-eyebrow">REMOVED GLASSWARE</span>
+          <h2 id="recycle-heading">Recycle Bin</h2>
+        </div>
+        <button class="icon-button" id="recycle-close" type="button" aria-label="Close bin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+      <p class="drawer-caption">Restore glassware to the 3D bench or delete permanently.</p>
+      <div class="recycle-list" id="recycle-list"></div>
+      <button class="empty-bin-button" id="empty-bin" type="button" disabled>Empty Recycle Bin</button>
+    </section>
+
+    <button class="panel-reopen is-right" id="panel-reopen" type="button" aria-label="Open lab dock" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <span>Dock</span>
+    </button>
+  </main>`;
