@@ -5,4 +5,5 @@ dist
 coverage
 .vercel
 *.log
+*.tsbuildinfo
 .DS_Store
