@@ -417,6 +417,9 @@ let isShiftKeyDown = false;
 let isMouseRotatingId = null;
 let currentRotVelocity = 0;
 let lastRotatedTargetId = null;
+let rotateTurnQueue = 0; // radians queued by rotate-button clicks, eased through in the render loop
+let rotateTurnTargetId = null;
+let lastRotShadowMs = 0; // throttles shadow-map refreshes while rotating
 
 function formatVolume(val, includeDropDetail = true) {
   const raw = Number(val);
@@ -2876,6 +2879,17 @@ function create3DBurnerGroup(preset, id) {
   spiderGrateGroup.add(adaptiveCradleRing);
   machine.add(spiderGrateGroup);
 
+  // Real wire-gauze disc: the vessel rests ON this, not on bare bars. It grows with the
+  // mounted vessel (scaled in syncBurner3DVisuals) so heat spreads across the whole base,
+  // exactly like a tripod + gauze in a real lab. Top of the disc is the seating plane.
+  const gauzeDisc = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.43, 0.43, 0.014, 48),
+    new THREE.MeshStandardMaterial({ color: 0x2f333a, metalness: 0.75, roughness: 0.45 })
+  );
+  gauzeDisc.position.set(0, 1.724, burnerDeckCenterZ);
+  gauzeDisc.receiveShadow = true;
+  machine.add(gauzeDisc);
+
   // 4. Full-Width Tilted Glass Widescreen OLED Touchscreen (Spans entire front where cavity used to be!)
   const frontBezel = new THREE.Group();
   frontBezel.position.set(0.0, 0.80, 0.405);
@@ -3140,7 +3154,7 @@ function create3DBurnerGroup(preset, id) {
 
   group.userData.burnerRefs = {
     modelScale,
-    crownWorldY: 1.735 * modelScale,
+    crownWorldY: 1.731 * modelScale,
     powerRocker,
     powerLedMat,
     dimmerControl,
@@ -3148,6 +3162,7 @@ function create3DBurnerGroup(preset, id) {
     topGlowRingMat,
     spiderArms,
     adaptiveCradleRing,
+    gauzeDisc,
     currentSupportScale: 1.0,
     oledCanvas,
     oledCtx,
@@ -3196,6 +3211,9 @@ function syncBurner3DVisuals(burnerItem, timeSec = 0) {
     const sScale = refs.currentSupportScale;
     if (refs.adaptiveCradleRing) {
       refs.adaptiveCradleRing.scale.set(sScale, sScale, 1);
+    }
+    if (refs.gauzeDisc) {
+      refs.gauzeDisc.scale.set(sScale, 1, sScale);
     }
     if (refs.spiderArms) {
       for (let i = 0; i < refs.spiderArms.length; i++) {
@@ -3259,8 +3277,17 @@ function syncBurner3DVisuals(burnerItem, timeSec = 0) {
     lastLiveTexUploadMs = nowMs;
   }
 
-  // Expand flame spread proportionally for wide 10L-15L vessels while preserving cone proportions (3 batched InstancedMeshes!)
-  const flameSpread = 1 + Math.min(1.4, (sScale - 1) * 0.42);
+  // Spread the flame ring out to the mounted vessel's own radius so the flames wrap
+  // the base and lick up its sides (like a real tripod + gauze setup), instead of
+  // staying as a small central cluster. Gas chambers get their wider steel flange
+  // radius so flames wrap outside the flange instead of dying inside it. Without a
+  // vessel, keep the old support-based spread.
+  const vesselRadiusWorld = vessel ? vessel.radiusWorld * (vessel.type === "gaschamber" ? 1.12 : 1) : 0;
+  const flameSpread = vesselRadiusWorld > 0
+    ? Math.max(1, Math.min(2.6, vesselRadiusWorld / (0.34 * refs.modelScale)))
+    : 1 + Math.min(1.4, (sScale - 1) * 0.42);
+  // Outward lean grows with the ring: wide vessels get flames that splay out around the base.
+  const flameLeanK = vesselRadiusWorld > 0 ? 1 + Math.min(1.6, (flameSpread - 1) * 1.6) : 1;
   refs.flameRig.scale.set(flameSpread, 1.0, flameSpread);
   refs.flameRig.visible = isLit;
   if (isLit) {
@@ -3270,13 +3297,15 @@ function syncBurner3DVisuals(burnerItem, timeSec = 0) {
     const widthCore = 0.56 + airRatio * 0.16;
     for (let i = 0; i < refs.flameTongues.length; i++) {
       const t = refs.flameTongues[i];
-      const targetH = (0.38 + intensity * 1.22) * t.baseScale;
+      // Higher floor: even at LOW the flame tips must clear the vessel base instead of
+      // dying underneath it. MAX height stays about the same as before.
+      const targetH = (0.62 + intensity * 1.05) * t.baseScale;
       const flicker = prefersReducedMotion
         ? 1
         : 1 + Math.sin(timeSec * 16 + t.phase) * 0.065 + Math.sin(timeSec * 25 + t.phase * 1.6) * 0.03;
       const h = targetH * flicker;
-      const rx = prefersReducedMotion ? t.leanX : t.leanX + Math.sin(timeSec * 12 + t.phase) * 0.022;
-      const rz = prefersReducedMotion ? t.leanZ : t.leanZ + Math.sin(timeSec * 14 + t.phase * 1.4) * 0.022;
+      const rx = prefersReducedMotion ? t.leanX * flameLeanK : t.leanX * flameLeanK + Math.sin(timeSec * 12 + t.phase) * 0.022;
+      const rz = prefersReducedMotion ? t.leanZ * flameLeanK : t.leanZ * flameLeanK + Math.sin(timeSec * 14 + t.phase * 1.4) * 0.022;
 
       _flameDummy.position.set(t.px, 0.01, t.pz);
       _flameDummy.rotation.set(rx, 0, rz);
@@ -3683,9 +3712,12 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   const isNecked = isFlask || isRoundFlask;
   const isTube = preset?.type === "testtube";
 
-  // Anchor directly on upper collar / neck wall of each vessel (below lip, above mL graduations)
+  // Anchor directly on upper collar / neck wall of each vessel (below lip, above mL graduations).
+  // Gas chambers are different: the steel top manifold (0.80h-0.88h) would swallow a badge
+  // at 0.865h, so anchor the badge on the clear glass wall at mid-height instead.
+  const isGasChamber = preset?.type === "gaschamber";
   const collarRadius = isNecked ? Math.max(0.06, (assets.neckRadius || r * 0.42) * 1.04) : r;
-  const yCollar = isRoundFlask ? h * 0.855 : (isFlask ? h * 0.835 : h * 0.865);
+  const yCollar = isGasChamber ? h * 0.55 : (isRoundFlask ? h * 0.855 : (isFlask ? h * 0.835 : h * 0.865));
 
   let badgeW = isNecked || isTube
     ? Math.max(0.28, Math.min(0.68, Math.max(collarRadius * 1.95, h * 0.24)))
@@ -3888,7 +3920,8 @@ function create3DGasChamberGroup(preset, id) {
     darkMetalMat
   );
   gaugeDial.rotation.x = Math.PI / 2;
-  gaugeDial.position.set(r * 0.52, bodyTopY + topCapH * 0.65, r * 0.48);
+  // Mounted proud of the steel cap face so the dial is visible instead of embedded in the cap
+  gaugeDial.position.set(0, bodyTopY + topCapH * 0.5, r * 1.04);
   group.add(gaugeDial);
 
   // 4. Dual Internal Tungsten Ionization Electrodes (Cathode & Anode)
@@ -3961,7 +3994,7 @@ function create3DGasChamberGroup(preset, id) {
 
   // 6. Instanced Free-Electron (e-) & Excited Molecule Particle Swarm
   const particleCount = 24;
-  const electronGeo = new THREE.SphereGeometry(Math.max(0.010, r * 0.055), 8, 8);
+  const electronGeo = new THREE.SphereGeometry(Math.max(0.012, r * 0.075), 8, 8);
   const electronMat = new THREE.MeshBasicMaterial({
     color: 0x7dd3fc,
     transparent: true,
@@ -4088,7 +4121,7 @@ function syncGasChamberVisuals(item, timeSec = 0) {
     refs.gasGlowMat.color.set(isPlasma ? tel.spec.coreHex : tel.spec.innerHex);
     refs.gasGlowMat.opacity = isPlasma
       ? 0.28 + Math.min(0.32, tel.ionizationPct / 160)
-      : Math.min(0.24, 0.07 + tel.pressureAtm * 0.03);
+      : Math.min(0.30, 0.13 + tel.pressureAtm * 0.04);
   }
 
   // Animate free-electron (e-) & kinetic molecule swarm
@@ -4143,19 +4176,65 @@ function getSelectedOrPrimaryGasChamber() {
 function populateGasChamberSpeciesSelect(selectedId = defaultGasChamberSettings.specId) {
   const sel = $("#gaschamber-species-select");
   if (!sel) return;
+  // Short labels on purpose: the full "B.P. · IE₁" text was clipped off at the right
+  // edge of the select box. Boiling point + ionization energy stay visible in the
+  // live telemetry card below the selector.
   const gasOpts = GAS_CHAMBER_GASES.map(g => {
-    const bpTxt = formatBurnerTemp(g.boilingC, burnerTempUnit, 0, true);
-    return `<option value="${g.id}"${g.id === selectedId ? " selected" : ""}>${g.symbol} · ${g.name} (B.P. ${bpTxt} · IE₁ ${g.ionizationEv.toFixed(1)} eV)</option>`;
+    return `<option value="${g.id}"${g.id === selectedId ? " selected" : ""}>${g.symbol} · ${g.name}</option>`;
   }).join("");
   const elOpts = GAS_CHAMBER_ELEMENTS.map(el => {
-    const bpTxt = formatBurnerTemp(el.boilingC, burnerTempUnit, 0, true);
-    return `<option value="${el.id}"${el.id === selectedId ? " selected" : ""}>${el.z}. ${el.name} (B.P. ${bpTxt} · IE₁ ${el.ionizationEv.toFixed(1)} eV)</option>`;
+    return `<option value="${el.id}"${el.id === selectedId ? " selected" : ""}>${el.z}. ${el.name}</option>`;
   }).join("");
   sel.innerHTML = `<optgroup label="Laboratory Gases (${GAS_CHAMBER_GASES.length})">${gasOpts}</optgroup><optgroup label="Periodic Elements (Z=1..118)">${elOpts}</optgroup>`;
   sel.value = selectedId;
 }
 
 let lastGasChamberUiSig = "";
+let lastGcTempC = null; // previous chamber temperature, for the heating/cooling electron behaviour line
+
+// Discharge (glow) colour of each lab gas, from standard discharge-tube colours.
+// Elements fall back to a generic line; the 3D glow itself always uses the spec's own hex.
+const GAS_CHAMBER_GLOW_COLOUR_NAMES = {
+  "gas:nitrogen": "Colourless — violet-blue glow when ionised",
+  "gas:oxygen": "Pale blue-violet glow",
+  "gas:hydrogen": "Blue-violet glow",
+  "gas:helium": "Pink-orange glow",
+  "gas:neon": "Red-orange glow",
+  "gas:argon": "Violet glow",
+  "gas:krypton": "Lavender-white glow",
+  "gas:xenon": "Blue glow",
+  "gas:co2": "Pale blue-white glow",
+  "gas:carbon-dioxide": "Pale blue-white glow",
+  "gas:co": "Pale blue glow",
+  "gas:carbon-monoxide": "Pale blue glow",
+  "gas:methane": "Pale blue glow",
+  "gas:propane": "Blue glow",
+  "gas:butane": "Blue glow",
+  "gas:acetylene": "Bright blue-white glow",
+  "gas:oxyacetylene": "Bright blue-white glow",
+  "gas:ammonia": "Pale violet glow",
+  "gas:nitrous": "Blue glow",
+  "gas:nitrous-oxide": "Blue glow",
+  "gas:cyanogen": "Violet glow"
+};
+
+function getGasChamberGlowColourName(spec) {
+  if (!spec) return "—";
+  return GAS_CHAMBER_GLOW_COLOUR_NAMES[spec.id] || "Spectral glow when ionised";
+}
+
+// Plain-words electron behaviour: heating speeds electrons up (more escape, glow rises),
+// cooling slows them back down. Matches the thermionic-emission physics in the model.
+function getGasChamberElectronBehaviour(tel, prevTempC, hvOn) {
+  if (!tel) return "—";
+  if (tel.phase === "PLASMA") return "Plasma — electrons free, gas glowing bright";
+  if (hvOn) return "Ionizer ON — cathode emitting electrons";
+  if (prevTempC != null && tel.tempC - prevTempC > 0.02) return "Heating — electrons speeding up, more escaping";
+  if (prevTempC != null && prevTempC - tel.tempC > 0.02) return "Cooling — electrons slowing down, settling back";
+  if (tel.tempC > 320) return "Hot — electrons excited, near escape";
+  if (tel.ionizationPct >= 1.5) return "Excited — electrons escaping, glow rising";
+  return "Calm — electrons slow, near rest";
+}
 
 function syncGasChamberControlRoomUI(force = false) {
   const dock = $("#gaschamber-control-dock");
@@ -4225,6 +4304,15 @@ function syncGasChamberControlRoomUI(force = false) {
   if (spdEl) spdEl.textContent = `${Math.round(tel.rmsSpeedMs)} m/s`;
   const lamEl = $("#gc-live-lambda");
   if (lamEl) lamEl.textContent = tel.spec.wavelengthNm;
+  const colourTextEl = $("#gc-live-colour-text");
+  if (colourTextEl) colourTextEl.textContent = getGasChamberGlowColourName(tel.spec);
+  const colourDotEl = $("#gc-live-colour-dot");
+  if (colourDotEl) colourDotEl.style.background = tel.spec.innerHex;
+  const behEl = $("#gc-live-behaviour");
+  if (behEl) {
+    behEl.textContent = getGasChamberElectronBehaviour(tel, lastGcTempC, !!gs.hvIonizerOn);
+    lastGcTempC = tel.tempC;
+  }
 }
 
 function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
@@ -5148,6 +5236,7 @@ let isPlacementActive = false;
 // Three.js instances
 let renderer, scene, camera, controls;
 let raycaster, mouseCoords;
+const _benchPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // bench-top plane for pointer aim assist
 let animFrameId;
 const prefersReducedMotion = typeof window !== "undefined"
   ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -5673,6 +5762,12 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
 
   const selectedItem = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
 
+  // Keep the dock in step with the 3D selection: clicking a gas chamber in the scene
+  // must reveal its gas controls, just like clicking its card does.
+  if (selectedItem && selectedItem.type) {
+    setApparatusType(selectedItem.type, false);
+  }
+
   if (selectedApparatusId && focus) {
     focusCameraOnApparatus(selectedItem);
   }
@@ -5706,7 +5801,10 @@ function focusCameraOnApparatus(record) {
   const offset = camera.position.clone().sub(controls.target);
   const hW = record.preset.heightMm * SCALE_FACTOR;
   const rW = (record.preset.diameterMm / 2) * SCALE_FACTOR;
-  const targetPt = new THREE.Vector3(record.position.x, hW * 0.45, record.position.z);
+  // Aim at the middle of the vessel where it actually stands: a chamber on a burner
+  // starts at crown height, not at the bench, or its top leaves the frame.
+  const baseY = getVesselBaseY(record);
+  const targetPt = new THREE.Vector3(record.position.x, baseY + hW * 0.45, record.position.z);
 
   // Proportional focus distance for micro vs macro glassware (Ultra Close-up view)
   const targetDist = Math.max(0.65, rW * 4.2 + hW * 2.2);
@@ -5765,7 +5863,7 @@ function autoFrameScene({ animate = true } = {}) {
     maxX = Math.max(maxX, it.position.x + it.radiusWorld);
     minZ = Math.min(minZ, it.position.z - it.radiusWorld);
     maxZ = Math.max(maxZ, it.position.z + it.radiusWorld);
-    maxH = Math.max(maxH, it.preset.heightMm * SCALE_FACTOR);
+    maxH = Math.max(maxH, (it.baseY || 0) + it.preset.heightMm * SCALE_FACTOR);
   }
 
   const center = new THREE.Vector3((minX + maxX) / 2, Math.max(0.35, maxH * 0.28), (minZ + maxZ) / 2);
@@ -8342,9 +8440,23 @@ function updatePointerInteractions(evt) {
         item.position.z = collisionResult.z;
         markShadowMapDirty();
 
-        // Check whether a dragged Beaker/Flask enters or leaves a free Electric Burner grate
+        // Check whether a dragged Beaker/Flask enters or leaves a free Electric Burner grate.
+        // Dragging follows pointer deltas, so the vessel centre keeps the grab offset and can
+        // land just off the grate even when the pointer is right on it. Aim assist: if the
+        // pointer itself is over a free grate (and the vessel is close by), snap to that
+        // burner — drop-end centres the vessel on it, so the user gets the seat they aimed at.
         if (isVessel) {
-          const hoveredBurner = findAvailableBurnerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
+          let hoveredBurner = findAvailableBurnerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
+          if (!hoveredBurner) {
+            const aimPt = raycastPlaneIntersection(evt, _benchPlane);
+            if (aimPt) {
+              const aimBurner = findAvailableBurnerAt(aimPt.x, aimPt.z, item.id, item.radiusWorld);
+              if (aimBurner) {
+                const centreDist = Math.hypot(item.position.x - aimBurner.position.x, item.position.z - aimBurner.position.z);
+                if (centreDist <= aimBurner.radiusWorld + item.radiusWorld) hoveredBurner = aimBurner;
+              }
+            }
+          }
           if (hoveredBurner && hoveredBurner.burnerState) {
             item.mountedOnBurnerId = hoveredBurner.id;
             item.baseY = hoveredBurner.burnerState.crownWorldY;
@@ -9043,7 +9155,7 @@ function bindEventListeners() {
     }
     syncGasChamberControlRoomUI(true);
     const sp = getGasChamberSpecById(specId);
-    showToast(`Gas Chamber loaded: ${sp.name} (${sp.symbol}) · IE₁ ${sp.ionizationEnergyEv.toFixed(2)} eV`);
+    showToast(`Gas Chamber loaded: ${sp.name} (${sp.symbol}) · IE₁ ${sp.ionizationEv.toFixed(2)} eV`);
   });
 
   on($("#gaschamber-fill-select"), "change", evt => {
@@ -9549,18 +9661,29 @@ function bindEventListeners() {
   on(window, "keydown", evt => {
     const activeEl = document.activeElement;
     const isInputActive = ["INPUT", "SELECT", "TEXTAREA"].includes(activeEl?.tagName);
+
+    // 'R' / 'r' hotkey: Rotate selected apparatus in-place.
+    // Handled before the input-focus guard so R still works right after using a
+    // dock select (capacity / gas species). Text fields keep typing R normally.
+    if (evt.key === "r" || evt.key === "R" || evt.code === "KeyR") {
+      if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) return;
+      evt.preventDefault();
+      if (!isRKeyDown && !selectedApparatusId && !isPipetteToolActive && !isThermometerToolActive) {
+        if (lastRotatedTargetId && activeApparatusMap.has(lastRotatedTargetId)) {
+          selectApparatus(lastRotatedTargetId, { focus: false, render: false });
+        } else {
+          showToast("Select an apparatus first, then hold R to rotate");
+        }
+      }
+      isRKeyDown = true;
+      isShiftKeyDown = evt.shiftKey;
+      return;
+    }
+
     if (isInputActive) return;
 
     if (evt.key === "Shift") {
       isShiftKeyDown = true;
-      return;
-    }
-
-    // 'R' / 'r' hotkey: Rotate selected apparatus in-place
-    if (evt.key === "r" || evt.key === "R" || evt.code === "KeyR") {
-      evt.preventDefault();
-      isRKeyDown = true;
-      isShiftKeyDown = evt.shiftKey;
       return;
     }
 
@@ -9735,11 +9858,10 @@ function bindEventListeners() {
       article.closest("#inventory-list")?.querySelectorAll(".inventory-item").forEach(el => {
         el.classList.toggle("is-selected", el.dataset.id === selectedApparatusId);
       });
-      const item = activeApparatusMap.get(id);
-      if (item && item.group) {
-        item.group.rotation.y += Math.PI / 4; // Turn 45 degrees
-        markShadowMapDirty();
-      }
+      // Queue a smooth 45-degree turn instead of snapping: the render loop eases
+      // through it at the same speed as holding R, so clicks feel smooth too.
+      rotateTurnTargetId = id;
+      rotateTurnQueue += Math.PI / 4;
     }
     if (action === "info") {
       selectApparatus(id, { focus: false, render: false });
@@ -10286,9 +10408,32 @@ function renderLoop() {
       const item = activeApparatusMap.get(lastRotatedTargetId);
       if (item && item.group) item.group.rotation.y += rotStep;
     }
-    markShadowMapDirty();
+    // Shadow maps are expensive: refresh at most every 90 ms while turning, not every frame.
+    const nowRotMs = performance.now();
+    if (nowRotMs - lastRotShadowMs > 90) {
+      markShadowMapDirty();
+      lastRotShadowMs = nowRotMs;
+    }
   } else {
     currentRotVelocity = 0;
+  }
+
+  // Smoothly consume rotate-button turns queued by clicks (45 degrees each).
+  if (rotateTurnQueue !== 0 && rotateTurnTargetId) {
+    const turnStep = Math.max(-2.15 * dt, Math.min(2.15 * dt, rotateTurnQueue));
+    const turnItem = activeApparatusMap.get(rotateTurnTargetId);
+    if (turnItem && turnItem.group) {
+      turnItem.group.rotation.y += turnStep;
+      rotateTurnQueue -= turnStep;
+      if (Math.abs(rotateTurnQueue) < 0.0005) rotateTurnQueue = 0;
+      const nowTurnMs = performance.now();
+      if (nowTurnMs - lastRotShadowMs > 90) {
+        markShadowMapDirty();
+        lastRotShadowMs = nowTurnMs;
+      }
+    } else {
+      rotateTurnQueue = 0;
+    }
   }
 
   updateDroplets();
