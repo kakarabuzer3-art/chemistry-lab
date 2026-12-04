@@ -506,7 +506,7 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="action-dock-field">
                   <label class="action-dock-label" for="gaschamber-species-select">Gas / Element Inside Chamber:</label>
                   <select class="action-dock-select" id="gaschamber-species-select" aria-label="Gas or Element inside Gas Chamber">
-                    <option value="gas:nitrogen">N₂ · Nitrogen (B.P. -195.8 °C · IE₁ 15.58 eV)</option>
+                    <option value="gas:nitrogen">N₂ · Nitrogen</option>
                   </select>
                 </div>
                 <div class="gaschamber-row-split">
@@ -540,6 +540,8 @@ export const legacyMarkup = `<main class="app-shell">
                     <div><span>Emitted e⁻</span><strong id="gc-live-electrons">0 e⁻ (0.00%)</strong></div>
                     <div><span>RMS Speed</span><strong id="gc-live-speed">512 m/s</strong></div>
                     <div><span>λ Spectrum</span><strong id="gc-live-lambda">Inert Purge</strong></div>
+                    <div class="gc-live-wide"><span>Gas Colour</span><strong id="gc-live-colour"><span class="gc-colour-dot" id="gc-live-colour-dot"></span><span id="gc-live-colour-text">Colourless</span></strong></div>
+                    <div class="gc-live-wide"><span>Electrons</span><strong id="gc-live-behaviour">Calm — electrons slow, near rest</strong></div>
                   </div>
                 </div>
               </div>
