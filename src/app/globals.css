@@ -2891,6 +2891,13 @@ body.is-resizing-panel * {
   gap: 6px;
   display: flex;
   overflow-y: auto;
+  /* Bounded own scroll (v2.5): without a max-height the list grows past the
+     dock and its Rotate buttons fall below the fold, unreachable by any dock
+     scroll (live-tested twice). 5 items ≈ 284 px, so 320 px shows them all
+     and the list scrolls internally beyond that. */
+  max-height: min(320px, 34vh);
+  min-height: 0;
+  overscroll-behavior: contain;
 }
 
 .empty-inventory {
@@ -4488,3 +4495,206 @@ body.is-resizing-panel * {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* ── TIME MACHINE (v2.6): top-left lab-time dial ── */
+.time-machine {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 40;
+  width: 198px;
+  background: rgba(13, 14, 19, 0.9);
+  border: 1px solid rgba(252, 211, 77, 0.35);
+  border-radius: 14px;
+  padding: 9px 11px 10px;
+  color: #f8fafc;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  font-family: inherit;
+}
+.time-machine[data-zone="slow"] { border-color: rgba(56, 189, 248, 0.55); }
+.time-machine[data-zone="real"] { border-color: rgba(52, 211, 153, 0.55); }
+.time-machine[data-zone="fast"] { border-color: rgba(251, 191, 36, 0.6); }
+.time-machine[data-zone="warp"] { border-color: rgba(248, 113, 113, 0.65); }
+.time-machine[data-zone="paused"] { border-color: rgba(148, 163, 184, 0.6); }
+.tm-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.tm-eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  font-weight: 800;
+  color: #fcd34d;
+}
+.tm-collapse {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #e2e8f0;
+  border-radius: 6px;
+  width: 20px;
+  height: 20px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.tm-dial {
+  position: relative;
+  width: 118px;
+  height: 118px;
+  margin: 2px auto 6px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #1e293b 0%, #0b0d12 68%);
+  border: 2px solid rgba(252, 211, 77, 0.5);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.tm-dial:active { cursor: grabbing; }
+.tm-tick {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #475569;
+  transform: rotate(var(--a)) translateY(-50px);
+}
+.tm-needle {
+  position: absolute;
+  left: 50%;
+  bottom: 50%;
+  width: 3px;
+  height: 44px;
+  margin-left: -1.5px;
+  background: #fcd34d;
+  border-radius: 2px;
+  transform-origin: 50% 100%;
+  transform: rotate(-33.75deg);
+  box-shadow: 0 0 8px rgba(252, 211, 77, 0.6);
+  pointer-events: none;
+}
+.tm-centre {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58px;
+  height: 58px;
+  margin: -29px 0 0 -29px;
+  border-radius: 50%;
+  background: #111827;
+  border: 1.5px solid rgba(252, 211, 77, 0.6);
+  color: #ffffff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.tm-speed {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1;
+}
+.tm-centre-sub {
+  font-size: 7px;
+  letter-spacing: 0.12em;
+  color: #fcd34d;
+  font-weight: 700;
+  margin-top: 2px;
+}
+.tm-clock {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #e2e8f0;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.tm-dot { color: #64748b; }
+.tm-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+  margin-bottom: 6px;
+}
+.tm-preset {
+  min-width: 30px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tm-preset:hover { border-color: rgba(252, 211, 77, 0.6); }
+.tm-preset.is-active {
+  background: rgba(252, 211, 77, 0.22);
+  border-color: #fcd34d;
+  color: #fde68a;
+}
+.tm-hint {
+  font-size: 10px;
+  line-height: 1.45;
+  color: #cbd5e1;
+  margin: 0;
+  text-align: center;
+}
+.tm-chip {
+  width: 100%;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid rgba(252, 211, 77, 0.5);
+  background: rgba(252, 211, 77, 0.14);
+  color: #fde68a;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.time-machine.is-collapsed .tm-head,
+.time-machine.is-collapsed .tm-body { display: none; }
+
+/* ── TIME MACHINE CONTROLS (v2.6.1): Start/Stop + Reset clock ── */
+.tm-controls {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.tm-start {
+  flex: 1;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.tm-start.is-stopped {
+  border-color: rgba(52, 211, 153, 0.6);
+  background: rgba(52, 211, 153, 0.16);
+  color: #a7f3d0;
+}
+.tm-reset {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tm-reset:hover { border-color: rgba(252, 211, 77, 0.6); }
