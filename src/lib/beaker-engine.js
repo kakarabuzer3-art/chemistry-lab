@@ -19,6 +19,7 @@ import {
   BALANCE_SUBSTANCES,
   getBalanceSubstanceById,
   getBalanceUnitDef,
+  getVesselEmptyMassG,
   parseChemicalFormula,
   computeBalanceTelemetry
 } from "./analytical-balance-data";
@@ -157,10 +158,19 @@ const BURNER_PRESETS = Object.freeze([
 const BURNER_THERMAL_MODEL = Object.freeze({
   ambientC: 21.5,
   waterCp: 4.18,
+  glassCp: 0.84,
+  steelCp: 0.50,
   minEfficiency: 0.28,
   maxEfficiency: 0.48,
-  heatLossWPerC: 2.0,
-  boilingPointC: 100.0
+  // Small-vessel heat loss (convection + radiation). 2.0 W/°C was far too high: it
+  // capped every vessel at ~160-310 °C no matter the flame, so 750 °C+ was unreachable
+  // even though the flame is 1950 °C. 0.35 W/°C lets the dimmer genuinely set the
+  // equilibrium temperature (heat in = heat out).
+  heatLossWPerC: 0.35,
+  boilingPointC: 100.0,
+  // Latent heat of vaporisation of water: energy that boils liquid away instead of
+  // heating it further, so mass on the balance really falls while boiling.
+  latentHeatJperG: 2260
 });
 
 const SCALE_FACTOR = 0.012; // 1 mm = 0.012 Three.js units
@@ -2613,18 +2623,16 @@ function renderBurnerOledCanvas(canvas, ctx, burnerItem, spec, vessel, powerW) {
   ctx.textAlign = "center";
   ctx.fillStyle = "#cbd5e1";
   ctx.font = "800 23px ui-monospace, monospace";
-  const gaugeLabel = vesselTempC != null
-    ? `VESSEL TEMP (${burnerTempUnit === "K" ? "KELVIN" : `°${burnerTempUnit}`})`
-    : (isInert ? "INERT GAS (NO FLAME)" : `FLAME HEAT (${burnerTempUnit === "K" ? "KELVIN" : `°${burnerTempUnit}`})`);
+  // The burner shows its OWN set heat, never the vessel's temperature. The vessel's
+  // temperature lives on the vessel's own badge and in the COUPLED VESSEL bar below.
+  const gaugeLabel = isInert ? "INERT GAS (NO FLAME)" : `FLAME HEAT (${burnerTempUnit === "K" ? "KELVIN" : `°${burnerTempUnit}`})`;
   ctx.fillText(gaugeLabel, cx, cy - 82);
 
-  const liveTempC = vesselTempC != null
-    ? vesselTempC
-    : (isLit ? computeBurnerFlameTempC(burnerItem) : BURNER_THERMAL_MODEL.ambientC);
+  const liveTempC = isLit ? computeBurnerFlameTempC(burnerItem) : BURNER_THERMAL_MODEL.ambientC;
 
-  const mainTempVal = vesselTempC != null
-    ? formatBurnerTemp(liveTempC, burnerTempUnit, 1, true)
-    : (isLit ? formatBurnerTemp(liveTempC, burnerTempUnit, 0, true) : formatBurnerTemp(BURNER_THERMAL_MODEL.ambientC, burnerTempUnit, 1, true));
+  const mainTempVal = isLit
+    ? formatBurnerTemp(liveTempC, burnerTempUnit, 0, true)
+    : formatBurnerTemp(BURNER_THERMAL_MODEL.ambientC, burnerTempUnit, 1, true);
 
   ctx.fillStyle = "#ffffff";
   ctx.font = mainTempVal.length > 7 ? "900 72px ui-monospace, monospace" : "900 86px ui-monospace, monospace";
@@ -2649,7 +2657,7 @@ function renderBurnerOledCanvas(canvas, ctx, burnerItem, spec, vessel, powerW) {
   ctx.textAlign = "left";
   ctx.fillStyle = "#93c5fd";
   ctx.font = "850 24px ui-monospace, monospace";
-  ctx.fillText("COUPLED VESSEL", 164, 598);
+  ctx.fillText(vesselTempC != null ? `COUPLED VESSEL · ${formatBurnerTemp(vesselTempC, burnerTempUnit, 1, true)}` : "COUPLED VESSEL", 164, 598);
 
   if (vessel) {
     ctx.fillStyle = "#ffffff";
@@ -3252,12 +3260,10 @@ function syncBurner3DVisuals(burnerItem, timeSec = 0) {
   }
 
   // Instant redraw on control/spec/vessel change; pace continuous temp uploads (>= 480 ms & >= 60 ms globally)
-  const vesselTempC = vessel?.type === "gaschamber"
-    ? (vessel.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
-    : (vessel?.liquid ? (vessel.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC) : null);
-  const displayTempKey = vesselTempC != null
-    ? (Math.abs(vesselTempC) >= 100 ? String(Math.round(vesselTempC)) : (Math.round(vesselTempC * 2) / 2).toFixed(1))
-    : "none";
+  // Repaint when the SET heat changes, not when the vessel warms: the OLED shows the
+  // burner's own flame temperature.
+  const flameTempC = isLit ? computeBurnerFlameTempC(burnerItem) : BURNER_THERMAL_MODEL.ambientC;
+  const displayTempKey = String(Math.round(flameTempC));
   const controlSig = `${b.lit}|${Math.round(b.intensity)}|${Math.round(b.fuelValve)}|${spec.id}|${burnerTempUnit}|${vessel?.id || "none"}`;
   const sig = `${controlSig}|${displayTempKey}|${Math.round(powerW)}`;
   const nowMs = timeSec * 1000;
@@ -3529,10 +3535,15 @@ function syncBurnerControlRoomUI() {
         ? `Selected: <strong>${spec.name}</strong> (Non-Flammable Inert Gas — does not ignite in a burner).`
         : `Selected: <strong>${spec.name}</strong> · Max <strong>${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}</strong>. Click <strong>IGNITION: ON</strong> to start.`;
     } else if (mounted) {
-      const tempC = mounted.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+      const tempC = mounted.type === "gaschamber"
+        ? (mounted.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
+        : (mounted.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
       const vol = mounted.liquid?.volumeMl ?? 0;
       const phaseTxt = vol > 0 && tempC >= 99.2 ? " · BOILING" : "";
-      nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong>: <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}`;
+      // Burner readout shows the SET heat first; the vessel's own temperature is a
+      // labelled second value, never the headline.
+      const setFlameC = isLit ? computeBurnerFlameTempC(burner) : BURNER_THERMAL_MODEL.ambientC;
+      nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong> · Set <strong>${formatBurnerTemp(setFlameC, burnerTempUnit, 0)}</strong> · Vessel <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}`;
     } else if (isInert) {
       nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · <strong>Non-Flammable Inert Gas</strong>). Switch to CH₄, H₂, C₃H₈, etc. to burn.`;
     } else {
@@ -3570,6 +3581,31 @@ function updateActiveBurnerSettings(patch) {
     syncBurner3DVisuals(burner, performance.now() / 1000);
   }
   syncBurnerControlRoomUI();
+}
+
+// ── Digital Balance (Tarazo) settings — mirrors the burner helper. The dock softkeys
+// and the 3D TARE / UNIT / HOLD buttons both go through here, so they stay in sync. ──
+function updateActiveScaleSettings(patch) {
+  const scale = getPrimaryScale();
+  Object.assign(defaultScaleSettings, patch);
+  if (scale && scale.scaleState) {
+    Object.assign(scale.scaleState, patch);
+    syncScale3DVisuals(scale, true);
+  }
+  syncScaleControlRoomUI();
+}
+
+function applyScaleTare() {
+  const { tel } = getActiveScaleTelemetry(getPrimaryScale());
+  updateActiveScaleSettings({ tareOffsetG: tel.grossMassG });
+}
+
+function cycleScaleUnit() {
+  const order = BALANCE_UNITS.map(u => u.id);
+  const cur = defaultScaleSettings.unitId || "g";
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  updateActiveScaleSettings({ unitId: next });
+  return next;
 }
 
 function updateApparatusLiquid(item) {
@@ -4395,7 +4431,10 @@ function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
 
   ctx.fillStyle = "#6ee7b7";
   ctx.font = "16px ui-monospace, monospace";
-  ctx.fillText(`n=${tel.moles.toFixed(4)} mol | ${tel.massKg.toFixed(4)} kg | W=${tel.weightN.toFixed(3)} N`, 20, 192);
+  // Itemised breakdown on the 3D LCD: vessel's own weight + contents = gross total.
+  ctx.fillText(mounted
+    ? `Vessel ${tel.vesselMassG.toFixed(2)} g + Sample ${tel.sampleMassG.toFixed(2)} g = ${tel.grossMassG.toFixed(2)} g`
+    : `n=${tel.moles.toFixed(4)} mol | ${tel.massKg.toFixed(4)} kg | W=${tel.weightN.toFixed(3)} N`, 20, 192);
   ctx.textAlign = "left";
 }
 
@@ -4704,7 +4743,8 @@ function syncScaleControlRoomUI(force = false) {
   const metaEl = $("#balance-tare-meta");
   if (metaEl) {
     const capTxt = tel.maxCapacityG >= 1000 ? `${tel.maxCapacityG / 1000} kg` : `${tel.maxCapacityG} g`;
-    metaEl.textContent = `Gross ${tel.grossMassG.toFixed(2)} g · Tare ${tel.tareOffsetG.toFixed(2)} g · Max ${capTxt} (d = ${tel.readabilityG} g)`;
+    // Itemised breakdown: every vessel's own weight + its contents, then the total.
+    metaEl.textContent = `Vessel ${tel.vesselMassG.toFixed(2)} g + Sample ${tel.sampleMassG.toFixed(2)} g = Gross ${tel.grossMassG.toFixed(2)} g · Tare ${tel.tareOffsetG.toFixed(2)} g · Max ${capTxt} (d = ${tel.readabilityG} g)`;
   }
 
   const holdBtn = $("#balance-hold-btn");
@@ -7244,9 +7284,10 @@ function navigateToDockPage(page) {
   const measPage = $("#dock-page-measuring");
   const thermPage = $("#dock-page-thermometer");
   const burnerPage = $("#dock-page-burner");
+  const balancePage = $("#dock-page-balance");
   const title = $("#panel-main-title");
 
-  [catPage, measPage, thermPage, burnerPage].forEach(p => {
+  [catPage, measPage, thermPage, burnerPage, balancePage].forEach(p => {
     p?.classList.remove("is-active");
     if (p) p.hidden = true;
   });
@@ -7268,6 +7309,11 @@ function navigateToDockPage(page) {
     if (title) title.textContent = "Lab Burner";
     setApparatusType("burner");
     syncBurnerControlRoomUI();
+  } else if (page === "balance") {
+    balancePage?.classList.add("is-active");
+    if (balancePage) balancePage.hidden = false;
+    if (title) title.textContent = "Digital Balance";
+    syncScaleControlRoomUI(true);
   } else {
     catPage?.classList.add("is-active");
     if (catPage) catPage.hidden = false;
@@ -7712,6 +7758,10 @@ function updateUI() {
   renderRecycleList();
   syncBurnerControlRoomUI();
   syncGasChamberControlRoomUI();
+  syncScaleControlRoomUI();
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "scale" && !it.deleted) syncScale3DVisuals(it);
+  }
 }
 
 function togglePlacementMode(forceState) {
@@ -8339,6 +8389,23 @@ function onPointerDown(evt) {
     }
   }
 
+  // Interactive 3D buttons on the Digital Balance (TARE | UNIT | HOLD)
+  if (record.type === "scale" && hitObject?.userData?.scaleControl) {
+    const ctrl = hitObject.userData.scaleControl;
+    if (ctrl === "tare") {
+      applyScaleTare();
+      showToast(`Balance ${record.id}: TARE — vessel zeroed`);
+    } else if (ctrl === "unit") {
+      const next = cycleScaleUnit();
+      showToast(`Balance ${record.id}: unit ${getBalanceUnitDef(next).symbol}`);
+    } else if (ctrl === "hold") {
+      const next = !((record.scaleState || defaultScaleSettings).hold);
+      updateActiveScaleSettings({ hold: next });
+      showToast(`Balance ${record.id}: ${next ? "HOLD on" : "HOLD off"}`);
+    }
+    return;
+  }
+
   const baseY = getVesselBaseY(record);
   const rawHitY = Number.isFinite(point?.y) ? Math.min(point.y, baseY + 0.35) : baseY;
   const dragCap = createDragPlaneCapture(evt, rawHitY, record.position.x, record.position.z, baseY);
@@ -8440,28 +8507,46 @@ function updatePointerInteractions(evt) {
         item.position.z = collisionResult.z;
         markShadowMapDirty();
 
-        // Check whether a dragged Beaker/Flask enters or leaves a free Electric Burner grate.
-        // Dragging follows pointer deltas, so the vessel centre keeps the grab offset and can
-        // land just off the grate even when the pointer is right on it. Aim assist: if the
-        // pointer itself is over a free grate (and the vessel is close by), snap to that
-        // burner — drop-end centres the vessel on it, so the user gets the seat they aimed at.
+        // Check whether a dragged Beaker/Flask enters or leaves a free Electric Burner grate
+        // or a free Digital Balance pan. Dragging follows pointer deltas, so the vessel centre
+        // keeps the grab offset and can land just off the station even when the pointer is
+        // right on it. Aim assist: if the pointer itself is over a free station (and the
+        // vessel is close by), snap to that station — drop-end centres the vessel on it,
+        // so the user gets the seat they aimed at. A vessel mounts on ONE station at a time.
         if (isVessel) {
           let hoveredBurner = findAvailableBurnerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
-          if (!hoveredBurner) {
+          let hoveredScale = findAvailableScaleAt(item.position.x, item.position.z, item.id, item.radiusWorld);
+          if (!hoveredBurner || !hoveredScale) {
             const aimPt = raycastPlaneIntersection(evt, _benchPlane);
             if (aimPt) {
-              const aimBurner = findAvailableBurnerAt(aimPt.x, aimPt.z, item.id, item.radiusWorld);
-              if (aimBurner) {
-                const centreDist = Math.hypot(item.position.x - aimBurner.position.x, item.position.z - aimBurner.position.z);
-                if (centreDist <= aimBurner.radiusWorld + item.radiusWorld) hoveredBurner = aimBurner;
+              if (!hoveredBurner) {
+                const aimBurner = findAvailableBurnerAt(aimPt.x, aimPt.z, item.id, item.radiusWorld);
+                if (aimBurner) {
+                  const centreDist = Math.hypot(item.position.x - aimBurner.position.x, item.position.z - aimBurner.position.z);
+                  if (centreDist <= aimBurner.radiusWorld + item.radiusWorld) hoveredBurner = aimBurner;
+                }
+              }
+              if (!hoveredScale) {
+                const aimScale = findAvailableScaleAt(aimPt.x, aimPt.z, item.id, item.radiusWorld);
+                if (aimScale) {
+                  const pan = getScalePanWorldXZ(aimScale);
+                  const centreDist = Math.hypot(item.position.x - pan.x, item.position.z - pan.z);
+                  if (centreDist <= aimScale.radiusWorld + item.radiusWorld) hoveredScale = aimScale;
+                }
               }
             }
           }
           if (hoveredBurner && hoveredBurner.burnerState) {
             item.mountedOnBurnerId = hoveredBurner.id;
+            item.mountedOnScaleId = null;
             item.baseY = hoveredBurner.burnerState.crownWorldY;
+          } else if (hoveredScale) {
+            item.mountedOnScaleId = hoveredScale.id;
+            item.mountedOnBurnerId = null;
+            item.baseY = hoveredScale.scaleState?.panWorldY ?? 0;
           } else {
             item.mountedOnBurnerId = null;
+            item.mountedOnScaleId = null;
             item.baseY = 0;
           }
         }
@@ -8488,6 +8573,11 @@ function updatePointerInteractions(evt) {
             const tipLength = 0.38 * curScale;
             pipette3DGroup.position.set(carriedVessel.position.x, vBaseY + hW * 0.72 + tipLength, carriedVessel.position.z);
           }
+        }
+
+        // If dragging a Digital Balance, carry any vessel resting on its pan
+        if (item.type === "scale") {
+          syncScaleMountedVesselPose(item);
         }
 
         // Sync mounted thermometer smoothly with dragged container
@@ -8904,6 +8994,16 @@ function onPointerUp(evt) {
         }
       }
     }
+    if (draggedItem.mountedOnScaleId) {
+      const targetScale = activeApparatusMap.get(draggedItem.mountedOnScaleId);
+      if (targetScale && !targetScale.deleted) {
+        syncScaleMountedVesselPose(targetScale);
+        syncScaleControlRoomUI(true);
+        if (activeDragSession.moved) {
+          showToast(`${getApparatusDisplayName(draggedItem)} set on Digital Balance ${targetScale.id}`);
+        }
+      }
+    }
     const ring = draggedItem.group.children.find(c => c.userData.isHighlightRing);
     if (ring) ring.material.color.setHex(COLOR_MINT);
   }
@@ -9042,10 +9142,16 @@ function bindEventListeners() {
   on($("#cat-card-burner"), "click", () => {
     navigateToDockPage("burner");
   });
+  on($("#cat-card-balance"), "click", () => {
+    navigateToDockPage("balance");
+  });
   on($("#measuring-back-btn"), "click", () => {
     navigateToDockPage("categories");
   });
   on($("#burner-back-btn"), "click", () => {
+    navigateToDockPage("categories");
+  });
+  on($("#balance-back-btn"), "click", () => {
     navigateToDockPage("categories");
   });
   on($("#measuring-dropdown-toggle"), "click", () => {
@@ -9274,6 +9380,81 @@ function bindEventListeners() {
   on($("#burner-fuel-slider"), "input", evt => {
     const flow = Number(evt.target.value);
     updateActiveBurnerSettings({ fuelValve: flow, airValve: Math.round(50 + flow * 0.42) });
+  });
+
+  // ── Digital Balance (Tarazo) — dock softkeys. These were never bound before,
+  // so the whole balance panel was dead: empty selects, frozen LCD, dead buttons. ──
+  on($("#scale-stage-add-btn"), "click", () => {
+    const cap = Number($("#scale-capacity-select")?.value || 2200);
+    const existing = getPrimaryScale();
+    const scale = existing || addApparatus("scale", cap);
+    if (scale) {
+      selectApparatus(scale.id, { focus: true });
+      showToast(existing ? `Focused Digital Balance ${scale.id} on bench` : `Digital Balance (${scale.id}) added to bench`);
+    }
+  });
+  on($("#balance-tare-btn"), "click", () => {
+    applyScaleTare();
+    showToast("TARE — vessel zeroed, net weight 0.000 g");
+  });
+  on($("#balance-clear-tare-btn"), "click", () => {
+    updateActiveScaleSettings({ tareOffsetG: 0 });
+    showToast("GROSS weight restored");
+  });
+  on($("#balance-unit-cycle-btn"), "click", () => {
+    const next = cycleScaleUnit();
+    showToast(`Balance unit: ${getBalanceUnitDef(next).symbol}`);
+  });
+  on($("#balance-hold-btn"), "click", () => {
+    const scale = getPrimaryScale();
+    const next = !((scale?.scaleState || defaultScaleSettings).hold);
+    updateActiveScaleSettings({ hold: next });
+    showToast(`Balance ${next ? "HOLD on — reading frozen" : "HOLD off — live reading"}`);
+  });
+  document.querySelectorAll("[data-bal-unit]").forEach(btn => {
+    on(btn, "click", () => {
+      updateActiveScaleSettings({ unitId: btn.dataset.balUnit });
+    });
+  });
+  on($("#balance-unit-select"), "change", evt => {
+    updateActiveScaleSettings({ unitId: evt.target.value });
+  });
+  on($("#balance-substance-select"), "change", evt => {
+    const sub = getBalanceSubstanceById(evt.target.value);
+    if (sub) {
+      updateActiveScaleSettings({ substanceId: sub.id, formula: sub.formula, substanceName: sub.name, molarMassG: sub.molarMassG, densityGml: sub.densityGml });
+    }
+  });
+  on($("#balance-formula-apply-btn"), "click", () => {
+    const raw = $("#balance-formula-input")?.value || "";
+    const parsed = parseChemicalFormula(raw);
+    if (!parsed.valid) {
+      showToast(`Formula not understood: ${parsed.error || raw}`);
+      return;
+    }
+    updateActiveScaleSettings({ formula: parsed.formula, molarMassG: parsed.molarMassG, substanceId: "", substanceName: parsed.formula });
+    showToast(`Formula ${parsed.formula} applied — M = ${parsed.molarMassG.toFixed(3)} g/mol`);
+  });
+  document.querySelectorAll("[data-bal-delta]").forEach(btn => {
+    on(btn, "click", () => {
+      const d = Number(btn.dataset.balDelta || 0);
+      const st = getPrimaryScale()?.scaleState || defaultScaleSettings;
+      updateActiveScaleSettings({ addedMassG: Math.max(0, (st.addedMassG || 0) + d) });
+    });
+  });
+  on($("#balance-zero-sample-btn"), "click", () => {
+    updateActiveScaleSettings({ addedMassG: 0 });
+  });
+  on($("#balance-sample-set-btn"), "click", () => {
+    const v = Number($("#balance-sample-mass-input")?.value);
+    if (!Number.isFinite(v) || v < 0) {
+      showToast("Enter a mass in grams (0 or more)");
+      return;
+    }
+    updateActiveScaleSettings({ addedMassG: v });
+  });
+  on($("#scale-capacity-select"), "change", evt => {
+    showToast(`Balance model ${evt.target.value} g selected — use ADD TARAZO to place it`);
   });
 
   // Gas & All 118 Chemical Elements Flame Emission Selectors
@@ -10215,6 +10396,11 @@ function renderLoop() {
     syncBurner3DVisuals(burner, timeSec);
   }
 
+  // Keep every Digital Balance LCD live (mass changes on transfer, heating, tare…)
+  for (const scale of getActiveScales()) {
+    syncScale3DVisuals(scale);
+  }
+
   for (const vessel of activeApparatusMap.values()) {
     const isGasChamber = vessel.type === "gaschamber" && Boolean(vessel.gasState);
     if (vessel.deleted || vessel.type === "burner" || (!vessel.liquid && !isGasChamber)) continue;
@@ -10234,11 +10420,20 @@ function renderLoop() {
 
       if (vessel.mountedOnBurnerId === burner.id) {
         totalHeatW += powerW * eff;
+        // The cap is the flame-limited ceiling for THIS power setting, so the dimmer
+        // genuinely sets how hot the vessel can get — it is no longer a fixed 100 °C.
+        // Liquids pin at their boiling point (water 100 °C) while liquid remains:
+        // extra heat boils the liquid away, it does not raise the temperature.
+        // Dry glassware is limited by its burst point first (beaker 505 °C) — only
+        // the gas chamber (1150 °C) can carry elements to their 750 °C+ transitions.
+        const flameTempC = computeBurnerFlameTempC(burner);
+        const powerFrac = Math.max(0, Math.min(1, powerW / Math.max(1, Number(burner.preset?.capacityMl) || 1200)));
+        const flameCapC = BURNER_THERMAL_MODEL.ambientC + (flameTempC - BURNER_THERMAL_MODEL.ambientC) * (0.35 + 0.65 * powerFrac);
         maxCapTempC = Math.max(
           maxCapTempC,
           isGasChamber
-            ? Math.min(1180, flameMaxC * 0.58)
-            : (hasLiquid ? BURNER_THERMAL_MODEL.boilingPointC : Math.min(620, flameMaxC * 0.36))
+            ? Math.min(1180, flameCapC * 0.62)
+            : (hasLiquid ? BURNER_THERMAL_MODEL.boilingPointC : Math.min(620, flameCapC * 0.42))
         );
       } else {
         const dx = vessel.position.x - burner.position.x;
@@ -10261,15 +10456,23 @@ function renderLoop() {
     }
 
     if (totalHeatW > 0.5) {
-      const massG = isGasChamber
-        ? Math.max(12, (vessel.preset.capacityMl || 250) * 0.08)
-        : Math.max(35, vessel.liquid.volumeMl > 0 ? vessel.liquid.volumeMl : 35);
+      // Real energy balance: dT/dt = net power / heat capacity. No time accelerator
+      // (the old rateScale made heating 4.5x-26x too fast). 250 mL water now takes
+      // ~5 minutes to boil, like the real lab (t = m·cp·ΔT / η·P). The heat capacity
+      // counts the vessel itself, not just the liquid: glass ~0.84 J/g·°C, steel ~0.50.
+      const emptyMassG = getVesselEmptyMassG(vessel);
+      let heatCapacityJperC;
+      if (isGasChamber) {
+        const gasMassG = (vessel.gasState?.moles ?? 0) * (vessel.gasState?.lastTelemetry?.spec?.molarMassG ?? 28);
+        heatCapacityJperC = Math.max(20, emptyMassG * BURNER_THERMAL_MODEL.steelCp + gasMassG * 1.0);
+      } else if (hasLiquid) {
+        heatCapacityJperC = Math.max(30, (vessel.liquid.volumeMl ?? 0) * 0.998 * BURNER_THERMAL_MODEL.waterCp + emptyMassG * BURNER_THERMAL_MODEL.glassCp);
+      } else {
+        heatCapacityJperC = Math.max(30, emptyMassG * BURNER_THERMAL_MODEL.glassCp);
+      }
       const heatLossW = BURNER_THERMAL_MODEL.heatLossWPerC * Math.max(0, curT - BURNER_THERMAL_MODEL.ambientC);
       const netPowerW = totalHeatW - heatLossW;
-      const rateScale = isGasChamber
-        ? Math.max(5.5, Math.min(20.0, (vessel.preset.capacityMl || 250) / 80))
-        : Math.max(4.5, Math.min(26.0, massG / 380));
-      const dT = ((netPowerW * rateScale) / (massG * BURNER_THERMAL_MODEL.waterCp)) * dt;
+      const dT = (netPowerW / heatCapacityJperC) * dt;
       const nextT = curT > maxCapTempC
         ? curT + (maxCapTempC - curT) * Math.min(1, dt * 0.14)
         : Math.max(BURNER_THERMAL_MODEL.ambientC, Math.min(maxCapTempC, curT + dT));
@@ -10297,6 +10500,33 @@ function renderLoop() {
           }
         }
 
+        // ── Boiling-off: at the boiling point, extra heat vaporises liquid instead of
+        // raising temperature — so the mass on the balance really falls while heating.
+        // (Electrons leaving carry almost no mass; it is molecules escaping as vapour
+        // that makes the weight drop.)
+        if (!isGasChamber && hasLiquid && nextT >= BURNER_THERMAL_MODEL.boilingPointC - 0.5 && netPowerW > 0) {
+          const evapG = Math.min(vessel.liquid.volumeMl * 0.998, (netPowerW * dt) / BURNER_THERMAL_MODEL.latentHeatJperG);
+          if (evapG > 0.0005) {
+            vessel.liquid.volumeMl = Math.max(0, vessel.liquid.volumeMl - evapG / 0.998);
+            updateApparatusLiquid(vessel);
+            anyThermalChanged = true;
+          }
+        }
+        // ── Pressure relief: a sealed chamber vents only above 4 atm, losing gas (mass).
+        if (isGasChamber) {
+          const pressAtm = vessel.gasState?.lastTelemetry?.pressureAtm;
+          if (pressAtm != null && pressAtm > 4 && vessel.gasState.moles > 0) {
+            vessel.gasState.moles = Math.max(0, vessel.gasState.moles * (1 - dt * 0.05));
+            if (!vessel.ventWarned) {
+              vessel.ventWarned = true;
+              showToast(`⚠️ ${getApparatusDisplayName(vessel)} pressure relief venting above 4 atm — gas escaping, mass falling!`, 4200);
+            }
+            anyThermalChanged = true;
+          } else if (pressAtm != null && pressAtm <= 3.5) {
+            vessel.ventWarned = false;
+          }
+        }
+
         syncVesselThermalBadge(vessel);
         if (thermometerMountedContainerId === vessel.id || thermometerTargetApparatus?.id === vessel.id) {
           currentMeasuredTempC = nextT;
@@ -10305,7 +10535,8 @@ function renderLoop() {
       }
     } else if (vessel.wasBurnerHeated) {
       if (Math.abs(curT - BURNER_THERMAL_MODEL.ambientC) > 0.05) {
-        const coolT = curT + (BURNER_THERMAL_MODEL.ambientC - curT) * Math.min(1, dt * 0.06);
+        // Real cooling is gradual too (τ ≈ 50 s, was ≈ 17 s).
+        const coolT = curT + (BURNER_THERMAL_MODEL.ambientC - curT) * Math.min(1, dt * 0.02);
         if (isGasChamber) vessel.gasState.temperatureC = coolT;
         else vessel.liquid.temperatureC = coolT;
         anyThermalChanged = true;
@@ -10330,6 +10561,7 @@ function renderLoop() {
   if (anyThermalChanged && Math.floor(timeSec * 5) !== Math.floor((timeSec - dt) * 5)) {
     syncBurnerControlRoomUI();
     syncGasChamberControlRoomUI();
+    syncScaleControlRoomUI();
   }
 
   // Real-time Thermometer Probe Thermal Exchange (Heats dynamically on active Burner, cools with environment when removed/off)
@@ -10602,7 +10834,8 @@ function initLabStage() {
     bindEventListeners();
     populateBurnerSpectraSelect("", defaultBurnerSettings.fuelSpecId);
     populateGasChamberSpeciesSelect(defaultGasChamberSettings.specId);
-    syncGasChamberControlRoomUI(true);
+    populateBalanceControls();
+    syncScaleControlRoomUI(true);
     navigateToDockPage("categories");
     setApparatusType("beaker", false);
     updateDetailsCard(getPreset("beaker", 250), false);

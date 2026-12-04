@@ -264,7 +264,9 @@ export function getVesselEmptyMassG(item: {
     case "burner":
       return Math.round(980 + cap * 0.45);
     default:
-      return 0;
+      // Future glassware defaults to the beaker formula so a new equipment type
+      // never weighs 0 g on the balance; add its own case for an exact tare.
+      return Number((14 + 6.2 * Math.pow(cap, 0.50)).toFixed(2));
   }
 }
 

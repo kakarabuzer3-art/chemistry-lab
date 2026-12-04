@@ -273,12 +273,35 @@ export const legacyMarkup = `<main class="app-shell">
                   </svg>
                 </span>
                 <div class="cat-card-text">
-                  <strong class="cat-card-title">Lab Burner &amp; Scale</strong>
-                  <span class="cat-card-subtitle">Bunsen Flame, Heating &amp; Digital Analytical Tarazo</span>
+                  <strong class="cat-card-title">Lab Burner</strong>
+                  <span class="cat-card-subtitle">Bunsen Flame &amp; Heating</span>
                 </div>
               </div>
               <div class="cat-card-right">
-                <span class="cat-card-badge">Heat &amp; Scale</span>
+                <span class="cat-card-badge">Heat</span>
+                <span class="cat-card-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+              </div>
+            </button>
+
+            <!-- Category Button: Digital Balance (Tarazo) -- same layout & design style -->
+            <button class="category-nav-card" id="cat-card-balance" type="button" aria-label="Open Digital Balance">
+              <div class="cat-card-left">
+                <span class="cat-card-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M5 9h14M7 9v2h10V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M4 13.5l1.5-2.5h13l1.5 2.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
+                  </svg>
+                </span>
+                <div class="cat-card-text">
+                  <strong class="cat-card-title">Digital Balance (Tarazo)</strong>
+                  <span class="cat-card-subtitle">Weighing · Mass, Moles &amp; Molecules</span>
+                </div>
+              </div>
+              <div class="cat-card-right">
+                <span class="cat-card-badge">Weigh</span>
                 <span class="cat-card-arrow" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </span>
@@ -945,7 +968,49 @@ export const legacyMarkup = `<main class="app-shell">
             </div>
           </div>
 
-          <!-- ── DIGITAL ANALYTICAL BALANCE (TARAZO) STUDIO IN BURNER SECTION ── -->
+        </div>
+
+        <div class="section-divider"></div>
+
+        <!-- Clean Stage Inventory in Control Room (NO Recycle Bin button!) -->
+        <section class="inventory-section" aria-labelledby="inventory-heading">
+          <div class="inventory-title-row">
+            <span class="section-eyebrow" id="inventory-heading">STAGE INVENTORY</span>
+            <span class="count-badge" id="active-count">0</span>
+          </div>
+          <p class="inventory-caption" id="inventory-caption">No glassware on bench.</p>
+          <div class="inventory-list" id="inventory-list" aria-live="polite"></div>
+        </section>
+      </div>
+
+        <!-- ========================================== -->
+        <!-- VIEW PAGE: DIGITAL BALANCE (TARAZO) SUB-PAGE -->
+        <!-- ========================================== -->
+        <div class="dock-page" id="dock-page-balance" hidden>
+          <div class="subpage-nav-bar">
+            <button class="subpage-back-button" id="balance-back-btn" type="button" title="Return to Categories">
+              <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Back to Categories</span>
+            </button>
+          </div>
+
+          <div class="subpage-header" id="balance-subpage-header">
+            <div class="subpage-header-left">
+              <span class="subpage-header-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg">
+                  <path d="M5 9h14M7 9v2h10V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M4 13.5l1.5-2.5h13l1.5 2.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
+                </svg>
+              </span>
+              <span class="section-eyebrow subpage-title-text">DIGITAL BALANCE (TARAZO)</span>
+            </div>
+            <div class="subpage-header-right">
+              <span class="burner-bench-pill-btn">g · kg · mg · mol · N</span>
+            </div>
+          </div>
+
+          <!-- ── DIGITAL ANALYTICAL BALANCE (TARAZO) STUDIO — ITS OWN SECTION ── -->
           <div class="thermo-studio-section balance-control-studio" id="balance-controls-studio">
             <div class="studio-section-title">
               <span>DIGITAL BALANCE (TARAZO)</span>
@@ -1072,19 +1137,6 @@ export const legacyMarkup = `<main class="app-shell">
             </div>
           </div>
         </div>
-
-        <div class="section-divider"></div>
-
-        <!-- Clean Stage Inventory in Control Room (NO Recycle Bin button!) -->
-        <section class="inventory-section" aria-labelledby="inventory-heading">
-          <div class="inventory-title-row">
-            <span class="section-eyebrow" id="inventory-heading">STAGE INVENTORY</span>
-            <span class="count-badge" id="active-count">0</span>
-          </div>
-          <p class="inventory-caption" id="inventory-caption">No glassware on bench.</p>
-          <div class="inventory-list" id="inventory-list" aria-live="polite"></div>
-        </section>
-      </div>
 
       <!-- Draggable Mouse Resizer Handle (Width expansion / resizing like VS Code & Figma) -->
       <div class="panel-resize-handle" id="panel-resize-handle" title="Drag to resize panel width · Double-click to reset" role="separator" aria-orientation="vertical"></div>
