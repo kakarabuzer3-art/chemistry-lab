@@ -3647,7 +3647,17 @@ function syncBurnerControlRoomUI() {
       nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · <strong>Non-Flammable Inert Gas</strong>). Switch to CH₄, H₂, C₃H₈, etc. to burn.`;
     } else {
       const liveFlameC = isLit ? computeBurnerFlameTempC(burner) : BURNER_THERMAL_MODEL.ambientC;
-      nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · ${isLit ? `${Math.round(powerW)} W · <strong>${formatBurnerTemp(liveFlameC, burnerTempUnit, 0)}</strong>` : "OFF"} · Cap <strong>${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}</strong>). Drag any vessel onto its 3D grate to heat.`;
+      // Persistent near-but-not-mounted warning: a vessel sitting next to a
+      // lit burner warms by proximity only (cap ~339 °C) — the user must see
+      // here, not just in a toast, that it is not mounted.
+      const nearVessel = [...activeApparatusMap.values()].find(it => {
+        if (it.deleted || !isBurnerMountableType(it.type) || it.mountedOnBurnerId || it.mountedOnScaleId) return false;
+        const gap = Math.max(0, Math.hypot(it.position.x - burner.position.x, it.position.z - burner.position.z) - (burner.radiusWorld + it.radiusWorld));
+        return gap <= 1.65;
+      });
+      nextHtml = nearVessel
+        ? `⚠️ <strong>${getApparatusDisplayName(nearVessel)} (${nearVessel.id})</strong> is NEXT TO the burner, not on it — drag it onto the grate centre to mount it.`
+        : `Burner <strong>${burner.id}</strong> (${spec.symbol} · ${isLit ? `${Math.round(powerW)} W · <strong>${formatBurnerTemp(liveFlameC, burnerTempUnit, 0)}</strong>` : "OFF"} · Cap <strong>${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}</strong>). Drag any vessel onto its 3D grate to heat.`;
     }
     if (nextHtml !== lastBurnerReadoutHtml) {
       lastBurnerReadoutHtml = nextHtml;
@@ -4263,7 +4273,9 @@ function syncGasChamberVisuals(item, timeSec = 0) {
   }
 
   // Reaction flash (v2.3): a fresh reaction lights the chamber for ~1.5 s.
-  const flashing = gs.reactionFlashUntil && timeSec < gs.reactionFlashUntil;
+  // The flash is a real-time alert, so it reads the real clock even though
+  // the particle motion above runs on lab time (v2.6).
+  const flashing = gs.reactionFlashUntil && performance.now() / 1000 < gs.reactionFlashUntil;
   if (refs.gasGlow.visible) {
     refs.gasGlowMat.color.set(isPlasma ? (mix?.dominant?.spec.coreHex || tel.spec.coreHex) : (mix?.mixtureHex || tel.spec.innerHex));
     refs.gasGlowMat.opacity = flashing
@@ -4888,7 +4900,9 @@ function create3DScaleGroup(preset, id) {
   lcdTex.generateMipmaps = false;
   lcdTex.minFilter = THREE.LinearFilter;
   lcdTex.magFilter = THREE.LinearFilter;
-  lcdTex.anisotropy = 1;
+  // Anisotropic filtering keeps the small footer lines crisp when the LCD is
+  // viewed at the usual glancing angle (they read blurry at anisotropy 1).
+  lcdTex.anisotropy = 4;
 
   const lcdMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(bodyW * 0.86, 0.46 * capScale),
@@ -5637,8 +5651,10 @@ function spawnDroplet(fromPos, toY, colorHex, onHit) {
 function updateDroplets() {
   for (let i = activeDroplets.length - 1; i >= 0; i--) {
     const d = activeDroplets[i];
-    d.mesh.position.y += d.velocityY;
-    d.velocityY -= 0.007; // Gravity acceleration
+    // Droplets fall in lab time too (v2.6): at 50× a drop lands in a frame
+    // or two, at ¼× it falls in slow motion, paused it hangs mid-air.
+    d.mesh.position.y += d.velocityY * timeScale;
+    d.velocityY -= 0.007 * timeScale; // Gravity acceleration
 
     if (d.mesh.position.y <= d.targetY) {
       scene.remove(d.mesh);
@@ -9358,6 +9374,40 @@ function onPointerUp(evt) {
 
   const draggedItem = activeApparatusMap.get(id);
   if (draggedItem) {
+    // Drop-time mount snap (v2.5): the live aim-assist judges by the POINTER,
+    // so a vessel can LOOK centred on the grate while its centre is just
+    // outside the snap radius — it then only warms by proximity (cap ~339 °C)
+    // and the user can never tell why it stops there (live-tested: H₂+O₂
+    // chamber stuck at 338.7 °C, reaction unreachable). At drop time, judge
+    // by the vessel's own footprint: centre within grate radius + half its
+    // own radius means it is seated — mount it and let the existing toast
+    // ("X set on Electric Burner E001") confirm it below.
+    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId) {
+      let seatBurner = findAvailableBurnerAt(draggedItem.position.x, draggedItem.position.z, draggedItem.id, draggedItem.radiusWorld);
+      if (!seatBurner) {
+        for (const b of getActiveBurners()) {
+          if (getVesselMountedOnBurner(b.id)) continue;
+          const d = Math.hypot(draggedItem.position.x - b.position.x, draggedItem.position.z - b.position.z);
+          if (d <= b.radiusWorld + draggedItem.radiusWorld * 0.55) { seatBurner = b; break; }
+        }
+      }
+      if (seatBurner && seatBurner.burnerState) {
+        draggedItem.mountedOnBurnerId = seatBurner.id;
+        draggedItem.mountedOnScaleId = null;
+        draggedItem.baseY = seatBurner.burnerState.crownWorldY;
+      } else {
+        // Near a lit burner but not on it: say so now, or the user watches the
+        // temperature climb by proximity and cannot understand the ~339 °C cap.
+        for (const b of getActiveBurners()) {
+          if (!b.burnerState?.lit) continue;
+          const surfaceGap = Math.max(0, Math.hypot(draggedItem.position.x - b.position.x, draggedItem.position.z - b.position.z) - (b.radiusWorld + draggedItem.radiusWorld));
+          if (surfaceGap <= 1.65) {
+            showToast(`⚠️ ${getApparatusDisplayName(draggedItem)} is NEXT TO the burner, not ON it — drag it onto the grate centre to mount it.`);
+            break;
+          }
+        }
+      }
+    }
     if (activeDragSession.moved) {
       playLabImpactSound(
         (draggedItem.type === "burner" || draggedItem.mountedOnBurnerId) ? "metal_metal" : "glass_metal"
@@ -9707,9 +9757,15 @@ function bindEventListeners() {
 
   on($("#gaschamber-add-btn"), "click", () => {
     const target = getSelectedOrPrimaryGasChamber();
-    if (!target?.gasState) return;
+    if (!target?.gasState) {
+      showToast("Add the Gas Chamber to the bench first — then add gases.");
+      return;
+    }
     const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
-    if (comps.length >= GAS_CHAMBER_MAX_COMPONENTS) return;
+    if (comps.length >= GAS_CHAMBER_MAX_COMPONENTS) {
+      showToast("Chamber already holds 4 gases — remove one first.");
+      return;
+    }
     comps.push({
       specId: "gas:argon",
       moles: gasComponentMoles(target.preset.capacityMl, 1),
@@ -9742,6 +9798,10 @@ function bindEventListeners() {
     const cur = target?.gasState ? !!target.gasState.hvIonizerOn : !!defaultGasChamberSettings.hvIonizerOn;
     const next = !cur;
     defaultGasChamberSettings.hvIonizerOn = next;
+    // Toast FIRST: the reaction check below toasts the equation, and toasts
+    // replace each other — the reaction toast must be the last one shown, or
+    // the user only ever sees "Ionizer ON" (live-tested).
+    showToast(`Ionizer ${next ? "ON" : "OFF"}`);
     if (target && target.gasState) {
       target.gasState.hvIonizerOn = next;
       refreshGasChamberAfterChange(target);
@@ -9750,7 +9810,6 @@ function bindEventListeners() {
     } else {
       syncGasChamberControlRoomUI(true);
     }
-    showToast(`Ionizer ${next ? "ON" : "OFF"}`);
   });
 
   on($("#gaschamber-stp-btn"), "click", () => {
@@ -9856,8 +9915,12 @@ function bindEventListeners() {
     }
   });
   on($("#balance-tare-btn"), "click", () => {
+    const before = getActiveScaleTelemetry(getPrimaryScale()).tel;
     applyScaleTare();
-    showToast("TARE — vessel zeroed, net weight 0.000 g");
+    const after = getActiveScaleTelemetry(getPrimaryScale()).tel;
+    showToast(before.grossMassG > 0.005
+      ? `TARE — ${before.grossMassG.toFixed(2)} g zeroed · net 0.000 ${after.unit.symbol}`
+      : "TARE — pan already zero (0.000 g)");
   });
   on($("#balance-clear-tare-btn"), "click", () => {
     updateActiveScaleSettings({ tareOffsetG: 0 });
@@ -10320,10 +10383,25 @@ function bindEventListeners() {
       }
       isRKeyDown = true;
       isShiftKeyDown = evt.shiftKey;
+      // Fresh R press also queues a small immediate 15° turn step (v2.5):
+      // the hold is frame-sampled, so rapid taps can fall between frames,
+      // and a 3 s hold ≈ a full turn ends where it started — both made
+      // rotation look dead in live tests. One tap = one visible 15° step.
+      if (!evt.repeat) {
+        const targetId = selectedApparatusId || lastRotatedTargetId;
+        if (targetId && activeApparatusMap.has(targetId)) {
+          rotateTurnTargetId = targetId;
+          rotateTurnQueue += Math.PI / 12;
+        }
+      }
       return;
     }
 
     if (isInputActive) return;
+
+    // Time Machine (v2.6): [ steps lab time down, ] steps it up.
+    if (evt.key === "[") { stepTimeScale(-1); return; }
+    if (evt.key === "]") { stepTimeScale(1); return; }
 
     if (evt.key === "Shift") {
       isShiftKeyDown = true;
@@ -10832,6 +10910,221 @@ function handleResize() {
   renderer.setSize(w, h, false);
 }
 
+// ── TIME MACHINE (v2.6) ──────────────────────────────────────────────
+// One lab clock for the whole simulation. The render loop's real frame dt
+// is multiplied by timeScale before it reaches any chemistry — heating,
+// cooling, freezing, boiling-off, venting, gas reactions, the thermometer
+// probe and the gas particles all run on lab time. Camera, rotation,
+// toasts and the 5 Hz dock sync stay on real time, so the controls never
+// feel laggy. 0 = paused, 1 = real time, 50 = fifty lab seconds per real
+// second (a ~5-minute boil finishes in ~6 seconds).
+const TIME_SCALE_PRESETS = [0, 0.25, 0.5, 1, 2, 5, 10, 20, 50];
+const TIME_SCALE_LABELS = ["⏸", "¼×", "½×", "1×", "2×", "5×", "10×", "20×", "50×"];
+const TIME_SCALE_ANGLES = TIME_SCALE_PRESETS.map((_, i) => -135 + (i * 270) / (TIME_SCALE_PRESETS.length - 1));
+let timeScale = 1;
+let simTimeSec = 0;
+let timeMachineEl = null;
+let timeMachineNeedleEl = null;
+let timeMachineSpeedEl = null;
+let timeMachineClockEl = null;
+let timeMachineRateEl = null;
+let timeMachineChipEl = null;
+let timeMachineStartBtnEl = null;
+let timeScaleBeforePause = 1;
+let lastTimeMachineClockStr = "";
+
+function formatTimeScaleLabel(v) {
+  if (v === 0) return "⏸";
+  if (v === 0.25) return "¼×";
+  if (v === 0.5) return "½×";
+  return `${v}×`;
+}
+function formatLabClock(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(ss).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+}
+function timeScaleIndexOf(v) {
+  const i = TIME_SCALE_PRESETS.indexOf(v);
+  return i < 0 ? TIME_SCALE_PRESETS.indexOf(1) : i;
+}
+function syncTimeMachineUI() {
+  const idx = timeScaleIndexOf(timeScale);
+  if (timeMachineNeedleEl) timeMachineNeedleEl.style.transform = `rotate(${TIME_SCALE_ANGLES[idx]}deg)`;
+  if (timeMachineSpeedEl) timeMachineSpeedEl.textContent = formatTimeScaleLabel(timeScale);
+  if (timeMachineRateEl) timeMachineRateEl.textContent = timeScale === 0 ? "Lab time is paused" : `1 real sec = ${timeScale} lab sec`;
+  const chipSpeed = document.getElementById("tm-chip-speed");
+  if (chipSpeed) chipSpeed.textContent = formatTimeScaleLabel(timeScale);
+  // Start/Stop button follows the running state (v2.6.1): while the lab runs
+  // it offers STOP, while paused it offers START.
+  if (timeMachineStartBtnEl) {
+    const running = timeScale !== 0;
+    timeMachineStartBtnEl.textContent = running ? "⏸ STOP" : "▶ START";
+    timeMachineStartBtnEl.classList.toggle("is-stopped", !running);
+    timeMachineStartBtnEl.title = running ? "Stop time — freeze the whole lab" : "Start time — resume at the previous speed";
+  }
+  document.querySelectorAll("#tm-presets .tm-preset").forEach(btn => {
+    btn.classList.toggle("is-active", Number(btn.dataset.scale) === timeScale);
+  });
+  // Colour the widget by zone: paused grey, slow blue, real green, fast amber, warp red.
+  if (timeMachineEl) {
+    timeMachineEl.dataset.zone = timeScale === 0 ? "paused" : timeScale < 1 ? "slow" : timeScale === 1 ? "real" : timeScale <= 5 ? "fast" : "warp";
+  }
+}
+function syncTimeMachineClock() {
+  const str = formatLabClock(simTimeSec);
+  if (str === lastTimeMachineClockStr) return;
+  lastTimeMachineClockStr = str;
+  if (timeMachineClockEl) timeMachineClockEl.textContent = `Lab ${str}`;
+  const chipClock = document.getElementById("tm-chip-clock");
+  if (chipClock) chipClock.textContent = str;
+}
+function setTimeScale(next, { announce = true } = {}) {
+  const v = TIME_SCALE_PRESETS.includes(next) ? next : 1;
+  if (v === timeScale) { syncTimeMachineUI(); return; }
+  // Remember the running speed so START resumes where STOP left off (v2.6.1).
+  if (v === 0) timeScaleBeforePause = timeScale;
+  timeScale = v;
+  try { localStorage.setItem("lab_time_scale", String(v)); } catch {}
+  syncTimeMachineUI();
+  if (announce) {
+    showToast(v === 0
+      ? "⏱ Time Machine: STOPPED — the lab is frozen. Press ▶ START to resume."
+      : v === 1
+        ? "⏱ Time Machine: 1× real time."
+        : `⏱ Time Machine: ${formatTimeScaleLabel(v)} — heating, reactions and freezing now run ${v}× faster. 1 real second = ${v} lab seconds.`);
+  }
+}
+function toggleTimeMachineRunning() {
+  // STOP freezes the whole lab; START resumes at the speed it had before stopping.
+  setTimeScale(timeScale === 0 ? (timeScaleBeforePause > 0 ? timeScaleBeforePause : 1) : 0);
+}
+function resetTimeMachineClock() {
+  // A fresh experiment starts at Lab 00:00 — only the clock resets, nothing else.
+  simTimeSec = 0;
+  lastTimeMachineClockStr = "";
+  syncTimeMachineClock();
+  showToast("⏱ Lab clock reset to 00:00 — a fresh experiment starts now.");
+}
+function stepTimeScale(dir) {
+  const i = timeScaleIndexOf(timeScale);
+  const next = TIME_SCALE_PRESETS[Math.max(0, Math.min(TIME_SCALE_PRESETS.length - 1, i + dir))];
+  setTimeScale(next);
+}
+function initTimeMachineUI() {
+  if (timeMachineEl || typeof document === "undefined") return;
+  // Restore the saved speed (the lab remembers how fast you like time).
+  try {
+    const saved = parseFloat(localStorage.getItem("lab_time_scale") || "");
+    if (TIME_SCALE_PRESETS.includes(saved)) timeScale = saved;
+  } catch {}
+  const el = document.createElement("div");
+  el.id = "time-machine";
+  el.className = "time-machine";
+  el.innerHTML = `
+    <div class="tm-head">
+      <span class="tm-eyebrow">⏱ TIME MACHINE</span>
+      <button type="button" class="tm-collapse" id="tm-collapse" title="Minimise the Time Machine">–</button>
+    </div>
+    <div class="tm-body" id="tm-body">
+      <div class="tm-dial" id="tm-dial" title="Drag the dial to turn time faster or slower">
+        ${TIME_SCALE_PRESETS.map((_, i) => `<span class="tm-tick" style="--a:${TIME_SCALE_ANGLES[i]}deg"></span>`).join("")}
+        <div class="tm-needle" id="tm-needle"></div>
+        <button type="button" class="tm-centre" id="tm-centre" title="Back to real time (1×)">
+          <span class="tm-speed" id="tm-speed">1×</span>
+          <span class="tm-centre-sub">LAB TIME</span>
+        </button>
+      </div>
+      <div class="tm-clock"><span id="tm-lab-clock">Lab 00:00</span><span class="tm-dot">·</span><span id="tm-rate-line">1 real sec = 1 lab sec</span></div>
+      <div class="tm-presets" id="tm-presets">
+        ${TIME_SCALE_PRESETS.map((v, i) => `<button type="button" class="tm-preset" data-scale="${v}" title="${v === 0 ? "Pause time — freeze the lab" : v === 1 ? "Real time" : `${v}× faster — 1 real second = ${v} lab seconds`}">${TIME_SCALE_LABELS[i]}</button>`).join("")}
+      </div>
+      <div class="tm-controls">
+        <button type="button" class="tm-start" id="tm-start" title="Stop time — freeze the whole lab">⏸ STOP</button>
+        <button type="button" class="tm-reset" id="tm-reset" title="Reset the lab clock to 00:00">↺ Reset clock</button>
+      </div>
+      <p class="tm-hint">Heating · cooling · freezing · boiling · reactions — everything in the lab runs at this speed. Camera and rotation stay real-time.</p>
+    </div>
+    <button type="button" class="tm-chip" id="tm-chip" hidden>⏱ <span id="tm-chip-speed">1×</span> · Lab <span id="tm-chip-clock">00:00</span></button>`;
+  document.body.appendChild(el);
+  timeMachineEl = el;
+  timeMachineNeedleEl = el.querySelector("#tm-needle");
+  timeMachineSpeedEl = el.querySelector("#tm-speed");
+  timeMachineClockEl = el.querySelector("#tm-lab-clock");
+  timeMachineRateEl = el.querySelector("#tm-rate-line");
+  timeMachineChipEl = el.querySelector("#tm-chip");
+
+  el.querySelectorAll(".tm-preset").forEach(btn => {
+    btn.addEventListener("click", () => setTimeScale(Number(btn.dataset.scale)));
+  });
+  timeMachineStartBtnEl = el.querySelector("#tm-start");
+  el.querySelector("#tm-start").addEventListener("click", () => toggleTimeMachineRunning());
+  el.querySelector("#tm-reset").addEventListener("click", () => resetTimeMachineClock());
+  el.querySelector("#tm-centre").addEventListener("click", () => setTimeScale(1));
+  el.querySelector("#tm-collapse").addEventListener("click", () => {
+    el.classList.add("is-collapsed");
+    timeMachineChipEl.hidden = false;
+    try { localStorage.setItem("lab_tm_open", "0"); } catch {}
+  });
+  timeMachineChipEl.addEventListener("click", () => {
+    el.classList.remove("is-collapsed");
+    timeMachineChipEl.hidden = true;
+    try { localStorage.setItem("lab_tm_open", "1"); } catch {}
+  });
+  // Mouse wheel over the dial steps the speed.
+  el.querySelector("#tm-dial").addEventListener("wheel", (evt) => {
+    evt.preventDefault();
+    stepTimeScale(evt.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+  // Drag the dial to turn it — snaps to the nearest speed detent.
+  const dial = el.querySelector("#tm-dial");
+  let dialDrag = false;
+  let dialDragStartScale = timeScale;
+  const dialAngleFromEvent = (evt) => {
+    const r = dial.getBoundingClientRect();
+    const dx = evt.clientX - (r.left + r.width / 2);
+    const dy = evt.clientY - (r.top + r.height / 2);
+    return (Math.atan2(dx, -dy) * 180) / Math.PI; // 0° = 12 o'clock, clockwise +
+  };
+  dial.addEventListener("pointerdown", (evt) => {
+    if (evt.target.closest("button")) return; // centre button keeps its own click
+    dialDrag = true;
+    dialDragStartScale = timeScale;
+    dial.setPointerCapture(evt.pointerId);
+    evt.preventDefault();
+  });
+  dial.addEventListener("pointermove", (evt) => {
+    if (!dialDrag) return;
+    const a = Math.max(-135, Math.min(135, dialAngleFromEvent(evt)));
+    const idx = Math.round((a + 135) / (270 / (TIME_SCALE_PRESETS.length - 1)));
+    setTimeScale(TIME_SCALE_PRESETS[idx], { announce: false });
+  });
+  const endDialDrag = () => {
+    if (!dialDrag) return;
+    dialDrag = false;
+    if (timeScale !== dialDragStartScale) {
+      showToast(timeScale === 0
+        ? "⏱ Time Machine: STOPPED — the lab is frozen. Press ▶ START to resume."
+        : timeScale === 1
+          ? "⏱ Time Machine: 1× real time."
+          : `⏱ Time Machine: ${formatTimeScaleLabel(timeScale)} — 1 real second = ${timeScale} lab seconds.`);
+    }
+  };
+  dial.addEventListener("pointerup", endDialDrag);
+  dial.addEventListener("pointercancel", () => { dialDrag = false; });
+  // Compact by default (v2.6.1): the widget lives as a small chip in the
+  // top-left corner and takes almost no space until you open it. The open
+  // state is remembered, so it stays the way you left it.
+  let tmOpen = false;
+  try { tmOpen = localStorage.getItem("lab_tm_open") === "1"; } catch {}
+  if (!tmOpen) {
+    el.classList.add("is-collapsed");
+    timeMachineChipEl.hidden = false;
+  }
+  syncTimeMachineUI();
+  syncTimeMachineClock();
+}
+
 function renderLoop() {
   animFrameId = requestAnimationFrame(renderLoop);
   const nowMs = performance.now();
@@ -10842,6 +11135,11 @@ function renderLoop() {
   const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastRenderTimeMs) / 1000));
   lastRenderTimeMs = nowMs;
   const timeSec = nowMs / 1000;
+  // Time Machine (v2.6): lab time runs at timeScale × real time. simDt is
+  // what every chemistry system consumes; dt stays real for camera,
+  // rotation, toasts and the 5 Hz dock sync.
+  const simDt = dt * timeScale;
+  simTimeSec += simDt;
 
   controls?.update();
 
@@ -10924,7 +11222,11 @@ function renderLoop() {
     const freezeTargetC = isGasChamber ? (vessel.gasState?.coldTargetC ?? null) : null;
     if (freezeTargetC != null && totalHeatW <= 0.5) {
       if (Math.abs(curT - freezeTargetC) > 0.05) {
-        const coolT = curT + (freezeTargetC - curT) * Math.min(1, dt * 0.05);
+        let coolT = curT + (freezeTargetC - curT) * Math.min(1, simDt * 0.05);
+        // Snap the last half-degree: exponential cooling asymptotes just
+        // above the target, so without this N₂ (bp −196 °C) sits at −195.6 °C
+        // for minutes and never liquefies (live-tested).
+        if (Math.abs(coolT - freezeTargetC) < 0.5) coolT = freezeTargetC;
         vessel.gasState.temperatureC = coolT;
         anyThermalChanged = true;
         syncVesselThermalBadge(vessel);
@@ -10954,9 +11256,9 @@ function renderLoop() {
       }
       const heatLossW = BURNER_THERMAL_MODEL.heatLossWPerC * Math.max(0, curT - BURNER_THERMAL_MODEL.ambientC);
       const netPowerW = totalHeatW - heatLossW;
-      const dT = (netPowerW / heatCapacityJperC) * dt;
+      const dT = (netPowerW / heatCapacityJperC) * simDt;
       const nextT = curT > maxCapTempC
-        ? curT + (maxCapTempC - curT) * Math.min(1, dt * 0.14)
+        ? curT + (maxCapTempC - curT) * Math.min(1, simDt * 0.14)
         : Math.max(BURNER_THERMAL_MODEL.ambientC, Math.min(maxCapTempC, curT + dT));
       if (Math.abs(nextT - curT) > 0.0005) {
         if (isGasChamber) vessel.gasState.temperatureC = nextT;
@@ -10987,7 +11289,7 @@ function renderLoop() {
         // (Electrons leaving carry almost no mass; it is molecules escaping as vapour
         // that makes the weight drop.)
         if (!isGasChamber && hasLiquid && nextT >= BURNER_THERMAL_MODEL.boilingPointC - 0.5 && netPowerW > 0) {
-          const evapG = Math.min(vessel.liquid.volumeMl * 0.998, (netPowerW * dt) / BURNER_THERMAL_MODEL.latentHeatJperG);
+          const evapG = Math.min(vessel.liquid.volumeMl * 0.998, (netPowerW * simDt) / BURNER_THERMAL_MODEL.latentHeatJperG);
           if (evapG > 0.0005) {
             vessel.liquid.volumeMl = Math.max(0, vessel.liquid.volumeMl - evapG / 0.998);
             updateApparatusLiquid(vessel);
@@ -11002,7 +11304,7 @@ function renderLoop() {
           const totalMoles = mixTel?.totalMoles ?? vessel.gasState.moles ?? 0;
           if (pressAtm != null && pressAtm > 4 && totalMoles > 0) {
             ensureGasComponents(vessel.gasState, vessel.preset.capacityMl).forEach((c) => {
-              c.moles = Math.max(0, c.moles * (1 - dt * 0.05));
+              c.moles = Math.max(0, c.moles * (1 - simDt * 0.05));
             });
             syncGasComponentAliases(vessel.gasState);
             if (!vessel.ventWarned) {
@@ -11026,7 +11328,7 @@ function renderLoop() {
     } else if (vessel.wasBurnerHeated) {
       if (Math.abs(curT - BURNER_THERMAL_MODEL.ambientC) > 0.05) {
         // Real cooling is gradual too (τ ≈ 50 s, was ≈ 17 s).
-        const coolT = curT + (BURNER_THERMAL_MODEL.ambientC - curT) * Math.min(1, dt * 0.02);
+        const coolT = curT + (BURNER_THERMAL_MODEL.ambientC - curT) * Math.min(1, simDt * 0.02);
         if (isGasChamber) vessel.gasState.temperatureC = coolT;
         else vessel.liquid.temperatureC = coolT;
         anyThermalChanged = true;
@@ -11044,7 +11346,8 @@ function renderLoop() {
     }
 
     if (isGasChamber) {
-      syncGasChamberVisuals(vessel, timeSec);
+      // Gas particles drift in LAB time (v2.6): at 10× they zip, paused they freeze.
+      syncGasChamberVisuals(vessel, simTimeSec);
     }
   }
 
@@ -11064,7 +11367,7 @@ function renderLoop() {
     const rate = flameTargetC > currentMeasuredTempC ? 1.15 : 0.38;
     const delta = flameTargetC - currentMeasuredTempC;
     if (Math.abs(delta) > 0.01) {
-      currentMeasuredTempC += delta * Math.min(1, dt * rate);
+      currentMeasuredTempC += delta * Math.min(1, simDt * rate);
       autoSwitchModuleForTemp(currentMeasuredTempC);
     } else {
       currentMeasuredTempC = flameTargetC;
@@ -11075,7 +11378,7 @@ function renderLoop() {
       : (probeTarget.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
     const delta = liqTempC - currentMeasuredTempC;
     if (Math.abs(delta) > 0.01) {
-      currentMeasuredTempC += delta * Math.min(1, dt * 3.2);
+      currentMeasuredTempC += delta * Math.min(1, simDt * 3.2);
       autoSwitchModuleForTemp(currentMeasuredTempC);
     } else {
       currentMeasuredTempC = liqTempC;
@@ -11085,7 +11388,7 @@ function renderLoop() {
     const amb = BURNER_THERMAL_MODEL.ambientC;
     const delta = amb - currentMeasuredTempC;
     if (Math.abs(delta) > 0.015) {
-      currentMeasuredTempC += delta * Math.min(1, dt * 0.42);
+      currentMeasuredTempC += delta * Math.min(1, simDt * 0.42);
       autoSwitchModuleForTemp(currentMeasuredTempC);
     } else {
       currentMeasuredTempC = amb;
@@ -11096,7 +11399,7 @@ function renderLoop() {
   if (isThermometerToolActive || selectedApparatusId === "thermometer") {
     const tempDelta = currentMeasuredTempC - displayTempC;
     if (Math.abs(tempDelta) > 0.005) {
-      displayTempC += tempDelta * Math.min(1, dt * 8.5);
+      displayTempC += tempDelta * Math.min(1, simDt * 8.5);
       updateThermometerVisuals();
       updateThermometerHud();
     } else if (displayTempC !== currentMeasuredTempC) {
@@ -11106,7 +11409,7 @@ function renderLoop() {
     }
   } else if (Math.abs(displayTempC - currentMeasuredTempC) > 0.01) {
     // Keep displayTempC cooling in background even when probe rests on Iron bench
-    displayTempC += (currentMeasuredTempC - displayTempC) * Math.min(1, dt * 8.5);
+    displayTempC += (currentMeasuredTempC - displayTempC) * Math.min(1, simDt * 8.5);
   }
 
   // Keep each vessel's compact thermal display cleanly oriented along the glass wall facing camera
@@ -11157,6 +11460,9 @@ function renderLoop() {
       rotateTurnQueue = 0;
     }
   }
+
+  // Time Machine lab clock (v2.6): updates only when the displayed second changes.
+  syncTimeMachineClock();
 
   updateDroplets();
   renderer?.render(scene, camera);
@@ -11331,6 +11637,7 @@ function initLabStage() {
     updateDetailsCard(getPreset("beaker", 250), false);
     setTransferDose(1);
     updateUI();
+    initTimeMachineUI();
 
     sceneResizeObserver = new ResizeObserver(handleResize);
     sceneResizeObserver.observe(container);
