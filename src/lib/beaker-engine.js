@@ -11,8 +11,11 @@ import {
   GAS_CHAMBER_GASES,
   GAS_CHAMBER_ELEMENTS,
   ALL_GAS_CHAMBER_SPECS,
+  GAS_CHAMBER_MAX_COMPONENTS,
   getGasChamberSpecById,
-  computeGasChamberState
+  computeGasChamberState,
+  computeGasChamberMixtureState,
+  formatScientificCount
 } from "./gas-chamber-data";
 import {
   BALANCE_UNITS,
@@ -220,6 +223,106 @@ const defaultGasChamberSettings = {
   fillMult: 1.0,
   hvIonizerOn: false
 };
+
+// ── Multi-gas chamber (v2.3) ────────────────────────────────────────────────
+// gasState.components is the source of truth: up to 4 gases, each with its own
+// amount. specId / moles / fillMult stay as live aliases of components[0] so
+// older reads (display name, OLED, probe) keep working for the first gas.
+function gasComponentMoles(capacityMl, fillMult) {
+  return ((Number(capacityMl) || 250) / 1000) / 24.16 * (Number(fillMult) || 1);
+}
+
+function ensureGasComponents(gs, capacityMl = 250) {
+  if (!gs) return [];
+  if (!Array.isArray(gs.components) || gs.components.length === 0) {
+    gs.components = [{
+      specId: gs.specId || defaultGasChamberSettings.specId,
+      moles: gs.moles ?? gasComponentMoles(capacityMl, gs.fillMult ?? 1),
+      fillMult: gs.fillMult ?? 1
+    }];
+  }
+  gs.components = gs.components
+    .filter((c) => c && c.specId && (Number(c.moles) || 0) > 0.00001)
+    .slice(0, GAS_CHAMBER_MAX_COMPONENTS);
+  if (gs.components.length === 0) {
+    gs.components = [{ specId: "gas:nitrogen", moles: gasComponentMoles(capacityMl, 1), fillMult: 1 }];
+  }
+  syncGasComponentAliases(gs);
+  return gs.components;
+}
+
+function syncGasComponentAliases(gs) {
+  const first = Array.isArray(gs?.components) && gs.components[0];
+  if (!first) return;
+  gs.specId = first.specId;
+  gs.moles = first.moles;
+  gs.fillMult = first.fillMult;
+}
+
+function getGasMixtureTelemetry(chamber, tempCOverride = null) {
+  const gs = chamber?.gasState;
+  if (!gs) return null;
+  return computeGasChamberMixtureState({
+    components: ensureGasComponents(gs, chamber?.preset?.capacityMl),
+    volumeMl: chamber?.preset?.capacityMl ?? 250,
+    tempC: tempCOverride ?? (gs.temperatureC ?? BURNER_THERMAL_MODEL.ambientC),
+    hvIonizerOn: !!gs.hvIonizerOn
+  });
+}
+
+// ── Known gas reactions (v2.3) ───────────────────────────────────────────────
+// Only reactions with verified textbook conditions fire. Anything else is left
+// unreacted — the app never invents a reaction.
+//   2H₂ + O₂ → 2H₂O : fires at ≥ 550 °C, or with the ionizer spark at ≥ 300 °C.
+//   H₂ + Cl₂ → 2HCl : fires on the ionizer spark (light/UV initiation).
+//   N₂ + 3H₂ → 2NH₃ (Haber): needs an iron catalyst + ~300 bar — NOT fired here;
+//   the panel says so honestly instead (see syncGasChamberControlRoomUI).
+function checkGasMixtureReactions(chamber) {
+  const gs = chamber?.gasState;
+  if (!gs) return;
+  const comps = ensureGasComponents(gs, chamber?.preset?.capacityMl);
+  const tempC = gs.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+  const find = (id) => comps.find((c) => c.specId === id);
+  const react = (reactants, productId, productCoeff, toastMsg) => {
+    // reactants: [{id, coeff}] — extent is set by the limiting reagent.
+    const extent = Math.min(...reactants.map((r) => {
+      const c = find(r.id);
+      return c ? (Number(c.moles) || 0) / r.coeff : 0;
+    }));
+    if (!(extent > 0.0005)) return false;
+    for (const r of reactants) {
+      const c = find(r.id);
+      if (c) c.moles = Math.max(0, (Number(c.moles) || 0) - r.coeff * extent);
+    }
+    // Drop fully consumed reactants (the limiting reagent hits zero), then add
+    // the product — a slot is free because a reactant was just removed.
+    gs.components = comps.filter((c) => (Number(c.moles) || 0) > 0.00001);
+    const existing = gs.components.find((c) => c.specId === productId);
+    if (existing) {
+      existing.moles += productCoeff * extent;
+    } else {
+      gs.components.push({ specId: productId, moles: productCoeff * extent, fillMult: 1 });
+    }
+    syncGasComponentAliases(gs);
+    gs.reactionFlashUntil = performance.now() / 1000 + 1.5;
+    syncGasChamberVisuals(chamber, performance.now() / 1000);
+    syncVesselThermalBadge(chamber, true);
+    renderInventoryList();
+    syncGasChamberControlRoomUI(true);
+    showToast(toastMsg, 5200);
+    return true;
+  };
+
+  const h2 = find("gas:hydrogen");
+  const o2 = find("gas:oxygen");
+  if (h2 && o2 && (tempC >= 550 || (gs.hvIonizerOn && tempC >= 300))) {
+    if (react([{ id: "gas:hydrogen", coeff: 2 }, { id: "gas:oxygen", coeff: 1 }], "gas:water", 2, "💥 2H₂ + O₂ → 2H₂O — water formed!")) return;
+  }
+  const cl2 = find("gas:chlorine");
+  if (h2 && cl2 && gs.hvIonizerOn) {
+    react([{ id: "gas:hydrogen", coeff: 1 }, { id: "gas:chlorine", coeff: 1 }], "gas:hcl", 2, "💥 H₂ + Cl₂ → 2HCl — hydrogen chloride formed!");
+  }
+}
 
 const defaultScaleSettings = {
   unitId: "g",
@@ -455,8 +558,9 @@ function getApparatusDisplayName(item) {
   if (item.type === "burner") return `${item.preset.label} Electric Burner`;
   if (item.type === "scale") return `${item.preset.label} Digital Balance`;
   if (item.type === "gaschamber") {
-    const gSpec = getGasChamberSpecById(item.gasState?.specId);
-    return `${item.preset.label} Gas Chamber (${gSpec.symbol})`;
+    const mix = getGasMixtureTelemetry(item);
+    const label = mix ? mix.summary : getGasChamberSpecById(item.gasState?.specId).symbol;
+    return `${item.preset.label} Gas Chamber (${label})`;
   }
   const kind = item.type === "flask"
     ? "Flask"
@@ -2663,15 +2767,10 @@ function renderBurnerOledCanvas(canvas, ctx, burnerItem, spec, vessel, powerW) {
     ctx.fillStyle = "#ffffff";
     ctx.font = "900 32px Inter, sans-serif";
     if (vessel.type === "gaschamber") {
-      const tel = computeGasChamberState({
-        specId: vessel.gasState?.specId,
-        volumeMl: vessel.preset.capacityMl,
-        tempC: vessel.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC,
-        moles: vessel.gasState?.moles,
-        hvIonizerOn: vessel.gasState?.hvIonizerOn
-      });
+      const mix = getGasMixtureTelemetry(vessel);
+      const tel = mix?.dominant;
       ctx.fillText(
-        `${vessel.preset.label} Gas Cell · ${tel.spec.symbol} · ${tel.phase} · ${tel.pressureAtm.toFixed(1)} atm`,
+        `${vessel.preset.label} Gas Cell · ${mix?.summary || tel?.spec.symbol} · ${mix?.phaseSummary || tel?.phase} · ${(mix?.totalPressureAtm ?? tel?.pressureAtm ?? 0).toFixed(1)} atm`,
         164,
         648
       );
@@ -3633,7 +3732,8 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
 
   const unit = getActiveLabTempUnit();
   const isGasChamber = item.type === "gaschamber";
-  const gasTel = isGasChamber
+  const gasMix = isGasChamber ? getGasMixtureTelemetry(item) : null;
+  const gasTel = gasMix?.dominant || (isGasChamber
     ? computeGasChamberState({
         specId: item.gasState?.specId,
         volumeMl: item.preset.capacityMl,
@@ -3641,16 +3741,16 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
         moles: item.gasState?.moles,
         hvIonizerOn: item.gasState?.hvIonizerOn
       })
-    : null;
+    : null);
   const tempC = isGasChamber
     ? gasTel.tempC
     : (item.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
   const hasLiquid = isGasChamber ? true : (item.liquid?.volumeMl ?? 0) > 0.005;
   const zone = isGasChamber
     ? {
-        label: `${gasTel.spec.symbol} · ${gasTel.phase} · ${gasTel.pressureAtm.toFixed(1)} atm`,
-        colorHex: gasTel.phase === "PLASMA" ? "#e879f9" : (gasTel.phase === "SOLID" ? "#cbd5e1" : (gasTel.phase === "LIQUID" ? "#38bdf8" : gasTel.spec.innerHex)),
-        bgTint: gasTel.phase === "PLASMA" ? "rgba(147, 51, 234, 0.36)" : "rgba(14, 116, 144, 0.34)"
+        label: `${gasMix?.summary || gasTel.spec.symbol} · ${gasMix?.phaseSummary || gasTel.phase} · ${(gasMix?.totalPressureAtm ?? gasTel.pressureAtm).toFixed(1)} atm`,
+        colorHex: gasMix?.anyPlasma ? "#e879f9" : (gasTel.phase === "SOLID" ? "#cbd5e1" : (gasTel.phase === "LIQUID" ? "#38bdf8" : gasTel.spec.innerHex)),
+        bgTint: gasMix?.anyPlasma ? "rgba(147, 51, 234, 0.36)" : "rgba(14, 116, 144, 0.34)"
       }
     : getThermalZoneInfo(tempC, hasLiquid);
 
@@ -3698,8 +3798,9 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
 
   // Crisp luminous temperature digits
   const tempVal = formatBurnerTemp(tempC, unit, Math.abs(tempC) >= 200 ? 0 : 1, false);
-  const heroLine = isGasChamber && gasTel.electronsReleased > 1e6
-    ? `${tempVal} · ${gasTel.electronsFormatted}`
+  const totalElectrons = isGasChamber ? (gasMix?.totalElectronsReleased ?? gasTel.electronsReleased) : 0;
+  const heroLine = isGasChamber && totalElectrons > 1e6
+    ? `${tempVal} · ${gasMix?.totalElectronsFormatted || gasTel.electronsFormatted}`
     : tempVal;
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";
@@ -3834,7 +3935,7 @@ function syncVesselThermalBadge(item, forceRedraw = false) {
   const vol = item.liquid?.volumeMl ?? 0;
   const hasLiquid = isGasChamber ? true : vol > 0.005;
   const zoneLabel = isGasChamber
-    ? `${item.gasState?.specId || ""}|${item.gasState?.fillMult || 1}|${!!item.gasState?.hvIonizerOn}`
+    ? `${ensureGasComponents(item.gasState, item.preset.capacityMl).map((c) => `${c.specId}:${(Number(c.moles) || 0).toFixed(4)}`).join(";")}|${!!item.gasState?.hvIonizerOn}|${item.gasState?.coldTargetC ?? "off"}`
     : getThermalZoneInfo(tempC, hasLiquid).label;
   const metaSig = `${unit}|${vol.toFixed(2)}|${zoneLabel}`;
   const tempKey = Math.abs(tempC) >= 200 ? String(Math.round(tempC)) : (Math.round(tempC * 2) / 2).toFixed(1);
@@ -3876,6 +3977,7 @@ function orientVesselBadgesToCamera() {
 }
 
 const _electronDummy = new THREE.Object3D();
+const _particleColor = new THREE.Color("#ffffff");
 
 function create3DGasChamberGroup(preset, id) {
   const r = (preset.diameterMm / 2) * SCALE_FACTOR;
@@ -4119,7 +4221,11 @@ function syncGasChamberVisuals(item, timeSec = 0) {
   if (!refs) return;
 
   const gs = item.gasState;
-  const tel = computeGasChamberState({
+  // Mixture telemetry (v2.3): per-gas phase / partial pressure / electrons,
+  // Dalton total pressure, mole-weighted glow colour. `tel` stays the dominant
+  // (largest-moles) component for the single-value displays.
+  const mix = getGasMixtureTelemetry(item);
+  const tel = mix?.dominant || computeGasChamberState({
     specId: gs.specId,
     volumeMl: item.preset.capacityMl,
     tempC: gs.temperatureC,
@@ -4127,48 +4233,78 @@ function syncGasChamberVisuals(item, timeSec = 0) {
     hvIonizerOn: gs.hvIonizerOn
   });
   gs.lastTelemetry = tel;
+  gs.lastMixtureTelemetry = mix;
 
-  const isPlasma = tel.phase === "PLASMA";
-  const isGas = tel.phase === "GAS";
-  const isLiquid = tel.phase === "LIQUID";
-  const isSolid = tel.phase === "SOLID";
+  const isPlasma = !!mix?.anyPlasma;
+  const isGas = !!mix && mix.components.some((c) => c.phase === "GAS" || c.phase === "PLASMA");
+  const isLiquid = !!mix?.anyLiquid;
+  const isSolid = !!mix?.anySolid;
+  const liquidComp = mix?.components.filter((c) => c.phase === "LIQUID").sort((a, b) => b.moles - a.moles)[0] || null;
+  const solidComp = mix?.components.filter((c) => c.phase === "SOLID").sort((a, b) => b.moles - a.moles)[0] || null;
 
   refs.solidCore.visible = isSolid;
   refs.liquidPool.visible = isLiquid;
   refs.gasGlow.visible = isGas || isPlasma;
 
-  if (isLiquid) {
-    refs.liquidPoolMat.color.set(tel.spec.innerHex);
+  if (isLiquid && liquidComp) {
+    refs.liquidPoolMat.color.set(liquidComp.spec.innerHex);
   }
-  if (isSolid) {
-    refs.solidMat.color.set(tel.spec.coreHex);
+  if (isSolid && solidComp) {
+    refs.solidMat.color.set(solidComp.spec.coreHex);
   }
 
   // Electrode & plasma emission glow
   if (gs.hvIonizerOn || isPlasma) {
-    refs.electrodeMat.emissive.set(tel.spec.innerHex);
+    refs.electrodeMat.emissive.set(mix?.mixtureHex || tel.spec.innerHex);
     refs.electrodeMat.emissiveIntensity = isPlasma ? 2.2 : 1.0;
   } else {
     refs.electrodeMat.emissive.setHex(0x000000);
     refs.electrodeMat.emissiveIntensity = 0;
   }
 
+  // Reaction flash (v2.3): a fresh reaction lights the chamber for ~1.5 s.
+  const flashing = gs.reactionFlashUntil && timeSec < gs.reactionFlashUntil;
   if (refs.gasGlow.visible) {
-    refs.gasGlowMat.color.set(isPlasma ? tel.spec.coreHex : tel.spec.innerHex);
-    refs.gasGlowMat.opacity = isPlasma
-      ? 0.28 + Math.min(0.32, tel.ionizationPct / 160)
-      : Math.min(0.30, 0.13 + tel.pressureAtm * 0.04);
+    refs.gasGlowMat.color.set(isPlasma ? (mix?.dominant?.spec.coreHex || tel.spec.coreHex) : (mix?.mixtureHex || tel.spec.innerHex));
+    refs.gasGlowMat.opacity = flashing
+      ? 0.55
+      : (isPlasma
+        ? 0.28 + Math.min(0.32, tel.ionizationPct / 160)
+        : Math.min(0.30, 0.13 + (mix?.totalPressureAtm ?? tel.pressureAtm) * 0.04));
+    // Frost haze while frozen: the glow turns faintly brighter below 0 °C.
+    if (gs.temperatureC <= 0) {
+      refs.gasGlowMat.opacity = Math.min(0.5, refs.gasGlowMat.opacity + 0.08);
+    }
   }
 
-  // Animate free-electron (e-) & kinetic molecule swarm
-  const showParticles = !isSolid;
+  // Animate free-electron (e-) & kinetic molecule swarm.
+  // Particles are split across the gases by mole fraction, each in its own
+  // gas's colour — that is how you SEE the mixture. A single gas keeps its
+  // own colour exactly as before.
+  const showParticles = isGas || isLiquid;
   refs.electronInst.visible = showParticles;
   if (showParticles) {
-    refs.electronMat.color.set(isPlasma ? "#fef08a" : tel.spec.innerHex);
+    refs.electronMat.color.set("#ffffff");
     const speedFactor = prefersReducedMotion ? 0.25 : Math.min(6.5, Math.max(0.5, tel.rmsSpeedMs / 320));
-    const activeCount = isLiquid
+    const totalIonPct = mix ? Math.max(...mix.components.map((c) => c.ionizationPct)) : tel.ionizationPct;
+    const activeCount = isLiquid && !isGas
       ? 8
-      : (isPlasma ? refs.particles.length : Math.min(refs.particles.length, Math.max(10, Math.round(10 + tel.ionizationPct * 0.3))));
+      : (isPlasma ? refs.particles.length : Math.min(refs.particles.length, Math.max(10, Math.round(10 + totalIonPct * 0.3))));
+
+    // Assign each particle to a gas (by mole fraction) when the mixture changes.
+    const mixSig = mix ? mix.components.map((c) => `${c.spec.id}:${c.moleFraction.toFixed(2)}`).join("|") : "";
+    if (refs._particleMixSig !== mixSig) {
+      refs._particleMixSig = mixSig;
+      const comps = mix?.components || [];
+      let acc = 0;
+      const bounds = comps.map((c) => { acc += c.moleFraction; return acc; });
+      for (let i = 0; i < refs.particles.length; i++) {
+        const f = refs.particles.length > 1 ? i / (refs.particles.length - 1) : 0;
+        let idx = bounds.findIndex((b) => f < b);
+        if (idx < 0) idx = comps.length - 1;
+        refs.particles[i].speciesIdx = Math.max(0, idx);
+      }
+    }
 
     for (let i = 0; i < refs.particles.length; i++) {
       if (i >= activeCount) {
@@ -4179,6 +4315,8 @@ function syncGasChamberVisuals(item, timeSec = 0) {
         continue;
       }
       const p = refs.particles[i];
+      const pComp = mix?.components[p.speciesIdx ?? 0] || null;
+      refs.electronInst.setColorAt(i, _particleColor.set(isPlasma ? "#fef08a" : (pComp?.spec.innerHex || tel.spec.innerHex)));
       const ang = p.angle + timeSec * speedFactor * p.speedMult;
       const rad = refs.innerR * p.radFrac * (isPlasma ? (0.85 + 0.2 * Math.sin(timeSec * 5 + p.phase)) : 1.0);
       const ySpan = isLiquid ? refs.chamberH * 0.26 : refs.chamberH * 0.82;
@@ -4190,11 +4328,13 @@ function syncGasChamberVisuals(item, timeSec = 0) {
       refs.electronInst.setMatrixAt(i, _electronDummy.matrix);
     }
     refs.electronInst.instanceMatrix.needsUpdate = true;
+    if (refs.electronInst.instanceColor) refs.electronInst.instanceColor.needsUpdate = true;
   }
 
   // Spin brass valve wheel gently when venting/loading or pressurizing
   if (refs.valveWheel) {
-    refs.valveWheel.rotation.z = (gs.fillMult || 1) * 0.65;
+    const totalFill = mix ? mix.components.reduce((s, c) => s + (c.moles > 0 ? 1 : 0), 0) : (gs.fillMult || 1);
+    refs.valveWheel.rotation.z = Math.max(0.65, totalFill * 0.65);
   }
 }
 
@@ -4209,9 +4349,7 @@ function getSelectedOrPrimaryGasChamber() {
   return null;
 }
 
-function populateGasChamberSpeciesSelect(selectedId = defaultGasChamberSettings.specId) {
-  const sel = $("#gaschamber-species-select");
-  if (!sel) return;
+function gasChamberSpeciesOptionsHtml(selectedId) {
   // Short labels on purpose: the full "B.P. · IE₁" text was clipped off at the right
   // edge of the select box. Boiling point + ionization energy stay visible in the
   // live telemetry card below the selector.
@@ -4221,55 +4359,74 @@ function populateGasChamberSpeciesSelect(selectedId = defaultGasChamberSettings.
   const elOpts = GAS_CHAMBER_ELEMENTS.map(el => {
     return `<option value="${el.id}"${el.id === selectedId ? " selected" : ""}>${el.z}. ${el.name}</option>`;
   }).join("");
-  sel.innerHTML = `<optgroup label="Laboratory Gases (${GAS_CHAMBER_GASES.length})">${gasOpts}</optgroup><optgroup label="Periodic Elements (Z=1..118)">${elOpts}</optgroup>`;
-  sel.value = selectedId;
+  return `<optgroup label="Laboratory Gases (${GAS_CHAMBER_GASES.length})">${gasOpts}</optgroup><optgroup label="Periodic Elements (Z=1..118)">${elOpts}</optgroup>`;
+}
+
+function populateGasChamberSpeciesSelect() {
+  const chamber = getSelectedOrPrimaryGasChamber();
+  const comps = ensureGasComponents(
+    chamber?.gasState || { specId: defaultGasChamberSettings.specId, fillMult: defaultGasChamberSettings.fillMult },
+    chamber?.preset?.capacityMl
+  );
+  for (let slot = 0; slot < GAS_CHAMBER_MAX_COMPONENTS; slot++) {
+    const sel = $(slot === 0 ? "#gaschamber-species-select" : `#gaschamber-species-select-${slot}`);
+    if (!sel) continue;
+    const selId = comps[slot]?.specId || defaultGasChamberSettings.specId;
+    sel.innerHTML = gasChamberSpeciesOptionsHtml(selId);
+    sel.value = selId;
+  }
 }
 
 let lastGasChamberUiSig = "";
 let lastGcTempC = null; // previous chamber temperature, for the heating/cooling electron behaviour line
 
 // Discharge (glow) colour of each lab gas, from standard discharge-tube colours.
+// Short 1–3 word names on purpose (v2.3): the old full sentences crowded the panel.
 // Elements fall back to a generic line; the 3D glow itself always uses the spec's own hex.
 const GAS_CHAMBER_GLOW_COLOUR_NAMES = {
-  "gas:nitrogen": "Colourless — violet-blue glow when ionised",
-  "gas:oxygen": "Pale blue-violet glow",
-  "gas:hydrogen": "Blue-violet glow",
-  "gas:helium": "Pink-orange glow",
-  "gas:neon": "Red-orange glow",
-  "gas:argon": "Violet glow",
-  "gas:krypton": "Lavender-white glow",
-  "gas:xenon": "Blue glow",
-  "gas:co2": "Pale blue-white glow",
-  "gas:carbon-dioxide": "Pale blue-white glow",
-  "gas:co": "Pale blue glow",
-  "gas:carbon-monoxide": "Pale blue glow",
-  "gas:methane": "Pale blue glow",
-  "gas:propane": "Blue glow",
-  "gas:butane": "Blue glow",
-  "gas:acetylene": "Bright blue-white glow",
-  "gas:oxyacetylene": "Bright blue-white glow",
-  "gas:ammonia": "Pale violet glow",
-  "gas:nitrous": "Blue glow",
-  "gas:nitrous-oxide": "Blue glow",
-  "gas:cyanogen": "Violet glow"
+  "gas:nitrogen": "Violet-blue",
+  "gas:oxygen": "Pale blue-violet",
+  "gas:hydrogen": "Blue-violet",
+  "gas:helium": "Pink-orange",
+  "gas:neon": "Red-orange",
+  "gas:argon": "Violet",
+  "gas:krypton": "Lavender-white",
+  "gas:xenon": "Blue",
+  "gas:co2": "Pale blue-white",
+  "gas:carbon-dioxide": "Pale blue-white",
+  "gas:co": "Pale blue",
+  "gas:carbon-monoxide": "Pale blue",
+  "gas:methane": "Pale blue",
+  "gas:propane": "Blue",
+  "gas:butane": "Blue",
+  "gas:acetylene": "Blue-white",
+  "gas:oxyacetylene": "Blue-white",
+  "gas:ammonia": "Pale violet",
+  "gas:nitrous": "Blue",
+  "gas:nitrous-oxide": "Blue",
+  "gas:cyanogen": "Violet",
+  "gas:chlorine": "Pale green",
+  "gas:water": "Pale blue",
+  "gas:hcl": "Colourless"
 };
 
 function getGasChamberGlowColourName(spec) {
   if (!spec) return "—";
-  return GAS_CHAMBER_GLOW_COLOUR_NAMES[spec.id] || "Spectral glow when ionised";
+  return GAS_CHAMBER_GLOW_COLOUR_NAMES[spec.id] || "Spectral glow";
 }
 
 // Plain-words electron behaviour: heating speeds electrons up (more escape, glow rises),
-// cooling slows them back down. Matches the thermionic-emission physics in the model.
+// cooling slows them back down. One word only (v2.3) — the panel shows a state chip,
+// not a sentence. Matches the thermionic-emission physics in the model.
 function getGasChamberElectronBehaviour(tel, prevTempC, hvOn) {
   if (!tel) return "—";
-  if (tel.phase === "PLASMA") return "Plasma — electrons free, gas glowing bright";
-  if (hvOn) return "Ionizer ON — cathode emitting electrons";
-  if (prevTempC != null && tel.tempC - prevTempC > 0.02) return "Heating — electrons speeding up, more escaping";
-  if (prevTempC != null && prevTempC - tel.tempC > 0.02) return "Cooling — electrons slowing down, settling back";
-  if (tel.tempC > 320) return "Hot — electrons excited, near escape";
-  if (tel.ionizationPct >= 1.5) return "Excited — electrons escaping, glow rising";
-  return "Calm — electrons slow, near rest";
+  if (tel.phase === "PLASMA") return "Plasma";
+  if (hvOn) return "Ionizer";
+  if (prevTempC != null && tel.tempC - prevTempC > 0.02) return "Heating";
+  if (prevTempC != null && prevTempC - tel.tempC > 0.02) return "Cooling";
+  if (tel.tempC > 320) return "Hot";
+  if (tel.ionizationPct >= 1.5) return "Excited";
+  return "Calm";
 }
 
 function syncGasChamberControlRoomUI(force = false) {
@@ -4281,10 +4438,20 @@ function syncGasChamberControlRoomUI(force = false) {
     fillMult: defaultGasChamberSettings.fillMult,
     hvIonizerOn: defaultGasChamberSettings.hvIonizerOn,
     temperatureC: BURNER_THERMAL_MODEL.ambientC,
-    moles: (250 / 1000) / 24.16 * defaultGasChamberSettings.fillMult
+    moles: (250 / 1000) / 24.16 * defaultGasChamberSettings.fillMult,
+    coldTargetC: null
   };
   const volMl = chamber?.preset?.capacityMl || Number($("#gaschamber-capacity-select")?.value || 250);
-  const tel = computeGasChamberState({
+  const comps = ensureGasComponents(gs, volMl);
+  const mix = chamber
+    ? getGasMixtureTelemetry(chamber)
+    : computeGasChamberMixtureState({
+        components: comps,
+        volumeMl: volMl,
+        tempC: gs.temperatureC,
+        hvIonizerOn: !!gs.hvIonizerOn
+      });
+  const tel = mix?.dominant || computeGasChamberState({
     specId: gs.specId,
     volumeMl: volMl,
     tempC: gs.temperatureC,
@@ -4292,30 +4459,57 @@ function syncGasChamberControlRoomUI(force = false) {
     hvIonizerOn: gs.hvIonizerOn
   });
 
-  const sig = `${chamber?.id || "preview"}|${volMl}|${tel.spec.id}|${gs.fillMult}|${gs.hvIonizerOn}|${tel.tempC.toFixed(1)}|${burnerTempUnit}`;
+  const compSig = comps.map((c) => `${c.specId}:${(Number(c.moles) || 0).toFixed(4)}:${c.fillMult ?? 1}`).join(";");
+  const sig = `${chamber?.id || "preview"}|${volMl}|${compSig}|${gs.hvIonizerOn}|${tel.tempC.toFixed(1)}|${gs.coldTargetC ?? "off"}|${burnerTempUnit}`;
   if (!force && sig === lastGasChamberUiSig) return;
   lastGasChamberUiSig = sig;
 
-  const specSel = $("#gaschamber-species-select");
-  if (specSel && specSel.options.length <= 1) {
-    populateGasChamberSpeciesSelect(tel.spec.id);
-  } else if (specSel && specSel.value !== tel.spec.id) {
-    specSel.value = tel.spec.id;
+  // 4 gas slots (v2.3): species + amount per slot, remove per slot, add up to 4.
+  const specSel0 = $("#gaschamber-species-select");
+  if (specSel0 && specSel0.options.length <= 1) populateGasChamberSpeciesSelect();
+  for (let slot = 0; slot < GAS_CHAMBER_MAX_COMPONENTS; slot++) {
+    const row = $(`#gaschamber-slot-${slot}`);
+    if (row) row.hidden = slot >= comps.length;
+    const sel = $(slot === 0 ? "#gaschamber-species-select" : `#gaschamber-species-select-${slot}`);
+    if (sel && comps[slot] && sel.value !== comps[slot].specId) sel.value = comps[slot].specId;
+    const fillSel = $(slot === 0 ? "#gaschamber-fill-select" : `#gaschamber-fill-select-${slot}`);
+    if (fillSel && comps[slot]) fillSel.value = String(comps[slot].fillMult ?? 1);
+    const rmBtn = $(`#gaschamber-remove-${slot}`);
+    if (rmBtn) rmBtn.hidden = comps.length <= 1;
+  }
+  const addBtn = $("#gaschamber-add-btn");
+  if (addBtn) {
+    addBtn.hidden = comps.length >= GAS_CHAMBER_MAX_COMPONENTS;
+    addBtn.disabled = comps.length >= GAS_CHAMBER_MAX_COMPONENTS;
   }
 
-  const fillSel = $("#gaschamber-fill-select");
-  if (fillSel) fillSel.value = String(gs.fillMult ?? 1);
+  // Freeze buttons: 0 °C (ice) / −78 °C (dry ice) / −196 °C (liquid N₂) / off.
+  document.querySelectorAll(".gaschamber-freeze-btn").forEach((btn) => {
+    const target = btn.getAttribute("data-freeze-target");
+    const active = target === "off" ? gs.coldTargetC == null : Number(target) === gs.coldTargetC;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
 
   const ionBtn = $("#gaschamber-ionizer-btn");
   if (ionBtn) {
     ionBtn.classList.toggle("is-active", !!gs.hvIonizerOn);
     ionBtn.setAttribute("aria-pressed", String(!!gs.hvIonizerOn));
-    ionBtn.textContent = gs.hvIonizerOn ? "⚡ Cathode Ionizer: ON" : "⚡ Cathode Ionizer: OFF";
+    ionBtn.textContent = "⚡ Ionizer";
   }
 
+  // Live card: 1 hero line (mixture + temperature), per-gas phase chips, then
+  // 4 key numbers. Everything else lives behind the Details toggle.
   const titleEl = $("#gc-live-title");
   if (titleEl) {
-    titleEl.textContent = `${tel.spec.symbol} · ${tel.spec.name} (${formatBurnerTemp(tel.tempC, burnerTempUnit, 1)})`;
+    titleEl.textContent = `${mix?.summary || tel.spec.symbol} (${formatBurnerTemp(tel.tempC, burnerTempUnit, 1)})`;
+  }
+  const phasesEl = $("#gc-live-phases");
+  if (phasesEl && mix) {
+    phasesEl.innerHTML = mix.components.map((c) => {
+      const cls = c.phase === "PLASMA" ? "is-plasma" : (c.phase === "LIQUID" ? "is-liquid" : (c.phase === "SOLID" ? "is-solid" : ""));
+      return `<span class="gc-phase-pill ${cls}">${c.spec.symbol} ${c.phase}</span>`;
+    }).join("");
   }
   const phaseEl = $("#gc-live-phase");
   if (phaseEl) {
@@ -4325,29 +4519,46 @@ function syncGasChamberControlRoomUI(force = false) {
     else if (tel.phase === "LIQUID") phaseEl.classList.add("is-liquid");
     else if (tel.phase === "SOLID") phaseEl.classList.add("is-solid");
   }
+  const totalEl = $("#gc-live-total");
+  if (totalEl && mix) {
+    totalEl.textContent = `${mix.components.length} gas${mix.components.length > 1 ? "es" : ""} · ${mix.totalMoles.toFixed(3)} mol · ${mix.totalPressureAtm.toFixed(2)} atm`;
+  }
 
   const mpStr = tel.spec.meltingC != null ? formatBurnerTemp(tel.spec.meltingC, burnerTempUnit, 0, true) : "—";
   const bpStr = formatBurnerTemp(tel.spec.boilingC, burnerTempUnit, 0, true);
   const mpbpEl = $("#gc-live-mpbp");
   if (mpbpEl) mpbpEl.textContent = `${mpStr} / ${bpStr}`;
   const pressEl = $("#gc-live-press");
-  if (pressEl) pressEl.textContent = `${tel.pressureAtm.toFixed(2)} atm`;
+  if (pressEl) pressEl.textContent = `${(mix?.totalPressureAtm ?? tel.pressureAtm).toFixed(2)} atm`;
   const ieEl = $("#gc-live-ie");
   if (ieEl) ieEl.textContent = `${tel.spec.ionizationEv.toFixed(2)} eV (${tel.spec.valenceElectrons} val e⁻)`;
   const elEl = $("#gc-live-electrons");
-  if (elEl) elEl.textContent = `${tel.electronsFormatted} (${tel.ionizationPct.toFixed(2)}%)`;
+  if (elEl) elEl.textContent = formatScientificCount(mix?.totalElectronsReleased ?? tel.electronsReleased);
   const spdEl = $("#gc-live-speed");
   if (spdEl) spdEl.textContent = `${Math.round(tel.rmsSpeedMs)} m/s`;
   const lamEl = $("#gc-live-lambda");
   if (lamEl) lamEl.textContent = tel.spec.wavelengthNm;
+  const partialsEl = $("#gc-live-partials");
+  if (partialsEl && mix) {
+    partialsEl.textContent = mix.components.map((c) => `${c.spec.symbol} ${c.partialPressureAtm.toFixed(2)} atm`).join(" · ");
+  }
   const colourTextEl = $("#gc-live-colour-text");
   if (colourTextEl) colourTextEl.textContent = getGasChamberGlowColourName(tel.spec);
   const colourDotEl = $("#gc-live-colour-dot");
-  if (colourDotEl) colourDotEl.style.background = tel.spec.innerHex;
+  if (colourDotEl) colourDotEl.style.background = mix?.mixtureHex || tel.spec.innerHex;
   const behEl = $("#gc-live-behaviour");
   if (behEl) {
     behEl.textContent = getGasChamberElectronBehaviour(tel, lastGcTempC, !!gs.hvIonizerOn);
     lastGcTempC = tel.tempC;
+  }
+  // Honest Haber note: N₂ + 3H₂ → 2NH₃ needs an iron catalyst and ~300 bar.
+  // This chamber has neither, so the mixture simply does not react — say so.
+  const noteEl = $("#gc-live-note");
+  if (noteEl) {
+    const ids = new Set(comps.map((c) => c.specId));
+    const haber = ids.has("gas:nitrogen") && ids.has("gas:hydrogen");
+    noteEl.hidden = !haber;
+    if (haber) noteEl.textContent = "Haber: N₂ + 3H₂ → 2NH₃ needs iron catalyst + ~300 bar — too slow here.";
   }
 }
 
@@ -4377,65 +4588,126 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
 
 function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
   if (!canvas || !ctx || !tel) return;
-  const w = canvas.width;
-  const h = canvas.height;
+  const w = canvas.width; // 1024
+  const h = canvas.height; // 256
   ctx.clearRect(0, 0, w, h);
 
-  // Backlit analytical green-cyan laboratory LCD
+  // Backlit analytical LCD — brighter than before so it reads at normal zoom.
+  // Canvas is 1024x256 and the plane matches its aspect, so nothing stretches.
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, tel.overload ? "#3b0a0a" : "#07261f");
-  grad.addColorStop(1, tel.overload ? "#1e0707" : "#041612");
+  grad.addColorStop(0, tel.overload ? "#450a0a" : "#0a2e26");
+  grad.addColorStop(1, tel.overload ? "#220707" : "#051914");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  ctx.strokeStyle = tel.overload ? "rgba(248, 113, 113, 0.7)" : "rgba(52, 211, 153, 0.5)";
+  ctx.strokeStyle = tel.overload ? "rgba(248, 113, 113, 0.7)" : "rgba(52, 211, 153, 0.55)";
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, w - 8, h - 8);
 
-  // Top status row
-  ctx.font = "bold 18px ui-monospace, monospace";
-  ctx.fillStyle = tel.overload ? "#fecaca" : (scaleItem?.scaleState?.hold ? "#fde68a" : "#6ee7b7");
-  const stText = tel.overload ? "OVERLOAD" : (scaleItem?.scaleState?.hold ? "HOLD LOCK" : "STABLE · NET");
-  ctx.fillText(stText, 20, 32);
+  // Top row: colour-coded status pill (psychology — colour tells the state
+  // before the user reads any word) + brand / model on the right.
+  const st = scaleItem?.scaleState;
+  const status = tel.overload
+    ? { text: "OVERLOAD", bg: "#dc2626" }
+    : st?.hold
+      ? { text: "HOLD", bg: "#d97706" }
+      : (tel.tareOffsetG > 0
+        ? { text: "NET · TARE", bg: "#0284c7" }
+        : { text: "STABLE", bg: "#059669" });
+  ctx.font = "bold 22px ui-monospace, monospace";
+  const pillW = ctx.measureText(status.text).width + 28;
+  ctx.fillStyle = status.bg;
+  if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(20, 14, pillW, 34, 17); ctx.fill(); }
+  else ctx.fillRect(20, 14, pillW, 34);
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "left";
+  ctx.fillText(status.text, 34, 38);
 
   ctx.fillStyle = "#94a3b8";
   ctx.textAlign = "right";
   const capStr = tel.maxCapacityG >= 1000 ? `${tel.maxCapacityG / 1000} kg` : `${tel.maxCapacityG} g`;
-  ctx.fillText(`OIML ${scaleItem?.id || "S001"} · MAX ${capStr}`, w - 20, 32);
+  ctx.fillText(`TARAZO ${scaleItem?.id || "S001"} · MAX ${capStr}`, w - 20, 38);
 
-  // Hero digital measurement readout
+  // Hero digital measurement readout — big enough to read at normal zoom.
   ctx.textAlign = "right";
   ctx.fillStyle = tel.overload ? "#fca5a5" : "#ecfdf5";
-  ctx.font = "bold 62px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  ctx.font = "bold 100px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   const heroTxt = tel.overload ? "ERR -- HI" : tel.displayFormatted;
-  ctx.fillText(heroTxt, w - 92, 114);
+  ctx.fillText(heroTxt, w - 110, 138);
 
   ctx.fillStyle = "#34d399";
-  ctx.font = "bold 28px ui-monospace, monospace";
-  ctx.fillText(tel.overload ? "MAX" : tel.unit.symbol, w - 20, 114);
+  ctx.font = "bold 36px ui-monospace, monospace";
+  ctx.fillText(tel.overload ? "MAX" : tel.unit.symbol, w - 20, 138);
 
   // Divider
   ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(18, 134);
-  ctx.lineTo(w - 18, 134);
+  ctx.moveTo(20, 158);
+  ctx.lineTo(w - 20, 158);
   ctx.stroke();
 
-  // Stoichiometry & vessel breakdown footer
+  // Footer line 1: stoichiometry & itemised vessel breakdown.
   ctx.textAlign = "left";
   ctx.fillStyle = "#bae6fd";
-  ctx.font = "bold 18px ui-monospace, monospace";
+  ctx.font = "bold 20px ui-monospace, monospace";
   const targetLabel = mounted ? `${getApparatusDisplayName(mounted)} (${mounted.id})` : `Sample ${tel.formula}`;
-  ctx.fillText(`${targetLabel} · M=${tel.molarMassG.toFixed(2)} g/mol`, 20, 162);
+  ctx.fillText(`${targetLabel} · M=${tel.molarMassG.toFixed(2)} g/mol`, 20, 188);
 
   ctx.fillStyle = "#6ee7b7";
-  ctx.font = "16px ui-monospace, monospace";
-  // Itemised breakdown on the 3D LCD: vessel's own weight + contents = gross total.
+  ctx.font = "18px ui-monospace, monospace";
   ctx.fillText(mounted
     ? `Vessel ${tel.vesselMassG.toFixed(2)} g + Sample ${tel.sampleMassG.toFixed(2)} g = ${tel.grossMassG.toFixed(2)} g`
-    : `n=${tel.moles.toFixed(4)} mol | ${tel.massKg.toFixed(4)} kg | W=${tel.weightN.toFixed(3)} N`, 20, 192);
+    : `n=${tel.moles.toFixed(4)} mol | ${tel.massKg.toFixed(4)} kg | W=${tel.weightN.toFixed(3)} N`, 20, 216);
+
+  // Footer line 2: plain-language hint — the display teaches the next step,
+  // so a first-time user never has to guess what the buttons do.
+  const hint = tel.overload
+    ? "Over capacity — remove weight from the pan"
+    : st?.hold
+      ? "Reading frozen — press HOLD again to release"
+      : tel.tareOffsetG > 0
+        ? "NET weight — vessel zeroed by TARE"
+        : mounted
+          ? "Press TARE to zero the vessel · UNIT to change unit"
+          : "Place a vessel on the pan to weigh it";
+  ctx.fillStyle = "#7dd3fc";
+  ctx.font = "17px ui-monospace, monospace";
+  ctx.fillText(hint, 20, 242);
   ctx.textAlign = "left";
+}
+
+// Label printed on a 3D balance button: icon + word + tiny sub-label, drawn on
+// a transparent canvas so the button itself explains what it does. The old
+// buttons were plain coloured boxes with no text at all — a first-time user
+// could not tell TARE from UNIT from HOLD.
+const SCALE_BUTTON_LABELS = {
+  tare: { icon: "↺", word: "TARE", sub: "ZERO", help: "TARE — zero the vessel (net weight)" },
+  unit: { icon: "⇄", word: "UNIT", sub: "g → kg", help: "UNIT — change unit (g → kg → mg …)" },
+  hold: { icon: "II", word: "HOLD", sub: "FREEZE", help: "HOLD — freeze the reading" }
+};
+function createScaleButtonLabelTexture(ctrl) {
+  const cfg = SCALE_BUTTON_LABELS[ctrl] || SCALE_BUTTON_LABELS.tare;
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 128;
+  const x = c.getContext("2d");
+  if (!x) return null;
+  x.clearRect(0, 0, 256, 128);
+  x.textAlign = "center";
+  x.textBaseline = "middle";
+  x.fillStyle = "#ffffff";
+  x.font = "bold 50px ui-sans-serif, system-ui, sans-serif";
+  x.fillText(`${cfg.icon} ${cfg.word}`, 128, 44);
+  x.fillStyle = "rgba(255,255,255,0.85)";
+  x.font = "bold 25px ui-sans-serif, system-ui, sans-serif";
+  x.fillText(cfg.sub, 128, 96);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
 }
 
 function create3DScaleGroup(preset, id) {
@@ -4450,6 +4722,25 @@ function create3DScaleGroup(preset, id) {
   const bodyD = 2.48 * capScale;
   const bodyH = 0.34 * capScale;
 
+  // Modern two-tone analytical balance: light silver body (reads as a real
+  // lab instrument, not a black box) + dark graphite console + emerald accent.
+  const lightHousingMat = new THREE.MeshStandardMaterial({
+    color: 0xdde3ea,
+    metalness: 0.35,
+    roughness: 0.38
+  });
+  const plinthMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    metalness: 0.5,
+    roughness: 0.42
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x059669,
+    emissiveIntensity: 0.35,
+    metalness: 0.3,
+    roughness: 0.35
+  });
   const darkHousingMat = new THREE.MeshStandardMaterial({
     color: 0x111827,
     metalness: 0.42,
@@ -4496,15 +4787,24 @@ function create3DScaleGroup(preset, id) {
     group.add(foot);
   });
 
-  // 2. Heavy Die-Cast Aluminum Lower Chassis
+  // 2. Heavy Die-Cast Aluminum Lower Chassis — light two-tone body with a
+  // dark plinth underneath and a thin emerald brand strip on the front edge.
   const chassis = new THREE.Mesh(
     createChamferBoxGeometry(bodyW, bodyH, bodyD * 0.78, 0.035 * capScale),
-    darkHousingMat
+    lightHousingMat
   );
   chassis.position.set(0, 0.08 * capScale + bodyH * 0.5, -bodyD * 0.09);
   chassis.castShadow = true;
   chassis.receiveShadow = true;
   group.add(chassis);
+
+  const plinth = new THREE.Mesh(
+    createChamferBoxGeometry(bodyW * 0.98, 0.07 * capScale, bodyD * 0.76, 0.02 * capScale),
+    plinthMat
+  );
+  plinth.position.set(0, 0.045 * capScale, -bodyD * 0.09);
+  plinth.castShadow = true;
+  group.add(plinth);
 
   // 3. Load-Cell Pedestal + Brushed Stainless Weighing Platter
   const chassisTopY = 0.08 * capScale + bodyH;
@@ -4515,7 +4815,7 @@ function create3DScaleGroup(preset, id) {
   neckCol.position.set(0, chassisTopY + 0.045 * capScale, -bodyD * 0.09);
   group.add(neckCol);
 
-  const panRadius = bodyW * (preset.panRadiusFrac || 0.38);
+  const panRadius = bodyW * (preset.panRadiusFrac || 0.42);
   const panThickness = 0.055 * capScale;
   const panWorldY = chassisTopY + 0.09 * capScale + panThickness;
 
@@ -4537,14 +4837,17 @@ function create3DScaleGroup(preset, id) {
   panGuide.position.set(0, panWorldY + 0.002, -bodyD * 0.09);
   group.add(panGuide);
 
-  // Optional 3-wall clear glass Draft Shield on 500g (0.1mg) Micro-Analytical model
-  if (preset.capacityMl <= 500) {
+  // 3-wall clear glass Draft Shield — on every analytical model up to 5 kg,
+  // so the balance reads as a real analytical balance at a glance (the old
+  // code only gave the shield to the 500 g model, so the default 2.2 kg
+  // balance looked like a plain dark box).
+  if (preset.capacityMl <= 5000) {
     const shieldH = 1.45 * capScale;
-    const shieldW = bodyW * 0.86;
+    const shieldW = bodyW * 0.92;
     const shieldMat = new THREE.MeshPhysicalMaterial({
       color: 0xe0f2fe,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.28,
       roughness: 0.08,
       metalness: 0.05,
       transmission: 0.72,
@@ -4561,21 +4864,24 @@ function create3DScaleGroup(preset, id) {
     group.add(rightGlass);
   }
 
-  // 4. Tilted Front LCD Console & Tactile 3D Buttons
+  // 4. Tilted Front LCD Console & Tactile 3D Buttons — bigger console, bigger
+  // LCD (canvas 1024x256, plane aspect matches the canvas so text never
+  // stretches), and buttons that are ~45% larger, LABELED in 3D, with a
+  // generous invisible hit-plane so a near-miss still clicks the button.
   const consoleGroup = new THREE.Group();
   consoleGroup.position.set(0, 0.08 * capScale + bodyH * 0.52, bodyD * 0.34);
   consoleGroup.rotation.x = -0.48;
 
   const consoleHousing = new THREE.Mesh(
-    createChamferBoxGeometry(bodyW * 0.96, 0.62 * capScale, 0.30 * capScale, 0.025 * capScale),
+    createChamferBoxGeometry(bodyW * 0.96, 0.78 * capScale, 0.30 * capScale, 0.025 * capScale),
     darkHousingMat
   );
   consoleHousing.castShadow = true;
   consoleGroup.add(consoleHousing);
 
   const lcdCanvas = document.createElement("canvas");
-  lcdCanvas.width = 512;
-  lcdCanvas.height = 224;
+  lcdCanvas.width = 1024;
+  lcdCanvas.height = 256;
   const lcdCtx = lcdCanvas.getContext("2d");
   const lcdTex = new THREE.CanvasTexture(lcdCanvas);
   lcdTex.colorSpace = THREE.SRGBColorSpace;
@@ -4585,33 +4891,55 @@ function create3DScaleGroup(preset, id) {
   lcdTex.anisotropy = 1;
 
   const lcdMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(bodyW * 0.86, 0.36 * capScale),
+    new THREE.PlaneGeometry(bodyW * 0.86, 0.46 * capScale),
     new THREE.MeshBasicMaterial({ map: lcdTex, toneMapped: false })
   );
-  lcdMesh.position.set(0, 0.08 * capScale, 0.155 * capScale);
+  lcdMesh.position.set(0, 0.14 * capScale, 0.155 * capScale);
   consoleGroup.add(lcdMesh);
 
-  // Tactile 3D buttons: TARE | UNIT | HOLD
-  const btnW = bodyW * 0.24;
-  const btnH = 0.105 * capScale;
+  // Tactile 3D buttons: TARE | UNIT | HOLD — each with its own cloned
+  // material (so a press flash on one scale never flashes another scale),
+  // a printed label on its face, and a larger invisible hit-plane.
+  const btnW = bodyW * 0.30;
+  const btnH = 0.17 * capScale;
+  const btnDepth = 0.04 * capScale;
+  const scaleButtons = {};
   [
-    { ctrl: "tare", x: -bodyW * 0.28, mat: emeraldBtnMat },
+    { ctrl: "tare", x: -bodyW * 0.32, mat: emeraldBtnMat },
     { ctrl: "unit", x: 0, mat: cyanBtnMat },
-    { ctrl: "hold", x: bodyW * 0.28, mat: amberBtnMat }
+    { ctrl: "hold", x: bodyW * 0.32, mat: amberBtnMat }
   ].forEach(bCfg => {
-    const btn = new THREE.Mesh(new THREE.BoxGeometry(btnW, btnH, 0.04 * capScale), bCfg.mat);
-    btn.position.set(bCfg.x, -0.18 * capScale, 0.155 * capScale);
+    const mat = bCfg.mat.clone();
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(btnW, btnH, btnDepth), mat);
+    btn.position.set(bCfg.x, -0.24 * capScale, 0.155 * capScale);
     btn.userData.scaleControl = bCfg.ctrl;
+    const labelTex = createScaleButtonLabelTexture(bCfg.ctrl);
+    if (labelTex) {
+      const label = new THREE.Mesh(
+        new THREE.PlaneGeometry(btnW * 0.94, btnH * 0.92),
+        new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, toneMapped: false })
+      );
+      label.position.set(0, 0, btnDepth * 0.5 + 0.002);
+      btn.add(label);
+    }
+    const hit = new THREE.Mesh(
+      new THREE.PlaneGeometry(btnW * 1.05, btnH * 1.6),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hit.position.set(0, 0, btnDepth * 0.5 + 0.012);
+    hit.userData.scaleControl = bCfg.ctrl;
+    btn.add(hit);
+    scaleButtons[bCfg.ctrl] = { mesh: btn, mat, baseEmissive: mat.emissiveIntensity ?? 0.2, baseZ: btn.position.z };
     consoleGroup.add(btn);
   });
 
-  // Spirit Level Indicator dot (Emerald green centered bubble)
-  const spiritDot = new THREE.Mesh(
-    new THREE.CircleGeometry(0.042 * capScale, 16),
-    new THREE.MeshBasicMaterial({ color: 0x34d399 })
+  // Thin emerald brand line under the buttons.
+  const accentStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyW * 0.9, 0.02 * capScale, 0.006),
+    accentMat
   );
-  spiritDot.position.set(-bodyW * 0.39, 0.23 * capScale, 0.155 * capScale);
-  consoleGroup.add(spiritDot);
+  accentStrip.position.set(0, -0.365 * capScale, 0.152 * capScale);
+  consoleGroup.add(accentStrip);
 
   group.add(consoleGroup);
 
@@ -4632,7 +4960,9 @@ function create3DScaleGroup(preset, id) {
     lcdTex,
     panWorldY,
     panOffsetZ: -bodyD * 0.09,
-    lastLcdSig: ""
+    lastLcdSig: "",
+    buttons: scaleButtons,
+    pressTimer: null
   };
 
   return group;
@@ -4649,6 +4979,60 @@ function syncScale3DVisuals(scaleItem, force = false) {
   refs.lastLcdSig = sig;
   renderScaleLcdCanvas(refs.lcdCanvas, refs.lcdCtx, scaleItem, tel, mounted);
   refs.lcdTex.needsUpdate = true;
+}
+
+// Press feedback for a 3D balance button: the button physically dips and
+// flashes brighter, then springs back after ~180 ms. Without this a click
+// feels dead even when it worked — that was half of the "buttons don't work"
+// complaint (the other half: no labels, tiny targets).
+function pressScale3DButton(scaleItem, ctrl) {
+  const refs = scaleItem?.group?.userData?.scaleRefs;
+  const entry = refs?.buttons?.[ctrl];
+  if (!entry) return;
+  const btn = entry.mesh;
+  if (refs.pressTimer) clearTimeout(refs.pressTimer);
+  btn.position.z = entry.baseZ - 0.022;
+  entry.mat.emissiveIntensity = Math.min(1.4, (entry.baseEmissive || 0.2) + 0.9);
+  refs.pressTimer = setTimeout(() => {
+    btn.position.z = entry.baseZ;
+    entry.mat.emissiveIntensity = entry.baseEmissive || 0.2;
+    refs.pressTimer = null;
+  }, 180);
+}
+
+// Hover feedback for a 3D balance button: pointer cursor + a small tooltip
+// that says what the button does + a gentle emissive lift on the button.
+// Called from the throttled bench-hover section of updatePointerInteractions.
+let scaleBtnTooltipEl = null;
+let lastScaleHover = { refs: null, ctrl: null };
+function updateScaleButtonHover(hovered, evt) {
+  const ctrl = hovered?.hitObject?.userData?.scaleControl || null;
+  const record = hovered?.record;
+  const refs = record?.type === "scale" ? record.group?.userData?.scaleRefs : null;
+  // Restore the previously lit button whenever the hover leaves it.
+  if (lastScaleHover.ctrl && (lastScaleHover.ctrl !== ctrl || lastScaleHover.refs !== refs)) {
+    const pe = lastScaleHover.refs?.buttons?.[lastScaleHover.ctrl];
+    if (pe) pe.mat.emissiveIntensity = pe.baseEmissive || 0.2;
+  }
+  lastScaleHover = { refs: ctrl ? refs : null, ctrl };
+  if (!scaleBtnTooltipEl) {
+    scaleBtnTooltipEl = document.createElement("div");
+    scaleBtnTooltipEl.id = "scale-btn-tooltip";
+    scaleBtnTooltipEl.style.display = "none";
+    document.body.appendChild(scaleBtnTooltipEl);
+  }
+  if (ctrl && refs?.buttons?.[ctrl]) {
+    const entry = refs.buttons[ctrl];
+    entry.mat.emissiveIntensity = Math.min(1.2, (entry.baseEmissive || 0.2) + 0.55);
+    scaleBtnTooltipEl.textContent = SCALE_BUTTON_LABELS[ctrl].help;
+    scaleBtnTooltipEl.style.display = "block";
+    scaleBtnTooltipEl.style.left = `${(evt?.clientX || 0) + 14}px`;
+    scaleBtnTooltipEl.style.top = `${(evt?.clientY || 0) + 16}px`;
+    if (renderer?.domElement) renderer.domElement.style.cursor = "pointer";
+  } else {
+    scaleBtnTooltipEl.style.display = "none";
+    if (renderer?.domElement) renderer.domElement.style.cursor = "";
+  }
 }
 
 function populateBalanceControls() {
@@ -5711,7 +6095,18 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           hvIonizerOn: options.hvIonizerOn ?? defaultGasChamberSettings.hvIonizerOn,
           temperatureC: options.temperatureC ?? 21.5,
           moles: ((preset.capacityMl / 1000) / 24.16) * (options.fillMult ?? defaultGasChamberSettings.fillMult),
-          lastTelemetry: null
+          // Multi-gas (v2.3): up to 4 gases stored in the chamber, each with its
+          // own amount. coldTargetC is the Freeze target (null = no cooling);
+          // reactionFlashUntil marks a reaction flash for the 3D glow.
+          components: [{
+            specId: options.gasSpecId || defaultGasChamberSettings.specId,
+            moles: ((preset.capacityMl / 1000) / 24.16) * (options.fillMult ?? defaultGasChamberSettings.fillMult),
+            fillMult: options.fillMult ?? defaultGasChamberSettings.fillMult
+          }],
+          coldTargetC: null,
+          reactionFlashUntil: 0,
+          lastTelemetry: null,
+          lastMixtureTelemetry: null
         }
       : null
   };
@@ -6908,13 +7303,7 @@ function updateThermometerHud(force = false) {
   const mounted = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
   const target = thermometerTargetApparatus || mounted;
   const gasTelemetry = target?.type === "gaschamber" && target.gasState
-    ? computeGasChamberState({
-        specId: target.gasState.specId,
-        volumeMl: target.preset.capacityMl,
-        tempC: cVal,
-        moles: target.gasState.moles,
-        hvIonizerOn: target.gasState.hvIonizerOn
-      })
+    ? getGasMixtureTelemetry(target, cVal)
     : null;
 
   // 2) Pressure: Atmospheric / Vapor / Gas Chamber Pressure
@@ -6923,7 +7312,7 @@ function updateThermometerHud(force = false) {
   if (boostValElem) {
     let atmP = 1.0;
     if (gasTelemetry) {
-      atmP = gasTelemetry.pressureAtm;
+      atmP = gasTelemetry.totalPressureAtm;
     } else if (cVal > 100) {
       atmP = 1.0 + Math.min(15.0, (cVal - 100) / 45);
     } else if (cVal < 0) {
@@ -6933,7 +7322,7 @@ function updateThermometerHud(force = false) {
   }
   if (boostBarElem) {
     const boostRatio = gasTelemetry
-      ? Math.min(1.0, Math.max(0.05, gasTelemetry.pressureAtm / 12))
+      ? Math.min(1.0, Math.max(0.05, gasTelemetry.totalPressureAtm / 12))
       : Math.min(1.0, Math.max(0.1, (cVal + 50) / 250));
     boostBarElem.style.width = `${(boostRatio * 100).toFixed(0)}%`;
   }
@@ -6954,8 +7343,8 @@ function updateThermometerHud(force = false) {
 
   if (target) {
     if (gasTelemetry) {
-      const ionPct = Math.min(100, Math.max(0, gasTelemetry.ionizationPct));
-      if (oilpValElem) oilpValElem.textContent = ionPct > 0.05 ? `${ionPct.toFixed(1)}% e⁻` : `${gasTelemetry.phase}`;
+      const ionPct = Math.min(100, Math.max(0, gasTelemetry.maxIonizationPct));
+      if (oilpValElem) oilpValElem.textContent = ionPct > 0.05 ? `${ionPct.toFixed(1)}% e⁻` : `${gasTelemetry.phaseSummary}`;
       if (oilpBarElem) oilpBarElem.style.width = `${Math.max(8, Math.round(ionPct))}%`;
     } else {
       const vol = target.liquid?.volumeMl || 0;
@@ -7684,16 +8073,12 @@ function renderInventoryList() {
       const st = it.burnerState?.lit ? `🔥 ${w} W · ${spec.symbol}` : `Standby (${spec.symbol})`;
       subStr = `${it.preset.diameterMm}×${it.preset.heightMm} mm · ${st}`;
     } else if (it.type === "gaschamber") {
-      const gs = it.gasState;
-      const tel = computeGasChamberState({
-        specId: gs?.specId,
-        volumeMl: it.preset.capacityMl,
-        tempC: gs?.temperatureC ?? 21.5,
-        moles: gs?.moles ?? 0.01,
-        hvIonizerOn: !!gs?.hvIonizerOn
-      });
+      const mix = getGasMixtureTelemetry(it);
       const heatStr = it.mountedOnBurnerId ? " · On Burner" : "";
-      subStr = `${tel.spec.symbol} · ${tel.phase} · ${tel.pressureAtm.toFixed(2)} atm · ${tel.electronsFormatted} e⁻${heatStr}`;
+      const coldStr = it.gasState?.coldTargetC != null ? ` · ❄ ${it.gasState.coldTargetC} °C` : "";
+      subStr = mix
+        ? `${mix.summary} · ${mix.phaseSummary} · ${mix.totalPressureAtm.toFixed(2)} atm · ${mix.totalElectronsFormatted} e⁻${heatStr}${coldStr}`
+        : "";
     } else {
       const liqMl = it.liquid?.volumeMl ?? 0;
       const liqStr = liqMl > 0 ? ` · ${formatVolume(liqMl)} Solution` : " · Empty";
@@ -8392,16 +8777,21 @@ function onPointerDown(evt) {
   // Interactive 3D buttons on the Digital Balance (TARE | UNIT | HOLD)
   if (record.type === "scale" && hitObject?.userData?.scaleControl) {
     const ctrl = hitObject.userData.scaleControl;
+    pressScale3DButton(record, ctrl);
     if (ctrl === "tare") {
+      const before = getActiveScaleTelemetry(record).tel;
       applyScaleTare();
-      showToast(`Balance ${record.id}: TARE — vessel zeroed`);
+      const after = getActiveScaleTelemetry(record).tel;
+      showToast(before.grossMassG > 0.005
+        ? `Balance ${record.id}: TARE — ${before.grossMassG.toFixed(2)} g zeroed · net 0.000 ${after.unit.symbol}`
+        : `Balance ${record.id}: TARE — pan already zero (0.000 g)`);
     } else if (ctrl === "unit") {
       const next = cycleScaleUnit();
       showToast(`Balance ${record.id}: unit ${getBalanceUnitDef(next).symbol}`);
     } else if (ctrl === "hold") {
       const next = !((record.scaleState || defaultScaleSettings).hold);
       updateActiveScaleSettings({ hold: next });
-      showToast(`Balance ${record.id}: ${next ? "HOLD on" : "HOLD off"}`);
+      showToast(`Balance ${record.id}: ${next ? "HOLD on — reading frozen" : "HOLD off — live reading"}`);
     }
     return;
   }
@@ -8858,6 +9248,7 @@ function updatePointerInteractions(evt) {
   lastHoverRaycastMs = nowMs;
   const hovered = findApparatusUnderPointer(evt);
   $("#scene")?.classList.toggle("is-hovered", !!hovered);
+  updateScaleButtonHover(hovered, evt);
 }
 
 function onPointerUp(evt) {
@@ -9249,34 +9640,101 @@ function bindEventListeners() {
     startDockDrag(evt, "gaschamber", cap);
   });
 
-  on($("#gaschamber-species-select"), "change", evt => {
-    const specId = evt.target.value;
-    defaultGasChamberSettings.specId = specId;
-    const target = getSelectedOrPrimaryGasChamber();
+  // Gas slots 0–3 (v2.3): each slot has its own species + amount. Changing a slot
+  // to a gas that is already in another slot merges into that slot instead of
+  // duplicating it. Slot 0 stays the default for new chambers.
+  function refreshGasChamberAfterChange(target) {
     if (target && target.gasState) {
-      target.gasState.specId = specId;
+      syncGasComponentAliases(target.gasState);
       syncGasChamberVisuals(target, performance.now() / 1000);
       syncVesselThermalBadge(target, true);
       renderInventoryList();
     }
     syncGasChamberControlRoomUI(true);
-    const sp = getGasChamberSpecById(specId);
-    showToast(`Gas Chamber loaded: ${sp.name} (${sp.symbol}) · IE₁ ${sp.ionizationEv.toFixed(2)} eV`);
+  }
+
+  for (let slot = 0; slot < GAS_CHAMBER_MAX_COMPONENTS; slot++) {
+    on($(slot === 0 ? "#gaschamber-species-select" : `#gaschamber-species-select-${slot}`), "change", evt => {
+      const specId = evt.target.value;
+      const target = getSelectedOrPrimaryGasChamber();
+      if (target && target.gasState) {
+        const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
+        if (!comps[slot]) return;
+        const dupIdx = comps.findIndex((c, i) => i !== slot && c.specId === specId);
+        if (dupIdx >= 0) {
+          comps[dupIdx].moles += comps[slot].moles;
+          comps.splice(slot, 1);
+          showToast("Already in chamber — amounts merged.");
+        } else {
+          comps[slot].specId = specId;
+          if (slot === 0) defaultGasChamberSettings.specId = specId;
+          const sp = getGasChamberSpecById(specId);
+          showToast(`Loaded: ${sp.name} (${sp.symbol})`);
+        }
+        refreshGasChamberAfterChange(target);
+        checkGasMixtureReactions(target);
+      } else if (slot === 0) {
+        defaultGasChamberSettings.specId = specId;
+        syncGasChamberControlRoomUI(true);
+      }
+    });
+
+    on($(slot === 0 ? "#gaschamber-fill-select" : `#gaschamber-fill-select-${slot}`), "change", evt => {
+      const mult = parseFloat(evt.target.value) || 1.0;
+      const target = getSelectedOrPrimaryGasChamber();
+      if (target && target.gasState) {
+        const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
+        if (!comps[slot]) return;
+        comps[slot].fillMult = mult;
+        comps[slot].moles = gasComponentMoles(target.preset.capacityMl, mult);
+        if (slot === 0) defaultGasChamberSettings.fillMult = mult;
+        refreshGasChamberAfterChange(target);
+        showToast(`Fill ${mult}×`);
+      }
+    });
+
+    on($(`#gaschamber-remove-${slot}`), "click", () => {
+      const target = getSelectedOrPrimaryGasChamber();
+      if (!target?.gasState) return;
+      const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
+      if (comps.length <= 1) return;
+      const removed = comps.splice(slot, 1)[0];
+      const sp = getGasChamberSpecById(removed?.specId);
+      refreshGasChamberAfterChange(target);
+      showToast(`Removed: ${sp?.name || "gas"}`);
+    });
+  }
+
+  on($("#gaschamber-add-btn"), "click", () => {
+    const target = getSelectedOrPrimaryGasChamber();
+    if (!target?.gasState) return;
+    const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
+    if (comps.length >= GAS_CHAMBER_MAX_COMPONENTS) return;
+    comps.push({
+      specId: "gas:argon",
+      moles: gasComponentMoles(target.preset.capacityMl, 1),
+      fillMult: 1
+    });
+    populateGasChamberSpeciesSelect();
+    refreshGasChamberAfterChange(target);
+    showToast("Gas added — pick it above.");
   });
 
-  on($("#gaschamber-fill-select"), "change", evt => {
-    const mult = parseFloat(evt.target.value) || 1.0;
-    defaultGasChamberSettings.fillMult = mult;
-    const target = getSelectedOrPrimaryGasChamber();
-    if (target && target.gasState) {
-      target.gasState.fillMult = mult;
-      target.gasState.moles = ((target.preset.capacityMl / 1000) / 24.16) * mult;
-      syncGasChamberVisuals(target, performance.now() / 1000);
-      syncVesselThermalBadge(target, true);
-      renderInventoryList();
-    }
-    syncGasChamberControlRoomUI(true);
-    showToast(`Gas Charge Quantity set to ${mult}× STP`);
+  // Freeze (v2.3): gradual cooling to a cold target — ice 0 °C, dry ice −78 °C,
+  // liquid nitrogen −196 °C. The thermal loop cools toward the target; "Off"
+  // releases it and the chamber warms back to room temperature.
+  document.querySelectorAll(".gaschamber-freeze-btn").forEach((btn) => {
+    on(btn, "click", () => {
+      const target = getSelectedOrPrimaryGasChamber();
+      const raw = btn.getAttribute("data-freeze-target");
+      const label = raw === "off" ? null : (raw === "0" ? "Ice 0 °C" : (raw === "-78" ? "Dry ice −78 °C" : "Liquid N₂ −196 °C"));
+      if (target?.gasState) {
+        target.gasState.coldTargetC = raw === "off" ? null : Number(raw);
+        if (raw !== "off") target.wasBurnerHeated = false;
+        refreshGasChamberAfterChange(target);
+      }
+      showToast(raw === "off" ? "Cooling off — warming to room temp." : `❄ Freezing to ${label}`);
+    });
   });
 
   on($("#gaschamber-ionizer-btn"), "click", () => {
@@ -9286,29 +9744,33 @@ function bindEventListeners() {
     defaultGasChamberSettings.hvIonizerOn = next;
     if (target && target.gasState) {
       target.gasState.hvIonizerOn = next;
-      syncGasChamberVisuals(target, performance.now() / 1000);
-      syncVesselThermalBadge(target, true);
-      renderInventoryList();
+      refreshGasChamberAfterChange(target);
+      // The ionizer spark can trigger H₂ + Cl₂ → 2HCl.
+      checkGasMixtureReactions(target);
+    } else {
+      syncGasChamberControlRoomUI(true);
     }
-    syncGasChamberControlRoomUI(true);
-    showToast(`HV Cathode e⁻ Ionizer: ${next ? "ON (6 kV Field Active)" : "OFF"}`);
+    showToast(`Ionizer ${next ? "ON" : "OFF"}`);
   });
 
   on($("#gaschamber-stp-btn"), "click", () => {
     defaultGasChamberSettings.fillMult = 1.0;
     const target = getSelectedOrPrimaryGasChamber();
     if (target && target.gasState) {
-      target.gasState.fillMult = 1.0;
-      target.gasState.moles = (target.preset.capacityMl / 1000) / 24.16;
+      target.gasState.components = [{
+        specId: "gas:nitrogen",
+        moles: gasComponentMoles(target.preset.capacityMl, 1),
+        fillMult: 1.0
+      }];
+      target.gasState.coldTargetC = null;
       target.gasState.temperatureC = BURNER_THERMAL_MODEL.ambientC;
       target.wasBurnerHeated = false;
       target.thermalStressWarned = false;
-      syncGasChamberVisuals(target, performance.now() / 1000);
-      syncVesselThermalBadge(target, true);
-      renderInventoryList();
+      target.ventWarned = false;
+      refreshGasChamberAfterChange(target);
     }
     syncGasChamberControlRoomUI(true);
-    showToast("Gas Chamber purged & reset to STP (21.5 °C · 1.0 atm)");
+    showToast("Reset to STP");
   });
 
   // 4. Measuring Equipment Cards: Pipette Dropper (Click, DblClick, Drag, and Dose)
@@ -10455,7 +10917,23 @@ function renderLoop() {
       }
     }
 
-    if (totalHeatW > 0.5) {
+    // Freeze (v2.3): a chamber with a cold target cools gradually toward it
+    // (ice 0 °C / dry ice −78 °C / liquid N₂ −196 °C, τ ≈ 20 s) so each gas can
+    // be watched liquefying/solidifying at its own point. Burner heat always
+    // wins while a burner is on.
+    const freezeTargetC = isGasChamber ? (vessel.gasState?.coldTargetC ?? null) : null;
+    if (freezeTargetC != null && totalHeatW <= 0.5) {
+      if (Math.abs(curT - freezeTargetC) > 0.05) {
+        const coolT = curT + (freezeTargetC - curT) * Math.min(1, dt * 0.05);
+        vessel.gasState.temperatureC = coolT;
+        anyThermalChanged = true;
+        syncVesselThermalBadge(vessel);
+        if (thermometerMountedContainerId === vessel.id || thermometerTargetApparatus?.id === vessel.id) {
+          currentMeasuredTempC = coolT;
+          autoSwitchModuleForTemp(currentMeasuredTempC);
+        }
+      }
+    } else if (totalHeatW > 0.5) {
       // Real energy balance: dT/dt = net power / heat capacity. No time accelerator
       // (the old rateScale made heating 4.5x-26x too fast). 250 mL water now takes
       // ~5 minutes to boil, like the real lab (t = m·cp·ΔT / η·P). The heat capacity
@@ -10463,7 +10941,11 @@ function renderLoop() {
       const emptyMassG = getVesselEmptyMassG(vessel);
       let heatCapacityJperC;
       if (isGasChamber) {
-        const gasMassG = (vessel.gasState?.moles ?? 0) * (vessel.gasState?.lastTelemetry?.spec?.molarMassG ?? 28);
+        // Mixture mass: Σ molesᵢ × Mᵢ (Dalton mixture), not the first gas alone.
+        const mixTel = vessel.gasState?.lastMixtureTelemetry;
+        const gasMassG = mixTel
+          ? mixTel.gasMassG
+          : (vessel.gasState?.moles ?? 0) * (vessel.gasState?.lastTelemetry?.spec?.molarMassG ?? 28);
         heatCapacityJperC = Math.max(20, emptyMassG * BURNER_THERMAL_MODEL.steelCp + gasMassG * 1.0);
       } else if (hasLiquid) {
         heatCapacityJperC = Math.max(30, (vessel.liquid.volumeMl ?? 0) * 0.998 * BURNER_THERMAL_MODEL.waterCp + emptyMassG * BURNER_THERMAL_MODEL.glassCp);
@@ -10513,10 +10995,16 @@ function renderLoop() {
           }
         }
         // ── Pressure relief: a sealed chamber vents only above 4 atm, losing gas (mass).
+        // The Dalton total pressure decides; every gas vents proportionally.
         if (isGasChamber) {
-          const pressAtm = vessel.gasState?.lastTelemetry?.pressureAtm;
-          if (pressAtm != null && pressAtm > 4 && vessel.gasState.moles > 0) {
-            vessel.gasState.moles = Math.max(0, vessel.gasState.moles * (1 - dt * 0.05));
+          const mixTel = vessel.gasState?.lastMixtureTelemetry;
+          const pressAtm = mixTel?.totalPressureAtm ?? vessel.gasState?.lastTelemetry?.pressureAtm;
+          const totalMoles = mixTel?.totalMoles ?? vessel.gasState.moles ?? 0;
+          if (pressAtm != null && pressAtm > 4 && totalMoles > 0) {
+            ensureGasComponents(vessel.gasState, vessel.preset.capacityMl).forEach((c) => {
+              c.moles = Math.max(0, c.moles * (1 - dt * 0.05));
+            });
+            syncGasComponentAliases(vessel.gasState);
             if (!vessel.ventWarned) {
               vessel.ventWarned = true;
               showToast(`⚠️ ${getApparatusDisplayName(vessel)} pressure relief venting above 4 atm — gas escaping, mass falling!`, 4200);
@@ -10532,6 +11020,8 @@ function renderLoop() {
           currentMeasuredTempC = nextT;
           autoSwitchModuleForTemp(currentMeasuredTempC);
         }
+        // Known gas reactions fire when their temperature/spark condition is met.
+        if (isGasChamber) checkGasMixtureReactions(vessel);
       }
     } else if (vessel.wasBurnerHeated) {
       if (Math.abs(curT - BURNER_THERMAL_MODEL.ambientC) > 0.05) {
