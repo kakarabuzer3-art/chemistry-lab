@@ -128,10 +128,15 @@ function buildGasChamberSpec(base: BurnerFlameSpec): GasChamberSpec {
       totalElectrons: 14,
       stpState: "Gas" as const,
     };
+    // The burner "gas:oxygen" entry is really an oxy-methane flame blend
+    // (O₂+CH₄); in the chamber it is pure oxygen — fix the symbol/name here
+    // (the thermo constants above are already pure-O₂ NIST values).
+    const symbol = base.id === "gas:oxygen" ? "O₂" : base.symbol;
+    const name = base.id === "gas:oxygen" ? "Oxygen" : base.name;
     return {
       id: base.id,
-      symbol: base.symbol,
-      name: base.name,
+      symbol,
+      name,
       kind: "gas",
       outerHex: base.outerHex,
       innerHex: base.innerHex,
@@ -173,7 +178,17 @@ function buildGasChamberSpec(base: BurnerFlameSpec): GasChamberSpec {
 
 export const GAS_CHAMBER_GASES: GasChamberSpec[] = LAB_BURNER_GASES.map(buildGasChamberSpec);
 export const GAS_CHAMBER_ELEMENTS: GasChamberSpec[] = PERIODIC_FLAME_ELEMENTS.map(buildGasChamberSpec);
-export const ALL_GAS_CHAMBER_SPECS: GasChamberSpec[] = ALL_BURNER_FLAME_SPECS.map(buildGasChamberSpec);
+
+// Chamber-only gases: real lab gases that are NOT burner fuels, so they live only
+// in the chamber list (never in the burner fuel list). Cl₂ is the H₂+Cl₂ reaction
+// partner; H₂O and HCl are the products of the two known gas reactions below.
+const CHAMBER_ONLY_GASES: GasChamberSpec[] = [
+  { id: "gas:chlorine", symbol: "Cl₂", name: "Chlorine", kind: "gas", outerHex: "#65a30d", innerHex: "#a3e635", coreHex: "#ecfccb", wavelengthNm: "Pale green", meltingC: -101.5, boilingC: -34.04, molarMassG: 70.9, ionizationEv: 11.48, valenceElectrons: 14, totalElectrons: 34, stpState: "Gas" },
+  { id: "gas:water", symbol: "H₂O", name: "Water Vapour", kind: "gas", outerHex: "#0284c7", innerHex: "#7dd3fc", coreHex: "#ffffff", wavelengthNm: "OH band", meltingC: 0, boilingC: 100, molarMassG: 18.015, ionizationEv: 12.62, valenceElectrons: 8, totalElectrons: 10, stpState: "Gas" },
+  { id: "gas:hcl", symbol: "HCl", name: "Hydrogen Chloride", kind: "gas", outerHex: "#84cc16", innerHex: "#d9f99d", coreHex: "#f7fee7", wavelengthNm: "Colourless", meltingC: -114.2, boilingC: -85.05, molarMassG: 36.46, ionizationEv: 12.74, valenceElectrons: 8, totalElectrons: 18, stpState: "Gas" },
+];
+GAS_CHAMBER_GASES.push(...CHAMBER_ONLY_GASES);
+export const ALL_GAS_CHAMBER_SPECS: GasChamberSpec[] = [...ALL_BURNER_FLAME_SPECS.map(buildGasChamberSpec), ...CHAMBER_ONLY_GASES];
 
 export function getGasChamberSpecById(specId?: string | null): GasChamberSpec {
   if (!specId) return GAS_CHAMBER_GASES[11] || GAS_CHAMBER_GASES[0]; // Default N₂ or CH₄
@@ -299,5 +314,117 @@ export function computeGasChamberState({
     electronsPerMolecule,
     electronsReleased,
     electronsFormatted: formatScientificCount(electronsReleased),
+  };
+}
+
+// ── Gas mixtures (v2.3): up to 4 gases in one chamber ────────────────────────
+// Dalton's law of partial pressures: each gas behaves as if alone in the volume,
+// so its partial pressure is its own ideal-gas pressure and the total pressure is
+// the SUM of the partial pressures: P(total) = P₁ + P₂ + P₃ + P₄. Each gas also
+// keeps its OWN phase at the chamber temperature (at −196 °C, N₂ is LIQUID while
+// H₂ is still GAS). The mixture function reuses computeGasChamberState per
+// component and only aggregates — no physics is rewritten here.
+export const GAS_CHAMBER_MAX_COMPONENTS = 4;
+
+export interface GasMixtureComponent {
+  specId: string;
+  moles: number;
+  fillMult?: number;
+}
+
+export interface GasMixtureComponentTelemetry extends GasChamberTelemetry {
+  /** Mole fraction nᵢ / n(total) — also the share of particles / glow. */
+  moleFraction: number;
+  /** This gas's own pressure (Dalton partial pressure), in atm. */
+  partialPressureAtm: number;
+}
+
+export interface GasChamberMixtureTelemetry {
+  components: GasMixtureComponentTelemetry[];
+  totalMoles: number;
+  /** Dalton total: Σ partial pressures. */
+  totalPressureAtm: number;
+  totalElectronsReleased: number;
+  totalElectronsFormatted: string;
+  maxIonizationPct: number;
+  /** Σ molesᵢ × Mᵢ — the real gas mass (what the balance weighs). */
+  gasMassG: number;
+  meanMolarMassG: number;
+  dominant: GasMixtureComponentTelemetry | null;
+  /** Mole-fraction-weighted mix of the components' glow colours. */
+  mixtureHex: string;
+  anyPlasma: boolean;
+  anyLiquid: boolean;
+  anySolid: boolean;
+  /** "N₂+O₂" — the short symbol summary used in badges, inventory and OLED. */
+  summary: string;
+  /** Unique phases present, e.g. "GAS+LIQUID". */
+  phaseSummary: string;
+}
+
+function mixHexes(entries: { hex: string; weight: number }[]): string {
+  let r = 0, g = 0, b = 0, w = 0;
+  for (const e of entries) {
+    const h = (e.hex || "").replace("#", "");
+    if (h.length !== 6) continue;
+    const wt = Math.max(0, e.weight || 0);
+    r += parseInt(h.slice(0, 2), 16) * wt;
+    g += parseInt(h.slice(2, 4), 16) * wt;
+    b += parseInt(h.slice(4, 6), 16) * wt;
+    w += wt;
+  }
+  if (w <= 0) return "#94a3b8";
+  const to = (v: number) => Math.round(v / w).toString(16).padStart(2, "0");
+  return `#${to(r)}${to(g)}${to(b)}`;
+}
+
+export function computeGasChamberMixtureState({
+  components,
+  volumeMl = 250,
+  tempC = 21.5,
+  hvIonizerOn = false,
+}: {
+  components?: GasMixtureComponent[] | null;
+  volumeMl?: number;
+  tempC?: number;
+  hvIonizerOn?: boolean;
+}): GasChamberMixtureTelemetry {
+  const list = (components || []).filter((c) => c && (Number(c.moles) || 0) > 0.00001);
+  const per: GasMixtureComponentTelemetry[] = list.map((c) => {
+    const tel = computeGasChamberState({
+      specId: c.specId,
+      volumeMl,
+      tempC,
+      moles: c.moles,
+      hvIonizerOn,
+    });
+    return { ...tel, moleFraction: 0, partialPressureAtm: tel.pressureAtm };
+  });
+  const totalMoles = per.reduce((s, t) => s + t.moles, 0);
+  const totalPressureAtm = per.reduce((s, t) => s + t.partialPressureAtm, 0);
+  const totalElectronsReleased = per.reduce((s, t) => s + t.electronsReleased, 0);
+  const gasMassG = per.reduce((s, t) => s + t.moles * t.spec.molarMassG, 0);
+  for (const t of per) t.moleFraction = totalMoles > 0 ? t.moles / totalMoles : 0;
+  const dominant = per.length
+    ? per.reduce((a, b) => (b.moles > a.moles ? b : a), per[0])
+    : null;
+  const mixtureHex = mixHexes(per.map((t) => ({ hex: t.spec.innerHex, weight: t.moleFraction })));
+  const phases = Array.from(new Set(per.map((t) => t.phase)));
+  return {
+    components: per,
+    totalMoles,
+    totalPressureAtm,
+    totalElectronsReleased,
+    totalElectronsFormatted: formatScientificCount(totalElectronsReleased),
+    maxIonizationPct: per.length ? Math.max(...per.map((t) => t.ionizationPct)) : 0,
+    gasMassG,
+    meanMolarMassG: totalMoles > 0 ? gasMassG / totalMoles : 28,
+    dominant,
+    mixtureHex,
+    anyPlasma: per.some((t) => t.phase === "PLASMA"),
+    anyLiquid: per.some((t) => t.phase === "LIQUID"),
+    anySolid: per.some((t) => t.phase === "SOLID"),
+    summary: per.map((t) => t.spec.symbol).join("+") || "—",
+    phaseSummary: phases.join("+") || "—",
   };
 }
