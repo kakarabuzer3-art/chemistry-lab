@@ -422,7 +422,18 @@ export function computeBalanceTelemetry({
     capacityMl?: number;
     preset?: { capacityMl?: number };
     liquid?: { volumeMl?: number } | null;
-    gasState?: { moles?: number; lastTelemetry?: { spec?: { molarMassG?: number; symbol?: string; name?: string } } | null; specId?: string } | null;
+    gasState?: {
+      moles?: number;
+      lastTelemetry?: { spec?: { molarMassG?: number; symbol?: string; name?: string } } | null;
+      lastMixtureTelemetry?: {
+        gasMassG?: number;
+        meanMolarMassG?: number;
+        summary?: string;
+        components?: { spec?: { symbol?: string; name?: string } }[];
+        dominant?: { spec?: { molarMassG?: number; symbol?: string; name?: string } } | null;
+      } | null;
+      specId?: string;
+    } | null;
   } | null;
 }): BalanceTelemetry {
   const unit = getBalanceUnitDef(unitId);
@@ -438,15 +449,29 @@ export function computeBalanceTelemetry({
   if (mountedVessel) {
     vesselMassG = getVesselEmptyMassG(mountedVessel);
     if (mountedVessel.type === "gaschamber" && mountedVessel.gasState) {
-      const gMoles = mountedVessel.gasState.moles ?? 0.0103;
-      const gSpec = mountedVessel.gasState.lastTelemetry?.spec;
-      if (gSpec) {
-        effM = gSpec.molarMassG || effM;
-        effFormula = gSpec.symbol || effFormula;
-        effName = gSpec.name || effName;
+      // Mixture mass (v2.3): Σ molesᵢ × Mᵢ — every gas in the chamber weighs.
+      const mix = mountedVessel.gasState.lastMixtureTelemetry;
+      const gSpec = mix?.dominant?.spec || mountedVessel.gasState.lastTelemetry?.spec;
+      if (mix) {
+        effM = mix.meanMolarMassG || effM;
+        if (mix.components && mix.components.length > 1) {
+          effFormula = mix.summary || effFormula;
+          effName = `Gas mixture (${mix.summary || "Mix"})`;
+        } else if (gSpec) {
+          effFormula = gSpec.symbol || effFormula;
+          effName = gSpec.name || effName;
+        }
+        sampleMassG = mix.gasMassG ?? 0;
+      } else {
+        const gMoles = mountedVessel.gasState.moles ?? 0.0103;
+        if (gSpec) {
+          effM = gSpec.molarMassG || effM;
+          effFormula = gSpec.symbol || effFormula;
+          effName = gSpec.name || effName;
+        }
+        sampleMassG = gMoles * effM;
       }
       volumeMl = mountedVessel.preset?.capacityMl ?? mountedVessel.capacityMl ?? 250;
-      sampleMassG = gMoles * effM;
       effDensity = sampleMassG / Math.max(1, volumeMl);
     } else if (mountedVessel.liquid) {
       volumeMl = mountedVessel.liquid.volumeMl ?? 0;

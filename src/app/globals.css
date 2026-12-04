@@ -4069,6 +4069,111 @@ body.is-resizing-panel * {
   vertical-align: -1px;
 }
 
+/* ── Gas chamber v2.3: 4 gas slots + Freeze + compact live card ───────── */
+.gaschamber-slot-row {
+  display: grid;
+  grid-template-columns: 1fr 64px 26px;
+  gap: 5px;
+  align-items: center;
+  margin-top: 5px;
+}
+.gc-fill-select {
+  padding-left: 6px;
+  padding-right: 6px;
+  text-align: center;
+}
+.gaschamber-remove-btn {
+  width: 26px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #fca5a5;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.gaschamber-remove-btn:hover {
+  border-color: rgba(248, 113, 113, 0.6);
+  background: rgba(248, 113, 113, 0.16);
+}
+.gaschamber-add-btn {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(52, 211, 153, 0.5);
+  background: rgba(52, 211, 153, 0.08);
+  color: #6ee7b7;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.gaschamber-add-btn:hover {
+  background: rgba(52, 211, 153, 0.16);
+}
+.gaschamber-add-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.gaschamber-freeze-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+.gaschamber-freeze-btn {
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.gaschamber-freeze-btn:hover {
+  border-color: rgba(125, 211, 252, 0.55);
+  background: rgba(125, 211, 252, 0.14);
+}
+.gaschamber-freeze-btn.is-active {
+  border-color: rgba(125, 211, 252, 0.72);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(56, 189, 248, 0.22));
+  color: #e0f2fe;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+}
+.gc-live-phases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.gc-live-total {
+  font: 700 10.5px/1.4 ui-monospace, monospace;
+  color: #94a3b8;
+}
+.gc-live-note {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.10);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.gc-live-details {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.gc-live-details summary {
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #94a3b8;
+  padding: 2px 0;
+}
+.gc-live-details .gc-live-grid {
+  margin-top: 6px;
+}
+
 /* =========================================================
    DIGITAL ANALYTICAL BALANCE (TARAZO) IN BURNER SECTION
    ========================================================= */
@@ -4347,6 +4452,32 @@ body.is-resizing-panel * {
   font: 600 10.5px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: #6ee7b7;
   word-break: break-word;
+}
+
+/* ── Digital Balance v2.4: Tarazo Pro — 3D button legend + hover tooltip ─ */
+.balance-3d-hint {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #94a3b8;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px dashed rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+#scale-btn-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  background: rgba(2, 6, 23, 0.94);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: 600 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {

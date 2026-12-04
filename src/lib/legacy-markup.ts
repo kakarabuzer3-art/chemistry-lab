@@ -524,48 +524,96 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
               </div>
 
-              <!-- Gas Chamber Phase, M.P./B.P. & Electron Emission Dock (Visible when Gas Chamber is selected) -->
+              <!-- Gas Chamber: up to 4 gases + Freeze (v2.3). Short labels on purpose:
+                   the panel shows state, not sentences — details live behind Details. -->
               <div class="gaschamber-control-dock" id="gaschamber-control-dock" hidden>
                 <div class="action-dock-field">
-                  <label class="action-dock-label" for="gaschamber-species-select">Gas / Element Inside Chamber:</label>
-                  <select class="action-dock-select" id="gaschamber-species-select" aria-label="Gas or Element inside Gas Chamber">
-                    <option value="gas:nitrogen">N₂ · Nitrogen</option>
-                  </select>
-                </div>
-                <div class="gaschamber-row-split">
-                  <div class="action-dock-field">
-                    <label class="action-dock-label" for="gaschamber-fill-select">Gas Fill Quantity:</label>
-                    <select class="action-dock-select" id="gaschamber-fill-select" aria-label="Gas fill pressure multiplier">
-                      <option value="0.5">0.5× Low Pressure (0.5 atm STP)</option>
-                      <option value="1" selected>1.0× Standard Fill (1.0 atm STP)</option>
-                      <option value="2">2.0× Compressed (2.0 atm STP)</option>
-                      <option value="5">5.0× High-Density (5.0 atm STP)</option>
+                  <label class="action-dock-label">Gas</label>
+                  <div class="gaschamber-slot-row" id="gaschamber-slot-0">
+                    <select class="action-dock-select" id="gaschamber-species-select" aria-label="Gas 1 in Gas Chamber">
+                      <option value="gas:nitrogen">N₂ · Nitrogen</option>
                     </select>
+                    <select class="action-dock-select gc-fill-select" id="gaschamber-fill-select" aria-label="Gas 1 amount">
+                      <option value="0.5">0.5×</option>
+                      <option value="1" selected>1×</option>
+                      <option value="2">2×</option>
+                      <option value="5">5×</option>
+                    </select>
+                    <button class="gaschamber-remove-btn" id="gaschamber-remove-0" type="button" aria-label="Remove gas 1">×</button>
+                  </div>
+                  <div class="gaschamber-slot-row" id="gaschamber-slot-1" hidden>
+                    <select class="action-dock-select" id="gaschamber-species-select-1" aria-label="Gas 2 in Gas Chamber"></select>
+                    <select class="action-dock-select gc-fill-select" id="gaschamber-fill-select-1" aria-label="Gas 2 amount">
+                      <option value="0.5">0.5×</option>
+                      <option value="1" selected>1×</option>
+                      <option value="2">2×</option>
+                      <option value="5">5×</option>
+                    </select>
+                    <button class="gaschamber-remove-btn" id="gaschamber-remove-1" type="button" aria-label="Remove gas 2">×</button>
+                  </div>
+                  <div class="gaschamber-slot-row" id="gaschamber-slot-2" hidden>
+                    <select class="action-dock-select" id="gaschamber-species-select-2" aria-label="Gas 3 in Gas Chamber"></select>
+                    <select class="action-dock-select gc-fill-select" id="gaschamber-fill-select-2" aria-label="Gas 3 amount">
+                      <option value="0.5">0.5×</option>
+                      <option value="1" selected>1×</option>
+                      <option value="2">2×</option>
+                      <option value="5">5×</option>
+                    </select>
+                    <button class="gaschamber-remove-btn" id="gaschamber-remove-2" type="button" aria-label="Remove gas 3">×</button>
+                  </div>
+                  <div class="gaschamber-slot-row" id="gaschamber-slot-3" hidden>
+                    <select class="action-dock-select" id="gaschamber-species-select-3" aria-label="Gas 4 in Gas Chamber"></select>
+                    <select class="action-dock-select gc-fill-select" id="gaschamber-fill-select-3" aria-label="Gas 4 amount">
+                      <option value="0.5">0.5×</option>
+                      <option value="1" selected>1×</option>
+                      <option value="2">2×</option>
+                      <option value="5">5×</option>
+                    </select>
+                    <button class="gaschamber-remove-btn" id="gaschamber-remove-3" type="button" aria-label="Remove gas 4">×</button>
+                  </div>
+                  <button class="gaschamber-add-btn" id="gaschamber-add-btn" type="button">＋ Add gas</button>
+                </div>
+                <div class="action-dock-field">
+                  <label class="action-dock-label">❄ Freeze</label>
+                  <div class="gaschamber-freeze-row">
+                    <button class="gaschamber-freeze-btn" data-freeze-target="0" type="button" title="Ice bath">0 °C</button>
+                    <button class="gaschamber-freeze-btn" data-freeze-target="-78" type="button" title="Dry ice">−78 °C</button>
+                    <button class="gaschamber-freeze-btn" data-freeze-target="-196" type="button" title="Liquid nitrogen">−196 °C</button>
+                    <button class="gaschamber-freeze-btn" data-freeze-target="off" type="button" title="Stop cooling">Off</button>
                   </div>
                 </div>
                 <div class="gaschamber-actions-row">
-                  <button class="gaschamber-ionizer-btn" id="gaschamber-ionizer-btn" type="button" aria-pressed="false" title="Toggle HV Cathode Discharge Probe for Electron Emission Spectroscopy">
-                    ⚡ Cathode Ionizer: OFF
+                  <button class="gaschamber-ionizer-btn" id="gaschamber-ionizer-btn" type="button" aria-pressed="false" title="HV discharge">
+                    ⚡ Ionizer
                   </button>
-                  <button class="gaschamber-stp-btn" id="gaschamber-stp-btn" type="button" title="Vent and Reset Chamber to 21.5 °C (1 atm STP)">
-                    ⟲ Reset STP
+                  <button class="gaschamber-stp-btn" id="gaschamber-stp-btn" type="button" title="Vent &amp; reset to 21.5 °C">
+                    ⟲ STP
                   </button>
                 </div>
                 <div class="gaschamber-live-card" id="gaschamber-live-card" aria-live="polite">
                   <div class="gc-live-head">
-                    <strong id="gc-live-title">N₂ · Nitrogen</strong>
+                    <strong id="gc-live-title">N₂ (21.5 °C)</strong>
                     <span class="gc-phase-pill" id="gc-live-phase">GAS</span>
                   </div>
+                  <div class="gc-live-phases" id="gc-live-phases"></div>
+                  <div class="gc-live-total" id="gc-live-total">1 gas · 0.010 mol · 1.00 atm</div>
                   <div class="gc-live-grid">
-                    <div><span>M.P. / B.P.</span><strong id="gc-live-mpbp">-210.0° / -195.8 °C</strong></div>
                     <div><span>Pressure</span><strong id="gc-live-press">1.00 atm</strong></div>
-                    <div><span>Ionization IE₁</span><strong id="gc-live-ie">15.58 eV</strong></div>
-                    <div><span>Emitted e⁻</span><strong id="gc-live-electrons">0 e⁻ (0.00%)</strong></div>
-                    <div><span>RMS Speed</span><strong id="gc-live-speed">512 m/s</strong></div>
-                    <div><span>λ Spectrum</span><strong id="gc-live-lambda">Inert Purge</strong></div>
-                    <div class="gc-live-wide"><span>Gas Colour</span><strong id="gc-live-colour"><span class="gc-colour-dot" id="gc-live-colour-dot"></span><span id="gc-live-colour-text">Colourless</span></strong></div>
-                    <div class="gc-live-wide"><span>Electrons</span><strong id="gc-live-behaviour">Calm — electrons slow, near rest</strong></div>
+                    <div><span>Emitted e⁻</span><strong id="gc-live-electrons">0 e⁻</strong></div>
+                    <div><span>M.P. / B.P.</span><strong id="gc-live-mpbp">-210° / -195.8 °C</strong></div>
+                    <div class="gc-live-wide"><span>Gas Colour</span><strong id="gc-live-colour"><span class="gc-colour-dot" id="gc-live-colour-dot"></span><span id="gc-live-colour-text">Violet-blue</span></strong></div>
+                    <div class="gc-live-wide"><span>Electrons</span><strong id="gc-live-behaviour">Calm</strong></div>
                   </div>
+                  <div class="gc-live-note" id="gc-live-note" hidden></div>
+                  <details class="gc-live-details">
+                    <summary>Details</summary>
+                    <div class="gc-live-grid">
+                      <div><span>Ionization IE₁</span><strong id="gc-live-ie">15.58 eV</strong></div>
+                      <div><span>RMS Speed</span><strong id="gc-live-speed">512 m/s</strong></div>
+                      <div><span>λ Spectrum</span><strong id="gc-live-lambda">Inert Purge</strong></div>
+                      <div class="gc-live-wide"><span>Partial pressures</span><strong id="gc-live-partials">N₂ 1.00 atm</strong></div>
+                    </div>
+                  </details>
                 </div>
               </div>
 
@@ -1065,6 +1113,7 @@ export const legacyMarkup = `<main class="app-shell">
               <button class="balance-key-btn" id="balance-unit-cycle-btn" type="button" title="Cycle Measurement Unit (A-Z)">UNIT ⟳</button>
               <button class="balance-key-btn" id="balance-hold-btn" type="button" aria-pressed="false" title="Freeze / Hold Reading">HOLD</button>
             </div>
+            <div class="balance-3d-hint">3D balance buttons — ↺ TARE zeroes the vessel · ⇄ UNIT changes the unit · II HOLD freezes the reading</div>
 
             <!-- Unit Selector (A to Z: g, kg, mg, µg, mol, mmol, molecules, N, Da, ct, oz, lb...) -->
             <div class="balance-field-block">
