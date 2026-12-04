@@ -4054,6 +4054,21 @@ body.is-resizing-panel * {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+.gc-live-grid > div.gc-live-wide {
+  grid-column: 1 / -1;
+}
+
+.gc-colour-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #94a3b8;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+
 /* =========================================================
    DIGITAL ANALYTICAL BALANCE (TARAZO) IN BURNER SECTION
    ========================================================= */
