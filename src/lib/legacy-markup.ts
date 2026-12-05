@@ -1113,7 +1113,8 @@ export const legacyMarkup = `<main class="app-shell">
               <button class="balance-key-btn" id="balance-unit-cycle-btn" type="button" title="Cycle Measurement Unit (A-Z)">UNIT ⟳</button>
               <button class="balance-key-btn" id="balance-hold-btn" type="button" aria-pressed="false" title="Freeze / Hold Reading">HOLD</button>
             </div>
-            <div class="balance-3d-hint">3D balance buttons — ↺ TARE zeroes the vessel · ⇄ UNIT changes the unit · II HOLD freezes the reading</div>
+            <button class="balance-place-btn" id="balance-place-on-pan-btn" type="button" title="Place the selected vessel on the balance pan">⇪ Place selected vessel on pan</button>
+            <div class="balance-3d-hint">3D buttons — Green TARE zeroes the vessel · Blue UNIT changes the unit · Amber HOLD freezes the reading · drag any vessel onto the pan, or use Place on pan</div>
 
             <!-- Unit Selector (A to Z: g, kg, mg, µg, mol, mmol, molecules, N, Da, ct, oz, lb...) -->
             <div class="balance-field-block">
