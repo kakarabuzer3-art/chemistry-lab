@@ -53,7 +53,7 @@ button {
   color: inherit;
 }
 
-button:focus-visible, select:focus-visible {
+button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .panel-resize-handle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -277,7 +277,7 @@ button:focus-visible, select:focus-visible {
 }
 
 .pipette-hud-hint {
-  font-size: 8px;
+  font-size: 10px;
   color: #94a3b8;
   white-space: nowrap;
 }
@@ -299,7 +299,7 @@ button:focus-visible, select:focus-visible {
 }
 
 .hud-dose-label {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 750;
   color: #7dd3fc;
   text-transform: uppercase;
@@ -330,7 +330,7 @@ button:focus-visible, select:focus-visible {
 }
 
 .hud-dose-unit {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   color: #fbbf24;
 }
@@ -365,7 +365,7 @@ button:focus-visible, select:focus-visible {
   color: #e0f2fe;
   cursor: pointer;
   padding: 3px 7px;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -406,7 +406,7 @@ button:focus-visible, select:focus-visible {
   color: #cbd5e1;
   cursor: pointer;
   padding: 3px 6px;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 650;
   transition: all .12s ease;
 }
@@ -859,7 +859,7 @@ button:focus-visible, select:focus-visible {
 }
 
 .brand-sub {
-  font-size: 5px;
+  font-size: 9px; /* v2.11 — was 5px, unreadable on a projector */
   font-weight: 750;
   letter-spacing: 0.1em;
   color: #cbd5e1;
@@ -910,7 +910,7 @@ button:focus-visible, select:focus-visible {
 }
 
 .thermometer-metallurgy-pill {
-  font-size: 8px;
+  font-size: 10px;
   color: #fecdd3;
   background: rgba(244, 63, 94, 0.18);
   border: 1px solid rgba(244, 63, 94, 0.4);
@@ -927,7 +927,7 @@ button:focus-visible, select:focus-visible {
   padding: 1px 5px;
   border-radius: 4px;
   font-weight: 600;
-  font-size: 7.5px;
+  font-size: 10px;
 }
 
 /* Control Room Thermometer Studio Page Styles - Telemetry-Matched Theme */
@@ -955,7 +955,7 @@ button:focus-visible, select:focus-visible {
 }
 
 .studio-section-sub {
-  font-size: 8px;
+  font-size: 10px;
   color: #f59e0b;
   font-weight: 750;
   letter-spacing: 0.04em;
@@ -1009,7 +1009,7 @@ button:focus-visible, select:focus-visible {
 }
 
 .probe-range-pill {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 750;
   font-family: ui-monospace, monospace;
   color: #fbbf24;
@@ -1070,7 +1070,7 @@ button:focus-visible, select:focus-visible {
 }
 
 .element-bar-label {
-  font-size: 8px;
+  font-size: 10px;
   color: #fda4af;
   font-weight: 650;
   white-space: nowrap;
@@ -1104,7 +1104,7 @@ button:focus-visible, select:focus-visible {
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 4px;
   color: #cbd5e1;
-  font-size: 7.5px;
+  font-size: 10px;
   font-weight: 650;
   padding: 1.5px 5px;
   cursor: pointer;
@@ -1137,7 +1137,7 @@ button:focus-visible, select:focus-visible {
   padding: 1px 6px;
   border-radius: 4px;
   font-weight: 700;
-  font-size: 8px;
+  font-size: 10px;
   background: #065f4633;
   color: #34d399;
   border: 1px solid #34d39944;
@@ -1174,7 +1174,7 @@ button:focus-visible, select:focus-visible {
   color: #f8fafc;
   cursor: pointer;
   padding: 3px 6px;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -1433,7 +1433,7 @@ button:focus-visible, select:focus-visible {
 .recycle-item small {
   color: #d4d4d8;
   margin-top: 1px;
-  font-size: 8px;
+  font-size: 10px;
   display: block;
 }
 
@@ -2575,7 +2575,7 @@ body.is-resizing-panel * {
   background: #ffffff55;
   border-radius: 5px;
   padding: 3px 6px;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 850;
 }
 
@@ -2675,12 +2675,12 @@ body.is-resizing-panel * {
 }
 
 .pipette-btn-text small {
-  font-size: 8px;
+  font-size: 10px;
   color: #d4d4d8;
 }
 
 .pipette-btn-pill {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 800;
   padding: 3px 6px;
   border-radius: 5px;
@@ -2780,7 +2780,7 @@ body.is-resizing-panel * {
 }
 
 .custom-dose-prefix {
-  font-size: 8px;
+  font-size: 10px;
   color: #d4d4d8;
   font-weight: 650;
 }
@@ -2804,7 +2804,7 @@ body.is-resizing-panel * {
 }
 
 .custom-dose-unit {
-  font-size: 8px;
+  font-size: 10px;
   color: #fbbf24;
   font-weight: 750;
 }
@@ -2855,7 +2855,7 @@ body.is-resizing-panel * {
 
 .dock-action-btn strong {
   font-family: ui-monospace, monospace;
-  font-size: 8px;
+  font-size: 10px;
   opacity: .85;
 }
 
@@ -3280,7 +3280,7 @@ body.is-resizing-panel * {
 
 .burner-maxtemp-cell span {
   display: block;
-  font-size: 8px;
+  font-size: 10px;
   color: #94a3b8;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -3319,7 +3319,7 @@ body.is-resizing-panel * {
 }
 
 .burner-limit-pill span {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   color: #94a3b8;
   letter-spacing: 0.05em;
@@ -3656,8 +3656,15 @@ body.is-resizing-panel * {
 /* Lab Guide Pill & Standards Reference Modal */
 .lab-guide-trigger {
   position: fixed;
-  top: max(18px, env(safe-area-inset-top));
-  left: max(22px, env(safe-area-inset-left));
+  /* v2.11 — moved OUT of the top-left corner: the thermometer HUD
+     (top:18 left:22, 410 px wide) and the pipette HUD open there, and the
+     app-shell's isolation:isolate traps the HUDs' z-85 inside the shell,
+     so the body-level pill (z-25) painted over them. Bottom-right, just
+     left of the 352 px dock, is free on desktop. */
+  top: auto;
+  bottom: max(22px, env(safe-area-inset-bottom));
+  left: auto;
+  right: 374px;
   z-index: 25;
   display: inline-flex;
   align-items: center;
@@ -3779,6 +3786,7 @@ body.is-resizing-panel * {
     top: auto;
     bottom: max(14px, env(safe-area-inset-bottom));
     left: max(152px, calc(env(safe-area-inset-left) + 148px));
+    right: auto; /* v2.11 — cancel the desktop right:374px on mobile */
     padding: 6px 11px;
   }
 }
