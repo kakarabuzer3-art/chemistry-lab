@@ -223,6 +223,8 @@ export const legacyMarkup = `<main class="app-shell">
         <div class="panel-heading">
           <span class="panel-kicker">CHEMISTRY LAB</span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
+          <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
+          <span class="bench-status" id="bench-status">Bench is empty</span>
         </div>
         <button class="icon-button panel-collapse" id="panel-collapse" type="button" aria-label="Collapse controls" title="Collapse dock">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
@@ -1017,18 +1019,6 @@ export const legacyMarkup = `<main class="app-shell">
           </div>
 
         </div>
-
-        <div class="section-divider"></div>
-
-        <!-- Clean Stage Inventory in Control Room (NO Recycle Bin button!) -->
-        <section class="inventory-section" aria-labelledby="inventory-heading">
-          <div class="inventory-title-row">
-            <span class="section-eyebrow" id="inventory-heading">STAGE INVENTORY</span>
-            <span class="count-badge" id="active-count">0</span>
-          </div>
-          <p class="inventory-caption" id="inventory-caption">No glassware on bench.</p>
-          <div class="inventory-list" id="inventory-list" aria-live="polite"></div>
-        </section>
       </div>
 
         <!-- ========================================== -->

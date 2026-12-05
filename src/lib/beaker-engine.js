@@ -399,9 +399,8 @@ function setBurnerTempUnit(unit, { syncThermometer = true, announce = true } = {
   if (syncThermometer) {
     thermometerUnitMode = unit;
   }
-  const nowSec = performance.now() / 1000;
   for (const burner of getActiveBurners()) {
-    syncBurner3DVisuals(burner, nowSec);
+    syncBurner3DVisuals(burner, simTimeSec);
   }
   syncAllVesselThermalBadges(true);
   updateThermometerVisuals(true);
@@ -3311,7 +3310,13 @@ function create3DBurnerGroup(preset, id) {
 
 const _flameDummy = new THREE.Object3D();
 
-function syncBurner3DVisuals(burnerItem, timeSec = 0) {
+// v2.9 — the flame runs on LAB time (labTimeSec = simTimeSec): at ¼× the
+// tongues flicker slowly, at 10× they shimmer fast, and at STOP (0×) the
+// flicker freezes while the light's base term stays on (the flame is still
+// lit, time is just not passing). The OLED redraw pacing below deliberately
+// stays on the REAL clock — at 50× lab time the 480 ms gate would pass
+// every ~10 real ms and spike texture uploads.
+function syncBurner3DVisuals(burnerItem, labTimeSec = 0) {
   if (!burnerItem?.group || !burnerItem?.burnerState) return;
   const refs = burnerItem.group.userData?.burnerRefs;
   if (!refs) return;
@@ -3380,7 +3385,7 @@ function syncBurner3DVisuals(burnerItem, timeSec = 0) {
   const displayTempKey = String(Math.round(flameTempC));
   const controlSig = `${b.lit}|${Math.round(b.intensity)}|${Math.round(b.fuelValve)}|${spec.id}|${burnerTempUnit}|${vessel?.id || "none"}`;
   const sig = `${controlSig}|${displayTempKey}|${Math.round(powerW)}`;
-  const nowMs = timeSec * 1000;
+  const nowMs = performance.now(); // OLED pacing: REAL clock, not lab time (see above).
   const controlChanged = controlSig !== refs.lastOledControlSig;
   if (
     refs.oledCanvas &&
@@ -3422,10 +3427,10 @@ function syncBurner3DVisuals(burnerItem, timeSec = 0) {
       const targetH = (0.62 + intensity * 1.05) * t.baseScale;
       const flicker = prefersReducedMotion
         ? 1
-        : 1 + Math.sin(timeSec * 16 + t.phase) * 0.065 + Math.sin(timeSec * 25 + t.phase * 1.6) * 0.03;
+        : 1 + Math.sin(labTimeSec * 16 + t.phase) * 0.065 + Math.sin(labTimeSec * 25 + t.phase * 1.6) * 0.03;
       const h = targetH * flicker;
-      const rx = prefersReducedMotion ? t.leanX * flameLeanK : t.leanX * flameLeanK + Math.sin(timeSec * 12 + t.phase) * 0.022;
-      const rz = prefersReducedMotion ? t.leanZ * flameLeanK : t.leanZ * flameLeanK + Math.sin(timeSec * 14 + t.phase * 1.4) * 0.022;
+      const rx = prefersReducedMotion ? t.leanX * flameLeanK : t.leanX * flameLeanK + Math.sin(labTimeSec * 12 + t.phase) * 0.022;
+      const rz = prefersReducedMotion ? t.leanZ * flameLeanK : t.leanZ * flameLeanK + Math.sin(labTimeSec * 14 + t.phase * 1.4) * 0.022;
 
       _flameDummy.position.set(t.px, 0.01, t.pz);
       _flameDummy.rotation.set(rx, 0, rz);
@@ -3445,7 +3450,7 @@ function syncBurner3DVisuals(burnerItem, timeSec = 0) {
     if (refs.outerInstMesh) refs.outerInstMesh.instanceMatrix.needsUpdate = true;
     if (refs.innerInstMesh) refs.innerInstMesh.instanceMatrix.needsUpdate = true;
     if (refs.coreInstMesh) refs.coreInstMesh.instanceMatrix.needsUpdate = true;
-    refs.flameLight.intensity = 0.75 + intensity * 1.45 + (prefersReducedMotion ? 0 : Math.sin(timeSec * 15) * 0.08);
+    refs.flameLight.intensity = 0.75 + intensity * 1.45 + (prefersReducedMotion ? 0 : Math.sin(labTimeSec * 15) * 0.08);
   } else {
     refs.flameLight.intensity = 0;
   }
@@ -3702,7 +3707,7 @@ function updateActiveBurnerSettings(patch) {
   Object.assign(defaultBurnerSettings, patch);
   if (burner && burner.burnerState) {
     Object.assign(burner.burnerState, patch);
-    syncBurner3DVisuals(burner, performance.now() / 1000);
+    syncBurner3DVisuals(burner, simTimeSec);
   }
   syncBurnerControlRoomUI();
 }
@@ -6412,7 +6417,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   };
 
   if (preset.type === "burner") {
-    syncBurner3DVisuals(record, performance.now() / 1000);
+    syncBurner3DVisuals(record, simTimeSec);
   } else if (preset.type === "scale") {
     syncScale3DVisuals(record, true);
   } else if (preset.type === "gaschamber") {
@@ -7659,10 +7664,16 @@ function updateThermometerHud(force = false) {
     if (oilpBarElem) oilpBarElem.style.width = "0%";
   }
 
-  // 4. Status Ticker Line
+  // 4. Status Ticker Line — v2.9: short forms only. The bezel's inner width
+  // is ~330 px; the old strings needed ~475 px and clipped mid-word
+  // ("MOD D: Ultra-High Refracto", "1200 W Burner (HEATING 1…").
   const tickerMetallurgy = $("#telemetry-ticker-metallurgy");
   if (tickerMetallurgy) {
-    tickerMetallurgy.textContent = `${spec.name.replace("Module ", "MOD ").slice(0, 26)}`;
+    // "Module D: Ultra-High Refractory" → "MOD D · Ultra-High"
+    const modParts = spec.name.replace("Module ", "MOD ").split(":");
+    tickerMetallurgy.textContent = modParts.length > 1
+      ? `${modParts[0]} · ${modParts[1].trim().split(" ")[0]}`
+      : modParts[0];
   }
 
   const targetBadge = $("#thermometer-target-badge");
@@ -7671,18 +7682,20 @@ function updateThermometerHud(force = false) {
       if (target.type === "burner") {
         const w = Math.round(computeBurnerPowerW(target));
         const st = w > 0 ? `HEATING ${w} W` : "STANDBY";
-        targetBadge.textContent = `${target.preset.label} Burner (${st})${!isThermometerHeld ? " [On Grate]" : ""}`;
+        targetBadge.textContent = `Burner · ${st}`;
       } else {
         const vol = target.liquid?.volumeMl || 0;
-        targetBadge.textContent = `${target.preset.label} (${vol > 0 ? formatVolume(vol) : "Empty"})${!isThermometerHeld ? " [Dipped]" : ""}`;
+        targetBadge.textContent = `${target.preset.label} · ${vol > 0 ? formatVolume(vol) : "Empty"}`;
       }
     } else {
-      targetBadge.textContent = !isThermometerHeld ? "Iron Bench (Ambient Cooling)" : (isManualTempSet ? "Active Probe (1 atm)" : "Environment (1 atm)");
+      targetBadge.textContent = !isThermometerHeld ? "Bench · Ambient" : (isManualTempSet ? "Probe · 1 atm" : "Air · 1 atm");
     }
   }
 
   const accBadge = $("#thermometer-accuracy-badge");
-  if (accBadge) accBadge.textContent = `${spec.accuracy.replace("NIST / ITS-90 Traceable ", "")}`;
+  // The old .replace() was a no-op (actual text is "NIST Pyrometry Traceable
+  // ±1.5 °C") so the full string wrapped to a second line. Just the ± value.
+  if (accBadge) accBadge.textContent = spec.accuracy.match(/±\s*[\d.]+ ?°C/)?.[0] || spec.accuracy;
 
   // 5. Intelligent Display Visibility & Psychological Glow Classes
   const hud = $("#thermometer-hud");
@@ -8347,62 +8360,20 @@ function getApparatusSVGIcon(type) {
   </svg>`;
 }
 
+// v2.9 — the Stage Inventory list was removed from the dock (it ate ~340 px
+// and hid the lab). This keeps its only at-a-glance value: a one-line bench
+// status in the panel header ("9 on bench · 1 on burner · 1 on balance").
+// All 5 remaining call sites (reactions, recycle, gas/burner changes) now
+// just refresh that line. Rotation still works via the R key (10728+).
 function renderInventoryList() {
   const items = getAllActiveApparatus();
-  $("#active-count").textContent = String(items.length);
-  $("#inventory-caption").textContent = items.length
-    ? `${items.length} ${items.length === 1 ? "glassware" : "items"} on bench`
-    : "No glassware on bench.";
-
-  const container = $("#inventory-list");
-  if (!container) return;
-
-  if (!items.length) {
-    container.innerHTML = `<div class="empty-inventory">
-      ${getApparatusSVGIcon("beaker")}
-      <strong>Bench is empty</strong>
-      <span>Click Drop on Bench to add glassware.</span>
-    </div>`;
-    return;
-  }
-
-  container.innerHTML = items.map(it => {
-    let subStr = "";
-    if (it.type === "burner") {
-      const w = Math.round(computeBurnerPowerW(it));
-      const spec = getBurnerFlameSpecById(it.burnerState?.fuelSpecId);
-      const st = it.burnerState?.lit ? `🔥 ${w} W · ${spec.symbol}` : `Standby (${spec.symbol})`;
-      subStr = `${it.preset.diameterMm}×${it.preset.heightMm} mm · ${st}`;
-    } else if (it.type === "gaschamber") {
-      const mix = getGasMixtureTelemetry(it);
-      const heatStr = it.mountedOnBurnerId ? " · On Burner" : "";
-      const coldStr = it.gasState?.coldTargetC != null ? ` · ❄ ${it.gasState.coldTargetC} °C` : "";
-      subStr = mix
-        ? `${mix.summary} · ${mix.phaseSummary} · ${mix.totalPressureAtm.toFixed(2)} atm · ${mix.totalElectronsFormatted} e⁻${heatStr}${coldStr}`
-        : "";
-    } else {
-      const liqMl = it.liquid?.volumeMl ?? 0;
-      const liqStr = liqMl > 0 ? ` · ${formatVolume(liqMl)} Solution` : " · Empty";
-      const heatStr = it.mountedOnBurnerId ? " · On Burner" : "";
-      subStr = `${it.preset.diameterMm}×${it.preset.heightMm} mm${liqStr}${heatStr}`;
-    }
-
-    return `
-      <article class="inventory-item${it.id === selectedApparatusId ? " is-selected" : ""}" data-id="${it.id}">
-        <span class="inventory-item-icon">${getApparatusSVGIcon(it.type)}</span>
-        <button class="inventory-select" data-action="select" type="button" aria-label="Select ${getApparatusDisplayName(it)} ${it.id}" aria-pressed="${it.id === selectedApparatusId}">
-          <strong>${getApparatusDisplayName(it)} · ${it.id}</strong>
-          <small>${subStr}</small>
-        </button>
-        <button class="item-action rotate" data-action="rotate" type="button" title="Rotate (Hold R on keyboard, or click to turn)" aria-label="Rotate apparatus">
-          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.8 1.03 6.44 2.7L21 8M21 3v5h-5"/></svg>
-        </button>
-        <button class="item-action" data-action="info" type="button" title="Specifications" aria-label="View specifications">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>
-        </button>
-      </article>
-    `;
-  }).join("");
+  const el = $("#bench-status");
+  if (!el) return;
+  const onBurner = items.filter(it => it.mountedOnBurnerId).length;
+  const onScale = items.filter(it => it.mountedOnScaleId).length;
+  el.textContent = items.length
+    ? `${items.length} on bench${onBurner ? ` · ${onBurner} on burner` : ""}${onScale ? ` · ${onScale} on balance` : ""}`
+    : "Bench is empty";
 }
 
 function renderRecycleList() {
@@ -9023,7 +8994,7 @@ function onPointerDown(evt) {
       if (spec.isCombustible === false) {
         record.burnerState.lit = false;
         defaultBurnerSettings.lit = false;
-        syncBurner3DVisuals(record, performance.now() / 1000);
+        syncBurner3DVisuals(record, simTimeSec);
         syncBurnerControlRoomUI();
         showToast(`${spec.name} is Non-Flammable Inert — cannot ignite`);
         return;
@@ -9031,7 +9002,7 @@ function onPointerDown(evt) {
       const nextLit = !record.burnerState.lit;
       record.burnerState.lit = nextLit;
       defaultBurnerSettings.lit = nextLit;
-      syncBurner3DVisuals(record, performance.now() / 1000);
+      syncBurner3DVisuals(record, simTimeSec);
       syncBurnerControlRoomUI();
       showToast(`Burner ${record.id}: ${nextLit ? "POWER ON" : "POWER OFF"}`);
       return;
@@ -9053,7 +9024,7 @@ function onPointerDown(evt) {
       defaultBurnerSettings.intensity = val;
       defaultBurnerSettings.fuelValve = flow;
       defaultBurnerSettings.airValve = air;
-      syncBurner3DVisuals(record, performance.now() / 1000);
+      syncBurner3DVisuals(record, simTimeSec);
       syncBurnerControlRoomUI();
       showToast(`Burner ${record.id}: HEAT ${val}%`);
       return;
@@ -9142,7 +9113,7 @@ function updatePointerInteractions(evt) {
       const nextIntensity = Math.max(0, Math.min(100, Math.round(activeDragSession.startIntensity + dx * 0.55)));
       burner.burnerState.intensity = nextIntensity;
       defaultBurnerSettings.intensity = nextIntensity;
-      syncBurner3DVisuals(burner, performance.now() / 1000);
+      syncBurner3DVisuals(burner, simTimeSec);
       syncBurnerControlRoomUI();
       activeDragSession.moved = true;
     }
@@ -10927,85 +10898,6 @@ function bindEventListeners() {
     showActiveApparatusSpecs();
   });
 
-  // Inventory actions
-  on($("#inventory-list"), "click", evt => {
-    const btn = evt.target.closest("button[data-action]");
-    const article = evt.target.closest(".inventory-item");
-    if (!article) return;
-
-    const id = article.dataset.id;
-    const action = btn?.dataset.action || "select";
-
-    if (action === "select") selectApparatus(id);
-    if (action === "rotate") {
-      selectApparatus(id, { focus: false, render: false });
-      article.closest("#inventory-list")?.querySelectorAll(".inventory-item").forEach(el => {
-        el.classList.toggle("is-selected", el.dataset.id === selectedApparatusId);
-      });
-      // Queue a smooth 45-degree turn instead of snapping: the render loop eases
-      // through it at the same speed as holding R, so clicks feel smooth too.
-      rotateTurnTargetId = id;
-      rotateTurnQueue += Math.PI / 4;
-      toastRotationTurn(activeApparatusMap.get(id), Math.PI / 4);
-    }
-    if (action === "info") {
-      selectApparatus(id, { focus: false, render: false });
-      inspectApparatusDetails(id);
-      renderInventoryList();
-    }
-    if (action === "remove") removeToRecycleBin(id);
-  });
-
-  // Mouse hold on rotate button keeps rotating apparatus
-  on($("#inventory-list"), "mousedown", evt => {
-    const btn = evt.target.closest("button[data-action='rotate']");
-    if (!btn) return;
-    const article = evt.target.closest(".inventory-item");
-    if (!article) return;
-    isMouseRotatingId = article.dataset.id;
-    btn.classList.add("is-rotating");
-  });
-
-  on(window, "mouseup", () => {
-    if (isMouseRotatingId) {
-      document.querySelectorAll(".item-action.rotate").forEach(b => b.classList.remove("is-rotating"));
-      isMouseRotatingId = null;
-    }
-  });
-
-  // Bidirectional Hover Highlighting
-  on($("#inventory-list"), "mouseover", evt => {
-    const article = evt.target.closest(".inventory-item");
-    if (!article) return;
-    const id = article.dataset.id;
-    const item = activeApparatusMap.get(id);
-    if (item && item.id !== selectedApparatusId) {
-      const ring = item.group.children.find(c => c.userData.isHighlightRing);
-      if (ring) {
-        ring.visible = true;
-        ring.material.color.setHex(COLOR_HOVER);
-        const r = getApparatusWorldRadius(item.preset) / 1.12;
-        ring.scale.set(r * 1.25, r * 1.25, 1);
-      }
-    }
-  });
-
-  on($("#inventory-list"), "mouseout", evt => {
-    const article = evt.target.closest(".inventory-item");
-    if (!article) return;
-    const id = article.dataset.id;
-    const item = activeApparatusMap.get(id);
-    if (item && item.id !== selectedApparatusId) {
-      const ring = item.group.children.find(c => c.userData.isHighlightRing);
-      if (ring) {
-        ring.visible = false;
-        ring.material.color.setHex(COLOR_MINT);
-        const r = getApparatusWorldRadius(item.preset) / 1.12;
-        ring.scale.set(r * 1.15, r * 1.15, 1);
-      }
-    }
-  });
-
   // Recycle Bin actions
   on($("#recycle-list"), "click", evt => {
     const btn = evt.target.closest("button[data-action]");
@@ -11038,6 +10930,14 @@ function bindEventListeners() {
     const drawer = $("#recycle-drawer");
     if (drawer) drawer.hidden = !open;
     $("#recycle-trigger")?.setAttribute("aria-expanded", String(open));
+    // v2.9 — the Time Machine now lives bottom-left beside the Recycle Bin,
+    // and its expanded dial would cover this drawer (TM z-40 > drawer z-22).
+    // Collapse it while the drawer is open; the small chip stays usable.
+    if (open && timeMachineEl && !timeMachineEl.classList.contains("is-collapsed")) {
+      timeMachineEl.classList.add("is-collapsed");
+      if (timeMachineChipEl) timeMachineChipEl.hidden = false;
+      try { localStorage.setItem("lab_tm_open", "0"); } catch {}
+    }
   };
 
   on($("#recycle-trigger"), "click", () => {
@@ -11522,8 +11422,9 @@ function initTimeMachineUI() {
   dial.addEventListener("pointerup", endDialDrag);
   dial.addEventListener("pointercancel", () => { dialDrag = false; });
   // Compact by default (v2.6.1): the widget lives as a small chip in the
-  // top-left corner and takes almost no space until you open it. The open
-  // state is remembered, so it stays the way you left it.
+  // bottom-left corner, beside the Recycle Bin, and takes almost no space
+  // until you open it. The open state is remembered, so it stays the way
+  // you left it.
   let tmOpen = false;
   try { tmOpen = localStorage.getItem("lab_tm_open") === "1"; } catch {}
   if (!tmOpen) {
@@ -11566,7 +11467,7 @@ function renderLoop() {
   let anyThermalChanged = false;
   const activeBurners = getActiveBurners();
   for (const burner of activeBurners) {
-    syncBurner3DVisuals(burner, timeSec);
+    syncBurner3DVisuals(burner, simTimeSec);
   }
 
   // Keep every Digital Balance LCD live (mass changes on transfer, heating, tare…)
