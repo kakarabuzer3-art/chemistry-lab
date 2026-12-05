@@ -542,8 +542,10 @@ let lastRotShadowMs = 0; // throttles shadow-map refreshes while rotating
 // keeps turning past it.
 function toastRotationTurn(item, stepRad) {
   if (!item || !item.group) return;
-  const label = item.preset?.label || "Apparatus";
-  showToast(`${label} rotated ${Math.round(THREE.MathUtils.radToDeg(stepRad))}°`);
+  // Name the vessel properly ("250 mL Gas Chamber (N₂)"), not just its
+  // capacity — with three 250 mL vessels on the bench, "250 mL rotated"
+  // never said which one turned (v2.6.3).
+  showToast(`${getApparatusDisplayName(item)} rotated ${Math.round(THREE.MathUtils.radToDeg(stepRad))}°`);
 }
 
 function formatVolume(val, includeDropDetail = true) {
