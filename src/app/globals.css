@@ -1608,6 +1608,21 @@ body.is-resizing-panel * {
   display: flex;
 }
 
+/* Pinned-inventory layout (v2.6.2): the active page scrolls internally and
+   the inventory stays pinned below it, so Select/Rotate are reachable in
+   every dock category — tall pages can no longer push the inventory below
+   the fold. Scoped to pages inside .panel-content: the Balance page is a
+   direct child of the aside (outside .panel-content) and keeps its current
+   behaviour, with .panel-content's own scroll as its fallback. */
+.panel-content > .dock-page.is-active {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #272832 transparent;
+}
+
 @keyframes pageFadeIn {
   0% { opacity: 0; transform: translateX(6px); }
   100% { opacity: 1; transform: translateX(0); }
@@ -2853,10 +2868,16 @@ body.is-resizing-panel * {
 
 /* Active Inventory - Telemetry-Matched Theme */
 .inventory-section {
-  flex: 1;
+  /* Pinned footer of the dock (v2.6.2): flex:none so tall pages can never
+     squeeze it or push it below the fold — the page above absorbs all
+     overflow through its own internal scroll. The top border marks it as
+     the dock's fixed inventory strip. */
+  flex: none;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 10px;
 }
 
 .inventory-title-row {
