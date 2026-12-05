@@ -530,9 +530,21 @@ let isShiftKeyDown = false;
 let isMouseRotatingId = null;
 let currentRotVelocity = 0;
 let lastRotatedTargetId = null;
+let lastSelectedApparatusId = null; // last vessel clicked/selected — R re-selects it after a deselect (v2.6.2)
 let rotateTurnQueue = 0; // radians queued by rotate-button clicks, eased through in the render loop
 let rotateTurnTargetId = null;
 let lastRotShadowMs = 0; // throttles shadow-map refreshes while rotating
+
+// Rotation feedback (v2.6.2): the vessel's label always faces the camera and
+// the chamber body is nearly symmetric, so a turn was invisible in live
+// tests. Every queued turn now announces itself — the step is exactly what
+// was queued, so the toast stays honest even while R is held and the vessel
+// keeps turning past it.
+function toastRotationTurn(item, stepRad) {
+  if (!item || !item.group) return;
+  const label = item.preset?.label || "Apparatus";
+  showToast(`${label} rotated ${Math.round(THREE.MathUtils.radToDeg(stepRad))}°`);
+}
 
 function formatVolume(val, includeDropDetail = true) {
   const raw = Number(val);
@@ -6197,6 +6209,7 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
   }
 
   selectedApparatusId = activeApparatusMap.has(id) ? id : null;
+  if (selectedApparatusId) lastSelectedApparatusId = selectedApparatusId;
 
   for (const item of activeApparatusMap.values()) {
     const isSel = item.id === selectedApparatusId;
@@ -10375,8 +10388,13 @@ function bindEventListeners() {
       if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) return;
       evt.preventDefault();
       if (!isRKeyDown && !selectedApparatusId && !isPipetteToolActive && !isThermometerToolActive) {
-        if (lastRotatedTargetId && activeApparatusMap.has(lastRotatedTargetId)) {
-          selectApparatus(lastRotatedTargetId, { focus: false, render: false });
+        // Re-select the vessel you last touched (v2.6.2): clicking empty bench
+        // space deselects, so plain R taps used to do nothing but toast.
+        const reselectId = (lastRotatedTargetId && activeApparatusMap.has(lastRotatedTargetId))
+          ? lastRotatedTargetId
+          : (lastSelectedApparatusId && activeApparatusMap.has(lastSelectedApparatusId) ? lastSelectedApparatusId : null);
+        if (reselectId) {
+          selectApparatus(reselectId, { focus: false, render: false });
         } else {
           showToast("Select an apparatus first, then hold R to rotate");
         }
@@ -10388,10 +10406,11 @@ function bindEventListeners() {
       // and a 3 s hold ≈ a full turn ends where it started — both made
       // rotation look dead in live tests. One tap = one visible 15° step.
       if (!evt.repeat) {
-        const targetId = selectedApparatusId || lastRotatedTargetId;
+        const targetId = selectedApparatusId || lastRotatedTargetId || lastSelectedApparatusId;
         if (targetId && activeApparatusMap.has(targetId)) {
           rotateTurnTargetId = targetId;
           rotateTurnQueue += Math.PI / 12;
+          toastRotationTurn(activeApparatusMap.get(targetId), Math.PI / 12);
         }
       }
       return;
@@ -10583,6 +10602,7 @@ function bindEventListeners() {
       // through it at the same speed as holding R, so clicks feel smooth too.
       rotateTurnTargetId = id;
       rotateTurnQueue += Math.PI / 4;
+      toastRotationTurn(activeApparatusMap.get(id), Math.PI / 4);
     }
     if (action === "info") {
       selectApparatus(id, { focus: false, render: false });
