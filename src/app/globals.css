@@ -740,11 +740,14 @@ button:focus-visible, select:focus-visible {
   height: 16px;
 }
 
-/* Bottom Ticker */
+/* Bottom Ticker — v2.9: the three spans needed ~475 px in a ~330 px bezel
+   and clipped mid-word. All three now ellipsis, with a gap, so each value
+   shortens cleanly instead of overflowing. */
 .telemetry-bottom-ticker {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   padding-top: 5px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
   font-size: 9.5px;
@@ -755,6 +758,10 @@ button:focus-visible, select:focus-visible {
 
 .telemetry-ticker-blend {
   color: #fde047;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .telemetry-ticker-target {
@@ -762,11 +769,17 @@ button:focus-visible, select:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 155px;
+  max-width: 140px;
+  flex: none;
 }
 
 .telemetry-ticker-acc {
   color: #4ade80;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
 }
 
 /* Right Flange with Vertical Laser-Etched Branding */
@@ -1264,7 +1277,10 @@ button:focus-visible, select:focus-visible {
   font-weight: 600;
   transition: opacity .18s, transform .18s;
   position: absolute;
-  bottom: 24px;
+  /* v2.9 — lifted above the bottom-left band (Recycle Bin hub + Time
+     Machine chip both sit at bottom:22, ~35 px tall); toasts used to sit
+     exactly there and the clock chip painted over them. */
+  bottom: 76px;
   left: 22px;
   right: 420px;
   width: fit-content;
@@ -1475,9 +1491,12 @@ button:focus-visible, select:focus-visible {
   bottom: max(12px, env(safe-area-inset-bottom));
   right: max(12px, env(safe-area-inset-right));
   background: #0d0e13;
-  width: var(--panel-width, 384px);
-  min-width: 316px;
-  max-width: min(760px, calc(100vw - 32px));
+  /* v2.9 — compact dock: 384 px was 28% of a 1366 px screen and the
+     inventory footer ate ~340 px of its height. Default 352 px, resizer
+     capped at 480 px (was 760 px = 55% of the screen). */
+  width: var(--panel-width, 352px);
+  min-width: 300px;
+  max-width: min(480px, calc(100vw - 32px));
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.90), 0 0 1px rgba(245, 158, 11, 0.22);
   border: 1px solid rgba(245, 158, 11, 0.24);
   border-radius: 16px;
@@ -1531,8 +1550,8 @@ body.is-resizing-panel * {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   justify-content: space-between;
   align-items: center;
-  min-height: 48px;
-  padding: 10px 14px;
+  min-height: 44px;
+  padding: 8px 12px;
   display: flex;
 }
 
@@ -1549,10 +1568,23 @@ body.is-resizing-panel * {
 .panel-heading h2 {
   letter-spacing: -.02em;
   margin: 2px 0 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 750;
   color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+/* v2.9 — one-line bench status (replaces the removed Stage Inventory list):
+   "9 on bench · 1 on burner · 1 on balance". Small, quiet, always visible. */
+.bench-status {
+  display: block;
+  font-size: 9px;
+  font-weight: 600;
+  color: #a1a1aa;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .icon-button {
@@ -1592,7 +1624,7 @@ body.is-resizing-panel * {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 12px 14px;
+  padding: 10px 12px;
   display: flex;
   overflow-y: auto;
 }
@@ -1608,19 +1640,13 @@ body.is-resizing-panel * {
   display: flex;
 }
 
-/* Pinned-inventory layout (v2.6.2): the active page scrolls internally and
-   the inventory stays pinned below it, so Select/Rotate are reachable in
-   every dock category — tall pages can no longer push the inventory below
-   the fold. Scoped to pages inside .panel-content: the Balance page is a
-   direct child of the aside (outside .panel-content) and keeps its current
-   behaviour, with .panel-content's own scroll as its fallback. */
+/* v2.9 — the pinned-inventory layout is gone with the inventory itself:
+   .panel-content is now the ONE scroll container (a second nested scroll
+   here showed two thin scrollbars and confused scrolling). The active page
+   just fills the panel; its overflow scrolls through the parent. */
 .panel-content > .dock-page.is-active {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #272832 transparent;
 }
 
 @keyframes pageFadeIn {
@@ -1648,7 +1674,7 @@ body.is-resizing-panel * {
   background: #14151b;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 9px 11px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1867,20 +1893,20 @@ body.is-resizing-panel * {
 .measuring-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 
 .measuring-card {
   background: #14151b;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
-  padding: 11px 11px 10px;
+  padding: 9px 10px 8px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 6px;
-  min-height: 102px;
+  min-height: 88px;
   height: auto;
   box-sizing: border-box;
   transition: all .18s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1912,7 +1938,7 @@ body.is-resizing-panel * {
 
 .measuring-card[data-type="testtube"] {
   grid-column: 1 / -1;
-  min-height: 86px;
+  min-height: 74px;
 }
 
 .measuring-card[data-type="testtube"].is-active {
@@ -2111,8 +2137,8 @@ body.is-resizing-panel * {
   background: #111217;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 12px;
-  padding: 11px 12px;
-  margin-bottom: 10px;
+  padding: 9px 10px;
+  margin-bottom: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2859,224 +2885,6 @@ body.is-resizing-panel * {
   transform: translateY(-0.5px);
 }
 
-.section-divider {
-  background: rgba(255, 255, 255, 0.08);
-  flex: none;
-  height: 1px;
-  margin: 12px 0 10px;
-}
-
-/* Active Inventory - Telemetry-Matched Theme */
-.inventory-section {
-  /* Pinned footer of the dock (v2.6.2): flex:none so tall pages can never
-     squeeze it or push it below the fold — the page above absorbs all
-     overflow through its own internal scroll. The top border marks it as
-     the dock's fixed inventory strip. */
-  flex: none;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding-top: 10px;
-}
-
-.inventory-title-row {
-  justify-content: space-between;
-  align-items: center;
-  display: flex;
-}
-
-.count-badge {
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  border-radius: 6px;
-  place-items: center;
-  min-width: 22px;
-  height: 19px;
-  padding: 0 5px;
-  font: 9.5px/1 ui-monospace, monospace;
-  font-weight: 750;
-  display: grid;
-}
-
-.inventory-caption {
-  color: #d4d4d8;
-  margin: 4px 0 7px;
-  font-size: 9px;
-  font-weight: 500;
-}
-
-.inventory-list {
-  flex-direction: column;
-  gap: 6px;
-  display: flex;
-  overflow-y: auto;
-  /* Bounded own scroll (v2.5): without a max-height the list grows past the
-     dock and its Rotate buttons fall below the fold, unreachable by any dock
-     scroll (live-tested twice). 5 items ≈ 284 px, so 320 px shows them all
-     and the list scrolls internally beyond that. */
-  max-height: min(320px, 34vh);
-  min-height: 0;
-  overscroll-behavior: contain;
-}
-
-.empty-inventory {
-  color: #a1a1aa;
-  text-align: center;
-  border: 1px dashed rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.02);
-  border-radius: 9px;
-  justify-items: center;
-  gap: 5px;
-  padding: 14px 8px;
-  display: grid;
-}
-
-.empty-inventory svg {
-  fill: none;
-  stroke: #a1a1aa;
-  stroke-width: 1.5px;
-  width: 19px;
-  height: 19px;
-}
-
-.empty-inventory strong {
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.empty-inventory span {
-  color: #d4d4d8;
-  font-size: 8.5px;
-  line-height: 1.35;
-}
-
-.inventory-item {
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #14151b;
-  border-radius: 9px;
-  grid-template-columns: 26px minmax(0, 1fr) 22px 22px;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 5px 8px;
-  transition: all .14s ease;
-  display: grid;
-  cursor: pointer;
-}
-
-.inventory-item:hover {
-  background: #1c1d25;
-  border-color: #f59e0b;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-}
-
-.inventory-item.is-selected {
-  background: #221c10;
-  border-color: #f59e0b;
-  box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
-}
-
-.item-action.rotate:hover {
-  color: #fbbf24;
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.14);
-}
-
-.item-action.rotate.is-rotating {
-  color: #fbbf24;
-  border-color: #fbbf24;
-  animation: rotateSpin .8s linear infinite;
-}
-
-@keyframes rotateSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.inventory-item-icon {
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.12);
-  border-radius: 6px;
-  place-items: center;
-  width: 26px;
-  height: 30px;
-  display: grid;
-}
-
-.inventory-item-icon svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5px;
-  stroke-linejoin: round;
-  width: 16px;
-  height: 18px;
-}
-
-.inventory-select {
-  text-align: left;
-  cursor: pointer;
-  background: 0 0;
-  border: 0;
-  min-width: 0;
-  padding: 1px 0;
-}
-
-.inventory-select strong {
-  color: #ffffff;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 10px;
-  font-weight: 750;
-  display: block;
-  overflow: hidden;
-}
-
-.inventory-select small {
-  color: #d4d4d8;
-  margin-top: 1.5px;
-  font-size: 8.5px;
-  font-weight: 500;
-  display: block;
-}
-
-.item-action {
-  color: #d4d4d8;
-  cursor: pointer;
-  background: 0 0;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  display: grid;
-}
-
-.item-action:hover {
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.item-action.remove:hover {
-  color: var(--danger);
-  background: var(--danger-soft);
-  border-color: #ef444455;
-}
-
-.item-action svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6px;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  width: 13px;
-  height: 13px;
-}
-
 /* Panel Reopen on Right */
 .panel-reopen {
   z-index: 9;
@@ -3163,6 +2971,16 @@ body.is-resizing-panel * {
     left: max(14px, env(safe-area-inset-left));
     right: auto;
     padding: 6px 10px;
+  }
+  /* v2.9 — Time Machine on small screens: collapsed chip sits right of the
+     (narrower) Recycle Bin hub; the expanded panel opens above the hub. */
+  .time-machine {
+    left: 150px;
+    bottom: 14px;
+  }
+  .time-machine:not(.is-collapsed) {
+    left: 14px;
+    bottom: 64px;
   }
   .lab-recycle-drawer {
     left: 8px;
@@ -3820,9 +3638,6 @@ body.is-resizing-panel * {
   color: #cbd5e1;
 }
 
-.control-panel .inventory-item,
-.control-panel .inventory-item strong,
-.control-panel .inventory-item small,
 .control-panel .telemetry-card span,
 .control-panel .telemetry-card strong {
   font-size: 13px;
@@ -4541,10 +4356,15 @@ body.is-resizing-panel * {
 }
 
 /* ── TIME MACHINE (v2.6): top-left lab-time dial ── */
+/* v2.9 — moved from top-left to bottom-left, beside the Recycle Bin hub
+   (x 22–163): the old top-left spot overlapped the thermometer HUD, whose
+   z-85 only applies inside the app-shell stacking context while this
+   body-level fixed box (z-40) paints over the whole shell. */
 .time-machine {
   position: fixed;
-  top: 14px;
-  left: 14px;
+  top: auto;
+  bottom: 22px;
+  left: 171px;
   z-index: 40;
   width: 198px;
   background: rgba(13, 14, 19, 0.9);
@@ -4555,6 +4375,16 @@ body.is-resizing-panel * {
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(6px);
   font-family: inherit;
+}
+/* Collapsed = a small icon chip (⏱ + speed + Lab clock), auto-width so it
+   takes almost no space beside the Recycle Bin. */
+.time-machine.is-collapsed {
+  width: auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 .time-machine[data-zone="slow"] { border-color: rgba(56, 189, 248, 0.55); }
 .time-machine[data-zone="real"] { border-color: rgba(52, 211, 153, 0.55); }
@@ -4694,15 +4524,17 @@ body.is-resizing-panel * {
   text-align: center;
 }
 .tm-chip {
-  width: 100%;
-  height: 30px;
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
   border-radius: 8px;
   border: 1px solid rgba(252, 211, 77, 0.5);
-  background: rgba(252, 211, 77, 0.14);
+  background: rgba(13, 14, 19, 0.9);
   color: #fde68a;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 .time-machine.is-collapsed .tm-head,
 .time-machine.is-collapsed .tm-body { display: none; }
