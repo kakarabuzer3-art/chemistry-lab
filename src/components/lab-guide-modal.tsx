@@ -1,23 +1,53 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export default function LabGuideModal() {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    // v2.11 — focus management: autofocus the close button, trap Tab
+    // inside the dialog, restore focus to the trigger on close.
+    closeRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        return;
+      }
+      if (e.key !== "Tab" || !dialogRef.current) return;
+      const focusables = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => !el.hasAttribute("disabled") && el.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      // Focus returns to the trigger that opened the guide.
+      triggerRef.current?.focus();
+    };
   }, [open]);
 
   return (
     <>
       <button
         type="button"
+        ref={triggerRef}
         onClick={() => setOpen(true)}
         className="lab-guide-trigger"
         aria-haspopup="dialog"
@@ -38,7 +68,7 @@ export default function LabGuideModal() {
             if (e.target === e.currentTarget) setOpen(false);
           }}
         >
-          <article className="lab-guide-dialog">
+          <article className="lab-guide-dialog" ref={dialogRef}>
             <header className="lab-guide-header">
               <div>
                 <span className="lab-guide-eyebrow">STANDARDS &amp; QUICK REFERENCE</span>
@@ -46,6 +76,7 @@ export default function LabGuideModal() {
               </div>
               <button
                 type="button"
+                ref={closeRef}
                 className="icon-button"
                 onClick={() => setOpen(false)}
                 aria-label="Close Lab Guide"
@@ -112,7 +143,7 @@ export default function LabGuideModal() {
                     <strong>ITS-90 Thermometer Studio:</strong> 4 interchangeable metallurgy probes (Cryo Pt1000, Standard Pt1000, Type B Pt-Rh, and W-Re Optical Pyrometer) spanning <code>-273.15 °C</code> to <code>3650 °C</code>.
                   </li>
                   <li>
-                    <strong>Lab Burner (800 W – 2500 W):</strong> 16 real-world lab gases (CH₄, O₂+CH₄, H₂, C₃H₈, C₂H₂, N₂O, C₂N₂+O₂, inert gases) plus 118 periodic table flame-test spectra.
+                    <strong>Lab Burner (800 W – 2500 W):</strong> 16 real-world lab gases (CH₄, O₂+CH₄, H₂, C₃H₈, C₂N₂+O₂, inert gases) plus 118 periodic table flame-test spectra.
                   </li>
                 </ul>
               </section>
