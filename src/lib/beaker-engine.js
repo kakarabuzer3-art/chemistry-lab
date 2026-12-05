@@ -531,6 +531,7 @@ let isMouseRotatingId = null;
 let currentRotVelocity = 0;
 let lastRotatedTargetId = null;
 let lastSelectedApparatusId = null; // last vessel clicked/selected — R re-selects it after a deselect (v2.6.2)
+let labDustMotes = null; // v2.7 dust motes (Full HD backdrop) — drifts in renderLoop
 let rotateTurnQueue = 0; // radians queued by rotate-button clicks, eased through in the render loop
 let rotateTurnTargetId = null;
 let lastRotShadowMs = 0; // throttles shadow-map refreshes while rotating
@@ -4715,19 +4716,21 @@ const SCALE_BUTTON_LABELS = {
 function createScaleButtonLabelTexture(ctrl) {
   const cfg = SCALE_BUTTON_LABELS[ctrl] || SCALE_BUTTON_LABELS.tare;
   const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 128;
+  // 512×160 matches the button face aspect (3.2:1) so the text is never
+  // stretched, and the bigger canvas keeps the word crisp at glancing angles.
+  c.width = 512;
+  c.height = 160;
   const x = c.getContext("2d");
   if (!x) return null;
-  x.clearRect(0, 0, 256, 128);
+  x.clearRect(0, 0, 512, 160);
   x.textAlign = "center";
   x.textBaseline = "middle";
   x.fillStyle = "#ffffff";
-  x.font = "bold 50px ui-sans-serif, system-ui, sans-serif";
-  x.fillText(`${cfg.icon} ${cfg.word}`, 128, 44);
-  x.fillStyle = "rgba(255,255,255,0.85)";
-  x.font = "bold 25px ui-sans-serif, system-ui, sans-serif";
-  x.fillText(cfg.sub, 128, 96);
+  x.font = "bold 62px ui-sans-serif, system-ui, sans-serif";
+  x.fillText(`${cfg.icon} ${cfg.word}`, 256, 62);
+  x.fillStyle = "rgba(255,255,255,0.88)";
+  x.font = "bold 28px ui-sans-serif, system-ui, sans-serif";
+  x.fillText(cfg.sub, 256, 124);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = false;
@@ -4782,22 +4785,29 @@ function create3DScaleGroup(preset, id) {
     metalness: 0.55,
     roughness: 0.36
   });
+  // Psychology colour language, readable at a glance (v2.7): each button
+  // keeps its meaning colour — green TARE = zero/safe, blue UNIT = change/
+  // info, amber HOLD = pause/attention — but the face is a DEEP shade of
+  // that colour, so the white bold label reads at 4–6:1 contrast. The old
+  // bright faces (white text on #10b981 / #f59e0b) were only ~1.5–2:1 and
+  // the emissive glow washed the words out. The bright colour survives as
+  // the emissive glow, so the meaning still shines.
   const emeraldBtnMat = new THREE.MeshStandardMaterial({
-    color: 0x10b981,
-    emissive: 0x059669,
-    emissiveIntensity: 0.25,
+    color: 0x047857,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.35,
     roughness: 0.32
   });
   const amberBtnMat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    emissive: 0xb45309,
-    emissiveIntensity: 0.2,
+    color: 0xb45309,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.35,
     roughness: 0.32
   });
   const cyanBtnMat = new THREE.MeshStandardMaterial({
-    color: 0x0ea5e9,
+    color: 0x0369a1,
     emissive: 0x0284c7,
-    emissiveIntensity: 0.2,
+    emissiveIntensity: 0.35,
     roughness: 0.32
   });
 
@@ -4929,7 +4939,7 @@ function create3DScaleGroup(preset, id) {
   // material (so a press flash on one scale never flashes another scale),
   // a printed label on its face, and a larger invisible hit-plane.
   const btnW = bodyW * 0.30;
-  const btnH = 0.17 * capScale;
+  const btnH = 0.20 * capScale; // v2.7: taller face (was 0.17) — bigger target, room for the larger label
   const btnDepth = 0.04 * capScale;
   const scaleButtons = {};
   [
@@ -8901,6 +8911,14 @@ function updatePointerInteractions(evt) {
           const occupant = getVesselMountedOnBurner(it.id);
           if (!occupant || occupant.id === item.id) continue;
         }
+        // v2.7 — same for a free Digital Balance: a vessel must be able to
+        // slide up onto the pan instead of being pushed around the body.
+        // (The aim-assist + the drop-time footprint snap below do the seating;
+        // this only removes the invisible wall.)
+        if (isVessel && it.type === "scale") {
+          const occupant = getVesselMountedOnScale(it.id);
+          if (!occupant || occupant.id === item.id) continue;
+        }
         if (item.type === "burner" && it.mountedOnBurnerId === item.id) {
           continue; // Vessel riding on this burner moves with it
         }
@@ -9423,6 +9441,38 @@ function onPointerUp(evt) {
         }
       }
     }
+    // v2.7 — same drop-time footprint snap for the Digital Balance pan. The
+    // burner got one in v2.5; the scale never did, so a vessel dropped centred
+    // over the pan stayed on the bench with no explanation — the user could
+    // never put a beaker INTO the Tarazo. Judge by the vessel's own footprint:
+    // centre within pan radius + half its own radius means it is seated.
+    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId) {
+      let seatScale = findAvailableScaleAt(draggedItem.position.x, draggedItem.position.z, draggedItem.id, draggedItem.radiusWorld);
+      if (!seatScale) {
+        for (const sc of getActiveScales()) {
+          if (getVesselMountedOnScale(sc.id)) continue;
+          const pan = getScalePanWorldXZ(sc);
+          const d = Math.hypot(draggedItem.position.x - pan.x, draggedItem.position.z - pan.z);
+          if (d <= sc.radiusWorld + draggedItem.radiusWorld * 0.55) { seatScale = sc; break; }
+        }
+      }
+      if (seatScale) {
+        draggedItem.mountedOnScaleId = seatScale.id;
+        draggedItem.mountedOnBurnerId = null;
+        draggedItem.baseY = seatScale.scaleState?.panWorldY ?? 0;
+      } else {
+        // Near the pan but not on it: say so now, or the user cannot tell why
+        // the vessel did not weigh.
+        for (const sc of getActiveScales()) {
+          const pan = getScalePanWorldXZ(sc);
+          const surfaceGap = Math.max(0, Math.hypot(draggedItem.position.x - pan.x, draggedItem.position.z - pan.z) - (sc.radiusWorld + draggedItem.radiusWorld));
+          if (surfaceGap <= 1.65) {
+            showToast(`⚠️ ${getApparatusDisplayName(draggedItem)} is NEXT TO the balance, not ON it — drag it onto the pan centre to weigh it.`);
+            break;
+          }
+        }
+      }
+    }
     if (activeDragSession.moved) {
       playLabImpactSound(
         (draggedItem.type === "burner" || draggedItem.mountedOnBurnerId) ? "metal_metal" : "glass_metal"
@@ -9928,6 +9978,38 @@ function bindEventListeners() {
       selectApparatus(scale.id, { focus: true });
       showToast(existing ? `Focused Digital Balance ${scale.id} on bench` : `Digital Balance (${scale.id}) added to bench`);
     }
+  });
+  // v2.7 — one-click "Place on pan": the selected (or last touched) vessel
+  // goes straight onto a free balance pan — no dragging needed. This is the
+  // foolproof way to put equipment INTO the Tarazo.
+  on($("#balance-place-on-pan-btn"), "click", () => {
+    const targetId = selectedApparatusId || lastSelectedApparatusId;
+    const vessel = targetId ? activeApparatusMap.get(targetId) : null;
+    if (!vessel || vessel.deleted || !isBurnerMountableType(vessel.type)) {
+      showToast("Select a vessel first — click a beaker, flask or gas chamber, then place it on the pan.");
+      return;
+    }
+    if (vessel.mountedOnScaleId) {
+      showToast(`${getApparatusDisplayName(vessel)} is already on Digital Balance ${vessel.mountedOnScaleId}.`);
+      return;
+    }
+    const primary = getPrimaryScale();
+    const freeScale = (primary && !getVesselMountedOnScale(primary.id))
+      ? primary
+      : getActiveScales().find(sc => !getVesselMountedOnScale(sc.id));
+    if (!freeScale) {
+      showToast(getActiveScales().length
+        ? "The balance already has a vessel on it — remove it first."
+        : "Add a Digital Balance (Tarazo) to the bench first.");
+      return;
+    }
+    vessel.mountedOnBurnerId = null;
+    vessel.mountedOnScaleId = freeScale.id;
+    vessel.baseY = freeScale.scaleState?.panWorldY ?? 0;
+    syncScaleMountedVesselPose(freeScale);
+    syncScaleControlRoomUI(true);
+    selectApparatus(vessel.id, { focus: true });
+    showToast(`${getApparatusDisplayName(vessel)} set on Digital Balance ${freeScale.id}`);
   });
   on($("#balance-tare-btn"), "click", () => {
     const before = getActiveScaleTelemetry(getPrimaryScale()).tel;
@@ -10767,7 +10849,7 @@ function initRenderer(container) {
   container.prepend(renderer.domElement);
 }
 
-function createStudioSkyDome(horizonHex = "#121824", zenithHex = "#060910") {
+function createStudioSkyDome(horizonHex = "#16324a", midHex = "#0a1826", zenithHex = "#04060c", glowHex = "#b45309") {
   const geo = new THREE.SphereGeometry(180, 48, 32);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -10775,7 +10857,9 @@ function createStudioSkyDome(horizonHex = "#121824", zenithHex = "#060910") {
     fog: false,
     uniforms: {
       uHorizonColor: { value: new THREE.Color(horizonHex) },
-      uZenithColor: { value: new THREE.Color(zenithHex) }
+      uMidColor: { value: new THREE.Color(midHex) },
+      uZenithColor: { value: new THREE.Color(zenithHex) },
+      uGlowColor: { value: new THREE.Color(glowHex) }
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -10787,12 +10871,19 @@ function createStudioSkyDome(horizonHex = "#121824", zenithHex = "#060910") {
     `,
     fragmentShader: `
       uniform vec3 uHorizonColor;
+      uniform vec3 uMidColor;
       uniform vec3 uZenithColor;
+      uniform vec3 uGlowColor;
       varying vec3 vWorldPos;
       void main() {
         float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
         float curve = pow(h, 0.58);
-        vec3 col = mix(uHorizonColor, uZenithColor, smoothstep(0.0, 0.65, curve));
+        // Three-stop gradient: warm teal horizon -> deep indigo mid -> near-black zenith
+        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.38, curve));
+        col = mix(col, uZenithColor, smoothstep(0.32, 0.78, curve));
+        // Soft warm lab-light glow hugging the horizon (complements the teal)
+        float glow = exp(-pow(h * 5.0, 2.0));
+        col += uGlowColor * glow * 0.30;
         // Subtle 4K filmic dither to prevent 8-bit gradient banding
         float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
         gl_FragColor = vec4(col + dither, 1.0);
@@ -10807,13 +10898,13 @@ function createStudioSkyDome(horizonHex = "#121824", zenithHex = "#060910") {
 }
 
 function initScene() {
-  const horizonHex = "#121824";
+  const horizonHex = "#16324a";
   scene = new THREE.Scene();
   scene.background = new THREE.Color(horizonHex);
   // Zero scene fog so 3D Burner OLED & Vessel badges have 0% blurriness from any distance
   scene.fog = null;
 
-  scene.add(createStudioSkyDome(horizonHex, "#05080f"));
+  scene.add(createStudioSkyDome(horizonHex, "#0a1826", "#04060c", "#b45309"));
 
   const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0a0e16, 1.32);
   scene.add(hemi);
@@ -10859,9 +10950,9 @@ float benchGridMask(vec2 coord, float scale, float widthPx) {
       .replace("#include <color_fragment>", `#include <color_fragment>
 float bDist = length(vBenchWorldPos.xz);
 float bFade = 1.0 - smoothstep(8.0, 26.0, bDist);
-float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.05) * 0.14 * bFade;
-float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.25) * 0.25 * bFade;
-vec3 gCol = mix(vec3(0.23, 0.30, 0.40), vec3(0.32, 0.44, 0.58), step(gMinor, gMajor));
+float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.05) * 0.16 * bFade;
+float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.25) * 0.32 * bFade;
+vec3 gCol = mix(vec3(0.20, 0.38, 0.46), vec3(0.30, 0.55, 0.62), step(gMinor, gMajor));
 diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
@@ -10870,6 +10961,44 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));`);
   benchMesh.renderOrder = -2;
   benchMesh.receiveShadow = true;
   scene.add(benchMesh);
+
+  // v2.7 — Full HD backdrop depth: floating dust motes + a soft teal glow
+  // pooling under the bench centre. Both are cheap (one Points cloud, one
+  // gradient plane) and never touch the chemistry sim.
+  const dustCount = 260;
+  const dustPos = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    dustPos[i * 3] = (Math.random() - 0.5) * 36;
+    dustPos[i * 3 + 1] = 0.3 + Math.random() * 9;
+    dustPos[i * 3 + 2] = (Math.random() - 0.5) * 36;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+  labDustMotes = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+    color: 0x9fd8e8, size: 0.045, transparent: true, opacity: 0.4,
+    blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+  }));
+  labDustMotes.name = "LabDustMotes";
+  scene.add(labDustMotes);
+
+  const glowCanvas = document.createElement("canvas");
+  glowCanvas.width = 256;
+  glowCanvas.height = 256;
+  const gc = glowCanvas.getContext("2d");
+  const grad = gc.createRadialGradient(128, 128, 0, 128, 128, 128);
+  grad.addColorStop(0, "rgba(56,189,248,0.55)");
+  grad.addColorStop(0.5, "rgba(45,140,190,0.18)");
+  grad.addColorStop(1, "rgba(45,140,190,0)");
+  gc.fillStyle = grad;
+  gc.fillRect(0, 0, 256, 256);
+  const benchGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(22, 22),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(glowCanvas), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  benchGlow.rotation.x = -Math.PI / 2;
+  benchGlow.position.y = 0.004;
+  benchGlow.renderOrder = -1;
+  scene.add(benchGlow);
 
   try {
     const pmremGen = new THREE.PMREMGenerator(renderer);
@@ -11164,6 +11293,10 @@ function renderLoop() {
   simTimeSec += simDt;
 
   controls?.update();
+
+  // v2.7 — dust motes drift slowly on the REAL clock, so Time Machine STOP
+  // never freezes the ambience.
+  if (labDustMotes) labDustMotes.rotation.y += dt * 0.012;
 
   // Smooth Ground Clearance Guard (never call lookAt here so OrbitControls zoom/orbit never jams!)
   if (controls && camera) {
