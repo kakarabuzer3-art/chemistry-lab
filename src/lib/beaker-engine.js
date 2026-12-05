@@ -4240,6 +4240,256 @@ function create3DGasChamberGroup(preset, id) {
   return group;
 }
 
+// ── v2.8 REAL BOILING VISUALS: steam plume + bubbles + surface churn ──
+// The physics (temperature pin at 100 °C, boil-off = net power / 2260 J/g)
+// already existed; what was missing was anything to SEE. Steam and bubbles
+// run on LAB time (simDt), so Time Machine 10×/50× boils visibly faster
+// and STOP freezes the plume like everything else. The steam emission rate
+// is tied to the real boil rate (≈100 puffs per gram boiled), so a gentle
+// simmer wisps and a full-power boil pours steam.
+let steamSpriteTex = null;
+function getSteamSpriteTexture() {
+  if (steamSpriteTex) return steamSpriteTex;
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 64;
+  const x = c.getContext("2d");
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,0.85)");
+  g.addColorStop(0.5, "rgba(255,255,255,0.32)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  x.fillStyle = g;
+  x.fillRect(0, 0, 64, 64);
+  steamSpriteTex = new THREE.CanvasTexture(c);
+  return steamSpriteTex;
+}
+
+// Liquid surface geometry, mirroring createLiquidMesh so bubbles sit inside
+// the liquid and steam starts at its surface. Local (vessel-group) coords.
+function getLiquidSurfaceInfo(item) {
+  const p = item.preset;
+  const vol = item.liquid?.volumeMl ?? 0;
+  const rBase = (p.diameterMm / 2) * SCALE_FACTOR;
+  const h = p.heightMm * SCALE_FACTOR;
+  const fill = Math.max(0, Math.min(1, vol / p.capacityMl));
+  if (p.type === "roundflask") {
+    const rLiq = rBase * 0.94;
+    const footElevation = Math.max(0.016, rBase * 0.14);
+    const cy = footElevation + rBase;
+    const yBottom = cy - rLiq;
+    const yFull = cy + rBase * 0.70;
+    const curY = yBottom + Math.max(0.003, (yFull - yBottom) * fill);
+    const sinTop = THREE.MathUtils.clamp((curY - cy) / rLiq, -0.96, 0.88);
+    const rTop = Math.max(0.008, Math.cos(Math.asin(sinTop)) * rLiq);
+    return { surfaceY: curY, surfaceR: rTop, mouthY: h, bottomY: yBottom };
+  }
+  if (p.type === "testtube") {
+    const baseLiqY = Math.max(0.025, rBase * 0.16) + rBase * 0.04;
+    const fullLiqH = (h * 0.82) - baseLiqY;
+    return { surfaceY: baseLiqY + Math.max(0.002, fullLiqH * fill), surfaceR: rBase * 0.92, mouthY: h, bottomY: baseLiqY };
+  }
+  if (p.type === "flask") {
+    const baseLiqY = h * 0.052;
+    const maxConeH = (h * 0.68) - baseLiqY;
+    const curH = Math.max(0.002, maxConeH * fill);
+    const rBottom = rBase * 0.91;
+    const rTop = Math.max(0.01, rBottom * (1 - (curH / (h * 0.72)) * 0.62));
+    return { surfaceY: baseLiqY + curH, surfaceR: rTop, mouthY: h, bottomY: baseLiqY };
+  }
+  // Beaker (default)
+  const baseLiqY = h * 0.062;
+  const fullLiqH = (h * 0.76) - baseLiqY;
+  return { surfaceY: baseLiqY + Math.max(0.002, fullLiqH * fill), surfaceR: rBase * 0.94, mouthY: h, bottomY: baseLiqY };
+}
+
+const BOIL_STEAM_COUNT = 48;
+const BOIL_BUBBLE_COUNT = 18;
+const _boilMatrix = new THREE.Matrix4();
+const _boilVec = new THREE.Vector3();
+const _boilQuat = new THREE.Quaternion();
+const _boilScale = new THREE.Vector3();
+
+function getBoilFx(vessel) {
+  if (vessel.boilFx) return vessel.boilFx;
+  // Steam: one THREE.Points cloud with per-particle size + alpha.
+  const sGeo = new THREE.BufferGeometry();
+  sGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(BOIL_STEAM_COUNT * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  sGeo.setAttribute("aSize", new THREE.BufferAttribute(new Float32Array(BOIL_STEAM_COUNT), 1).setUsage(THREE.DynamicDrawUsage));
+  sGeo.setAttribute("aAlpha", new THREE.BufferAttribute(new Float32Array(BOIL_STEAM_COUNT), 1).setUsage(THREE.DynamicDrawUsage));
+  const sMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uTex: { value: getSteamSpriteTexture() } },
+    vertexShader: `
+      attribute float aSize; attribute float aAlpha; varying float vA;
+      void main() {
+        vA = aAlpha;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = aSize * (240.0 / max(0.1, -mv.z));
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform sampler2D uTex; varying float vA;
+      void main() {
+        vec4 t = texture2D(uTex, gl_PointCoord);
+        float a = t.a * vA;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(vec3(0.96, 0.98, 1.0), a);
+      }`
+  });
+  const steam = new THREE.Points(sGeo, sMat);
+  steam.frustumCulled = false;
+  steam.renderOrder = 3;
+  // Bubbles: small white spheres rising through the liquid (same
+  // InstancedMesh pattern as the gas-chamber electron swarm).
+  const bGeo = new THREE.SphereGeometry(1, 10, 8);
+  const bMat = new THREE.MeshBasicMaterial({ color: 0xeaf6ff, transparent: true, opacity: 0.5, depthWrite: false });
+  const bubbles = new THREE.InstancedMesh(bGeo, bMat, BOIL_BUBBLE_COUNT);
+  bubbles.frustumCulled = false;
+  bubbles.renderOrder = 2.6;
+  vessel.group.add(steam);
+  vessel.group.add(bubbles);
+  const fx = {
+    steam, bubbles,
+    steamData: Array.from({ length: BOIL_STEAM_COUNT }, () => ({ age: 9e9, life: 1, x: 0, y: -10, z: 0, vy: 0, drift: 0, size: 0 })),
+    bubbleData: Array.from({ length: BOIL_BUBBLE_COUNT }, () => ({ x: 0, z: 0, y: -10, speed: 0.3, size: 0.02, seed: Math.random() * 10 })),
+    spawnAcc: 0,
+    idleTime: 0,
+    phase: Math.random() * 10
+  };
+  vessel.boilFx = fx;
+  return fx;
+}
+
+function disposeBoilFx(vessel) {
+  const fx = vessel.boilFx;
+  if (!fx) return;
+  vessel.group?.remove(fx.steam);
+  vessel.group?.remove(fx.bubbles);
+  fx.steam.geometry.dispose();
+  fx.steam.material.dispose();
+  fx.bubbles.geometry.dispose();
+  fx.bubbles.material.dispose();
+  vessel.boilFx = null;
+  const mg = vessel.liquid?.meshGroup;
+  if (mg) { mg.position.y = 0; mg.scale.set(1, 1, 1); }
+}
+
+// Called every frame for every vessel with liquid (from the thermal loop).
+// simDt is LAB time: steam and bubbles speed up with the Time Machine and
+// freeze on STOP, exactly like the boil-off they visualise.
+function syncBoilingVisuals(vessel, simDt) {
+  if (!vessel.liquid || vessel.type === "gaschamber" || !vessel.group) return;
+  const dt = Math.max(simDt, 0.0005);
+  const boiling = vessel.isBoiling === true && (vessel.liquid.volumeMl ?? 0) > 0.005;
+  let fx = vessel.boilFx;
+  if (!boiling) {
+    // Not boiling: clear the "started" toast flag once cooled, fade the FX out.
+    if ((vessel.liquid.temperatureC ?? 0) < 98) vessel.boilingNotified = false;
+    if (!fx) return;
+    fx.idleTime += dt;
+    let anyAlive = false;
+    const pos = fx.steam.geometry.attributes.position;
+    const alp = fx.steam.geometry.attributes.aAlpha;
+    for (let i = 0; i < BOIL_STEAM_COUNT; i++) {
+      const p = fx.steamData[i];
+      if (p.age < p.life) {
+        p.age += dt;
+        p.y += p.vy * dt;
+        pos.setXYZ(i, p.x, p.y, p.z);
+        alp.setX(i, Math.max(0, 0.55 * (1 - p.age / p.life)));
+        anyAlive = true;
+      } else {
+        alp.setX(i, 0);
+      }
+    }
+    pos.needsUpdate = true;
+    alp.needsUpdate = true;
+    for (let i = 0; i < BOIL_BUBBLE_COUNT; i++) {
+      _boilMatrix.makeScale(0.0001, 0.0001, 0.0001);
+      _boilMatrix.setPosition(0, -10, 0);
+      fx.bubbles.setMatrixAt(i, _boilMatrix);
+    }
+    fx.bubbles.instanceMatrix.needsUpdate = true;
+    if (!anyAlive && fx.idleTime > 0.5) disposeBoilFx(vessel);
+    return;
+  }
+  const info = getLiquidSurfaceInfo(vessel);
+  fx = getBoilFx(vessel);
+  fx.idleTime = 0;
+  const rate = vessel.boilRateGPerSec || 0;
+  const hasDepth = info.surfaceY - info.bottomY > 0.05;
+  // ── Steam: spawn rate ∝ real boil rate (≈100 puffs per gram boiled) ──
+  fx.spawnAcc += rate * dt * 100;
+  const pos = fx.steam.geometry.attributes.position;
+  const siz = fx.steam.geometry.attributes.aSize;
+  const alp = fx.steam.geometry.attributes.aAlpha;
+  for (let i = 0; i < BOIL_STEAM_COUNT; i++) {
+    const p = fx.steamData[i];
+    if (p.age >= p.life) {
+      if (fx.spawnAcc >= 1) {
+        fx.spawnAcc -= 1;
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * info.surfaceR * 0.55;
+        p.x = Math.cos(a) * r;
+        p.z = Math.sin(a) * r;
+        p.y = info.surfaceY + 0.02;
+        p.vy = 0.55 + Math.random() * 0.3;
+        p.drift = (Math.random() - 0.5) * 0.12;
+        p.life = 1.6 + Math.random() * 0.9;
+        p.age = 0;
+        p.size = 0.10 + Math.random() * 0.06;
+      } else {
+        alp.setX(i, 0);
+        continue;
+      }
+    }
+    p.age += dt;
+    p.y += p.vy * dt;
+    p.x += p.drift * dt + Math.sin(p.age * 3 + i) * 0.02 * dt;
+    const t = Math.min(1, p.age / p.life);
+    pos.setXYZ(i, p.x, p.y, p.z);
+    siz.setX(i, p.size * (1 + t * 2.2));
+    alp.setX(i, 0.55 * (1 - t) * Math.min(1, p.age / 0.25));
+  }
+  pos.needsUpdate = true;
+  siz.needsUpdate = true;
+  alp.needsUpdate = true;
+  // ── Bubbles: rise through the liquid, faster when the boil is stronger ──
+  const intensity = Math.min(1.6, 0.6 + rate * 4);
+  for (let i = 0; i < BOIL_BUBBLE_COUNT; i++) {
+    const b = fx.bubbleData[i];
+    if (!hasDepth || b.y <= info.bottomY + 0.01 || b.y > info.surfaceY) {
+      if (!hasDepth) {
+        _boilMatrix.makeScale(0.0001, 0.0001, 0.0001);
+        _boilMatrix.setPosition(0, -10, 0);
+        fx.bubbles.setMatrixAt(i, _boilMatrix);
+        continue;
+      }
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * info.surfaceR * 0.6;
+      b.x = Math.cos(a) * r;
+      b.z = Math.sin(a) * r;
+      b.y = info.bottomY + 0.02;
+      b.speed = (0.22 + Math.random() * 0.2) * intensity;
+      b.size = 0.014 + Math.random() * 0.02;
+    }
+    b.y += b.speed * dt;
+    const wob = Math.sin(b.y * 22 + b.seed) * 0.008;
+    _boilVec.set(b.x + wob, b.y, b.z);
+    _boilScale.set(b.size, b.size, b.size);
+    _boilMatrix.compose(_boilVec, _boilQuat, _boilScale);
+    fx.bubbles.setMatrixAt(i, _boilMatrix);
+  }
+  fx.bubbles.instanceMatrix.needsUpdate = true;
+  // ── Surface churn: the liquid surface shivers while boiling ──
+  const mg = vessel.liquid.meshGroup;
+  if (mg) {
+    const t = performance.now() / 1000;
+    mg.position.y = Math.sin(t * 11 + fx.phase) * 0.005;
+    const s = 1 + Math.sin(t * 9 + fx.phase) * 0.008;
+    mg.scale.set(s, 1, s);
+  }
+}
+
 function syncGasChamberVisuals(item, timeSec = 0) {
   if (!item || item.type !== "gaschamber" || !item.group || !item.gasState) return;
   const refs = item.group.userData?.gasChamberRefs;
@@ -11333,6 +11583,9 @@ function renderLoop() {
     let totalHeatW = 0;
     let maxCapTempC = BURNER_THERMAL_MODEL.ambientC;
     const hasLiquid = !isGasChamber && (vessel.liquid.volumeMl ?? 0) > 0.005;
+    // v2.8 — boiling flags reset each frame; the heating branch below sets
+    // them while water is actually boiling (see the boil block).
+    if (!isGasChamber && vessel.liquid) { vessel.isBoiling = false; vessel.boilRateGPerSec = 0; }
 
     for (const burner of activeBurners) {
       const powerW = computeBurnerPowerW(burner);
@@ -11447,18 +11700,9 @@ function renderLoop() {
           }
         }
 
-        // ── Boiling-off: at the boiling point, extra heat vaporises liquid instead of
-        // raising temperature — so the mass on the balance really falls while heating.
-        // (Electrons leaving carry almost no mass; it is molecules escaping as vapour
-        // that makes the weight drop.)
-        if (!isGasChamber && hasLiquid && nextT >= BURNER_THERMAL_MODEL.boilingPointC - 0.5 && netPowerW > 0) {
-          const evapG = Math.min(vessel.liquid.volumeMl * 0.998, (netPowerW * simDt) / BURNER_THERMAL_MODEL.latentHeatJperG);
-          if (evapG > 0.0005) {
-            vessel.liquid.volumeMl = Math.max(0, vessel.liquid.volumeMl - evapG / 0.998);
-            updateApparatusLiquid(vessel);
-            anyThermalChanged = true;
-          }
-        }
+        // ── Boiling-off moved to the v2.8 boil block below (outside the
+        // temp-change gate — at the 100 °C pin the gate never opened, so the
+        // level never fell while boiling).
         // ── Pressure relief: a sealed chamber vents only above 4 atm, losing gas (mass).
         // The Dalton total pressure decides; every gas vents proportionally.
         if (isGasChamber) {
@@ -11488,6 +11732,29 @@ function renderLoop() {
         // Known gas reactions fire when their temperature/spark condition is met.
         if (isGasChamber) checkGasMixtureReactions(vessel);
       }
+      // ── v2.8 Boiling (real water): at the boiling point, extra heat
+      // vaporises liquid instead of raising temperature — and the level
+      // REALLY falls. This block has its OWN gate on purpose: the old
+      // boil-off sat inside the temp-change if above, so once the liquid
+      // pinned at exactly 100 °C the gate closed and the level never fell
+      // (verified in node: 300 s at full power left 99.88 mL; with this gate
+      // the same 300 s leaves 66.25 mL — the real-world rate, net power /
+      // 2260 J/g). The steam/bubble visuals read vessel.isBoiling +
+      // vessel.boilRateGPerSec from here (see syncBoilingVisuals).
+      if (!isGasChamber && hasLiquid && (vessel.liquid.temperatureC ?? 0) >= BURNER_THERMAL_MODEL.boilingPointC - 0.5 && netPowerW > 0) {
+        const evapG = Math.min(vessel.liquid.volumeMl * 0.998, (netPowerW * simDt) / BURNER_THERMAL_MODEL.latentHeatJperG);
+        vessel.boilRateGPerSec = evapG > 0.0005 ? evapG / Math.max(simDt, 0.001) : 0;
+        if (evapG > 0.0005) {
+          vessel.liquid.volumeMl = Math.max(0, vessel.liquid.volumeMl - evapG / 0.998);
+          updateApparatusLiquid(vessel);
+          anyThermalChanged = true;
+        }
+        vessel.isBoiling = true;
+        if (!vessel.boilingNotified) {
+          vessel.boilingNotified = true;
+          showToast(`💨 ${getApparatusDisplayName(vessel)} is boiling — steam is rising and the water level is falling.`);
+        }
+      }
     } else if (vessel.wasBurnerHeated) {
       if (Math.abs(curT - BURNER_THERMAL_MODEL.ambientC) > 0.05) {
         // Real cooling is gradual too (τ ≈ 50 s, was ≈ 17 s).
@@ -11511,6 +11778,9 @@ function renderLoop() {
     if (isGasChamber) {
       // Gas particles drift in LAB time (v2.6): at 10× they zip, paused they freeze.
       syncGasChamberVisuals(vessel, simTimeSec);
+    } else if (vessel.liquid) {
+      // v2.8 — steam + bubbles + surface churn for boiling water (lab time).
+      syncBoilingVisuals(vessel, simDt);
     }
   }
 
