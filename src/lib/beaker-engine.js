@@ -362,8 +362,13 @@ function getThermalZoneInfo(tempC, hasLiquid = true) {
   if (t <= 35.0) {
     return { label: "ROOM TEMP", colorHex: "#4ade80", glowHex: 0x22c55e, bgTint: "rgba(21, 128, 61, 0.30)" };
   }
-  if (t < 99.2) {
+  if (t < 90.0) {
     return { label: "WARM", colorHex: "#fbbf24", glowHex: 0xf59e0b, bgTint: "rgba(180, 83, 9, 0.34)" };
+  }
+  // v2.10 — NEAR BOILING: the user asked to KNOW from the temperature that
+  // boiling is coming. 35–90 °C just said "WARM" for 55 silent degrees.
+  if (t < 99.2) {
+    return { label: "NEAR BOILING", colorHex: "#fb923c", glowHex: 0xfb923c, bgTint: "rgba(234, 88, 12, 0.36)" };
   }
   if (t < 450) {
     return {
@@ -2790,7 +2795,8 @@ function renderBurnerOledCanvas(canvas, ctx, burnerItem, spec, vessel, powerW) {
       );
     } else {
       const vol = vessel.liquid?.volumeMl ?? 0;
-      const zoneTag = (vessel.liquid?.temperatureC ?? 21.5) >= 99.2 ? " · BOILING" : "";
+      const liquidTempC = vessel.liquid?.temperatureC ?? 21.5;
+      const zoneTag = liquidTempC >= 99.2 ? " · BOILING" : (liquidTempC >= 90 ? " · NEAR BOILING" : "");
       const vesselKind = vessel.type === "flask"
         ? "Flask"
         : (vessel.type === "roundflask"
@@ -3658,7 +3664,12 @@ function syncBurnerControlRoomUI() {
         ? (mounted.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
         : (mounted.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
       const vol = mounted.liquid?.volumeMl ?? 0;
-      const phaseTxt = vol > 0 && tempC >= 99.2 ? " · BOILING" : "";
+      // v2.10 — the readout states the boiling point BEFORE it boils, so the
+      // user knows from the temperature what will happen: "Boils at 100 °C"
+      // below 90 °C, "NEAR BOILING" 90–99.2 °C, "BOILING" at 99.2 °C+.
+      const phaseTxt = vol > 0
+        ? (tempC >= 99.2 ? " · BOILING" : (tempC >= 90 ? " · NEAR BOILING" : " · Boils at 100 °C"))
+        : "";
       // Burner readout shows the SET heat first; the vessel's own temperature is a
       // labelled second value, never the headline.
       const setFlameC = isLit ? computeBurnerFlameTempC(burner) : BURNER_THERMAL_MODEL.ambientC;
@@ -3676,7 +3687,7 @@ function syncBurnerControlRoomUI() {
         return gap <= 1.65;
       });
       nextHtml = nearVessel
-        ? `⚠️ <strong>${getApparatusDisplayName(nearVessel)} (${nearVessel.id})</strong> is NEXT TO the burner, not on it — drag it onto the grate centre to mount it.`
+        ? `⚠️ <strong>${getApparatusDisplayName(nearVessel)} (${nearVessel.id})</strong> is NEXT TO the burner, not on it — drag it onto the grate centre to mount it.${nearVessel.liquid?.volumeMl > 0 ? " Its liquid can only reach 100 °C and boil once it is ON the burner." : ""}`
         : `Burner <strong>${burner.id}</strong> (${spec.symbol} · ${isLit ? `${Math.round(powerW)} W · <strong>${formatBurnerTemp(liveFlameC, burnerTempUnit, 0)}</strong>` : "OFF"} · Cap <strong>${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}</strong>). Drag any vessel onto its 3D grate to heat.`;
     }
     if (nextHtml !== lastBurnerReadoutHtml) {
@@ -4147,7 +4158,7 @@ function create3DGasChamberGroup(preset, id) {
   const gasGlowMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.30,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide
@@ -4161,8 +4172,10 @@ function create3DGasChamberGroup(preset, id) {
   group.add(gasGlow);
 
   // 6. Instanced Free-Electron (e-) & Excited Molecule Particle Swarm
-  const particleCount = 24;
-  const electronGeo = new THREE.SphereGeometry(Math.max(0.012, r * 0.075), 8, 8);
+  // v2.10 — 40 larger particles (was 24 tiny ones): the gas must be VISIBLE
+  // as a coloured cloud, not a few white specks.
+  const particleCount = 40;
+  const electronGeo = new THREE.SphereGeometry(Math.max(0.016, r * 0.11), 8, 8);
   const electronMat = new THREE.MeshBasicMaterial({
     color: 0x7dd3fc,
     transparent: true,
@@ -4547,15 +4560,19 @@ function syncGasChamberVisuals(item, timeSec = 0) {
   // the particle motion above runs on lab time (v2.6).
   const flashing = gs.reactionFlashUntil && performance.now() / 1000 < gs.reactionFlashUntil;
   if (refs.gasGlow.visible) {
-    refs.gasGlowMat.color.set(isPlasma ? (mix?.dominant?.spec.coreHex || tel.spec.coreHex) : (mix?.mixtureHex || tel.spec.innerHex));
+    // v2.10 — the glow now uses the DEEPER outer-mix (mixtureOuterHex): the
+    // old pale innerHex wash at 0.13–0.30 additive read as white for every
+    // gas. O₂ now glows strong blue, N₂ violet, Cl₂ green. Plasma keeps its
+    // white-hot core colour; the reaction flash stays 0.55.
+    refs.gasGlowMat.color.set(isPlasma ? (mix?.dominant?.spec.coreHex || tel.spec.coreHex) : (mix?.mixtureOuterHex || tel.spec.outerHex));
     refs.gasGlowMat.opacity = flashing
       ? 0.55
       : (isPlasma
         ? 0.28 + Math.min(0.32, tel.ionizationPct / 160)
-        : Math.min(0.30, 0.13 + (mix?.totalPressureAtm ?? tel.pressureAtm) * 0.04));
+        : Math.min(0.55, 0.30 + (mix?.totalPressureAtm ?? tel.pressureAtm) * 0.04));
     // Frost haze while frozen: the glow turns faintly brighter below 0 °C.
     if (gs.temperatureC <= 0) {
-      refs.gasGlowMat.opacity = Math.min(0.5, refs.gasGlowMat.opacity + 0.08);
+      refs.gasGlowMat.opacity = Math.min(0.6, refs.gasGlowMat.opacity + 0.08);
     }
   }
 
@@ -4569,9 +4586,11 @@ function syncGasChamberVisuals(item, timeSec = 0) {
     refs.electronMat.color.set("#ffffff");
     const speedFactor = prefersReducedMotion ? 0.25 : Math.min(6.5, Math.max(0.5, tel.rmsSpeedMs / 320));
     const totalIonPct = mix ? Math.max(...mix.components.map((c) => c.ionizationPct)) : tel.ionizationPct;
+    // v2.10 — at least 20 particles visible even when cold (was 10): the gas
+    // colour must be visible, not just implied by the glow.
     const activeCount = isLiquid && !isGas
       ? 8
-      : (isPlasma ? refs.particles.length : Math.min(refs.particles.length, Math.max(10, Math.round(10 + totalIonPct * 0.3))));
+      : (isPlasma ? refs.particles.length : Math.min(refs.particles.length, Math.max(20, Math.round(20 + totalIonPct * 0.3))));
 
     // Assign each particle to a gas (by mole fraction) when the mixture changes.
     const mixSig = mix ? mix.components.map((c) => `${c.spec.id}:${c.moleFraction.toFixed(2)}`).join("|") : "";
@@ -4598,7 +4617,9 @@ function syncGasChamberVisuals(item, timeSec = 0) {
       }
       const p = refs.particles[i];
       const pComp = mix?.components[p.speciesIdx ?? 0] || null;
-      refs.electronInst.setColorAt(i, _particleColor.set(isPlasma ? "#fef08a" : (pComp?.spec.innerHex || tel.spec.innerHex)));
+      // v2.10 — particles wear the gas's DEEP colour (outerHex), not the pale
+      // innerHex: O₂ dots are strong blue, N₂ violet, Cl₂ green.
+      refs.electronInst.setColorAt(i, _particleColor.set(isPlasma ? "#fef08a" : (pComp?.spec.outerHex || tel.spec.outerHex)));
       const ang = p.angle + timeSec * speedFactor * p.speedMult;
       const rad = refs.innerR * p.radFrac * (isPlasma ? (0.85 + 0.2 * Math.sin(timeSec * 5 + p.phase)) : 1.0);
       const ySpan = isLiquid ? refs.chamberH * 0.26 : refs.chamberH * 0.82;
@@ -4827,7 +4848,19 @@ function syncGasChamberControlRoomUI(force = false) {
   const colourTextEl = $("#gc-live-colour-text");
   if (colourTextEl) colourTextEl.textContent = getGasChamberGlowColourName(tel.spec);
   const colourDotEl = $("#gc-live-colour-dot");
-  if (colourDotEl) colourDotEl.style.background = mix?.mixtureHex || tel.spec.innerHex;
+  // v2.10 — legend dot matches the 3D glow: the deeper outer-mix.
+  if (colourDotEl) colourDotEl.style.background = mix?.mixtureOuterHex || tel.spec.outerHex;
+  // v2.10 — atomic structure of the dominant gas: protons / neutrons /
+  // electrons, derived from the spec (protons = total electrons for a
+  // neutral molecule, or Z for an element; neutrons = mass − protons).
+  const structEl = $("#gc-live-structure");
+  if (structEl) {
+    const s = tel.spec;
+    const protons = s.z ?? s.totalElectrons;
+    const electrons = s.totalElectrons;
+    const neutrons = Math.max(0, Math.round(s.molarMassG) - protons);
+    structEl.textContent = `${s.symbol} · ${protons}p · ${neutrons}n · ${electrons}e⁻`;
+  }
   const behEl = $("#gc-live-behaviour");
   if (behEl) {
     behEl.textContent = getGasChamberElectronBehaviour(tel, lastGcTempC, !!gs.hvIonizerOn);

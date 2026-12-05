@@ -117,6 +117,35 @@ const ELEMENT_THERMO_ROWS: Record<number, [number | null, number, number, number
   92: [1132.2,  4131.0,  238.03, 6.194,  6],
 };
 
+// v2.10 — chamber teaching colours. The burner flame palette is almost
+// all blue (methane, oxygen, hydrogen, propane, butane, acetylene, CO all
+// burn blue; nitrogen/CO₂/helium/neon are grey), so inside the chamber
+// every gas read as the same pale white wash. Each lab gas gets ONE distinct
+// colour for the chamber only — the burner flame specs are untouched.
+// O₂ stays the strong blue the user expects; H₂ is CPK white (honest);
+// N₂ is violet so it never reads as white; Ne is red (neon glow).
+const CHAMBER_DISPLAY_HEX: Record<string, string> = {
+  "gas:methane": "#f59e0b",
+  "gas:oxygen": "#0284c7",
+  "gas:hydrogen": "#f8fafc",
+  "gas:propane": "#a855f7",
+  "gas:butane": "#ec4899",
+  "gas:acetylene": "#f97316",
+  "gas:oxyacetylene": "#14b8a6",
+  "gas:co": "#a8a29e",
+  "gas:ammonia": "#65a30d",
+  "gas:nitrous": "#be185d",
+  "gas:cyanogen": "#9333ea",
+  "gas:nitrogen": "#8b5cf6",
+  "gas:co2": "#64748b",
+  "gas:argon": "#4f46e5",
+  "gas:helium": "#fb923c",
+  "gas:neon": "#f43f5e",
+  "gas:chlorine": "#65a30d",
+  "gas:water": "#67e8f9",
+  "gas:hcl": "#84cc16",
+};
+
 function buildGasChamberSpec(base: BurnerFlameSpec): GasChamberSpec {
   if (base.kind === "gas") {
     const thermo = GAS_THERMO_MAP[base.id] ?? {
@@ -138,7 +167,7 @@ function buildGasChamberSpec(base: BurnerFlameSpec): GasChamberSpec {
       symbol,
       name,
       kind: "gas",
-      outerHex: base.outerHex,
+      outerHex: CHAMBER_DISPLAY_HEX[base.id] ?? base.outerHex,
       innerHex: base.innerHex,
       coreHex: base.coreHex,
       wavelengthNm: base.wavelengthNm,
@@ -184,7 +213,7 @@ export const GAS_CHAMBER_ELEMENTS: GasChamberSpec[] = PERIODIC_FLAME_ELEMENTS.ma
 // partner; H₂O and HCl are the products of the two known gas reactions below.
 const CHAMBER_ONLY_GASES: GasChamberSpec[] = [
   { id: "gas:chlorine", symbol: "Cl₂", name: "Chlorine", kind: "gas", outerHex: "#65a30d", innerHex: "#a3e635", coreHex: "#ecfccb", wavelengthNm: "Pale green", meltingC: -101.5, boilingC: -34.04, molarMassG: 70.9, ionizationEv: 11.48, valenceElectrons: 14, totalElectrons: 34, stpState: "Gas" },
-  { id: "gas:water", symbol: "H₂O", name: "Water Vapour", kind: "gas", outerHex: "#0284c7", innerHex: "#7dd3fc", coreHex: "#ffffff", wavelengthNm: "OH band", meltingC: 0, boilingC: 100, molarMassG: 18.015, ionizationEv: 12.62, valenceElectrons: 8, totalElectrons: 10, stpState: "Gas" },
+  { id: "gas:water", symbol: "H₂O", name: "Water Vapour", kind: "gas", outerHex: "#67e8f9", innerHex: "#7dd3fc", coreHex: "#ffffff", wavelengthNm: "OH band", meltingC: 0, boilingC: 100, molarMassG: 18.015, ionizationEv: 12.62, valenceElectrons: 8, totalElectrons: 10, stpState: "Gas" },
   { id: "gas:hcl", symbol: "HCl", name: "Hydrogen Chloride", kind: "gas", outerHex: "#84cc16", innerHex: "#d9f99d", coreHex: "#f7fee7", wavelengthNm: "Colourless", meltingC: -114.2, boilingC: -85.05, molarMassG: 36.46, ionizationEv: 12.74, valenceElectrons: 8, totalElectrons: 18, stpState: "Gas" },
 ];
 GAS_CHAMBER_GASES.push(...CHAMBER_ONLY_GASES);
@@ -353,6 +382,9 @@ export interface GasChamberMixtureTelemetry {
   dominant: GasMixtureComponentTelemetry | null;
   /** Mole-fraction-weighted mix of the components' glow colours. */
   mixtureHex: string;
+  /** v2.10 — same mix over the DEEP chamber colours (outerHex): this is
+      what the 3D glow and the panel legend dot actually paint with. */
+  mixtureOuterHex: string;
   anyPlasma: boolean;
   anyLiquid: boolean;
   anySolid: boolean;
@@ -409,6 +441,7 @@ export function computeGasChamberMixtureState({
     ? per.reduce((a, b) => (b.moles > a.moles ? b : a), per[0])
     : null;
   const mixtureHex = mixHexes(per.map((t) => ({ hex: t.spec.innerHex, weight: t.moleFraction })));
+  const mixtureOuterHex = mixHexes(per.map((t) => ({ hex: t.spec.outerHex, weight: t.moleFraction })));
   const phases = Array.from(new Set(per.map((t) => t.phase)));
   return {
     components: per,
@@ -421,6 +454,7 @@ export function computeGasChamberMixtureState({
     meanMolarMassG: totalMoles > 0 ? gasMassG / totalMoles : 28,
     dominant,
     mixtureHex,
+    mixtureOuterHex,
     anyPlasma: per.some((t) => t.phase === "PLASMA"),
     anyLiquid: per.some((t) => t.phase === "LIQUID"),
     anySolid: per.some((t) => t.phase === "SOLID"),

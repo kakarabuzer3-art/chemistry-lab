@@ -603,6 +603,7 @@ export const legacyMarkup = `<main class="app-shell">
                     <div><span>Pressure</span><strong id="gc-live-press">1.00 atm</strong></div>
                     <div><span>Emitted e⁻</span><strong id="gc-live-electrons">0 e⁻</strong></div>
                     <div><span>M.P. / B.P.</span><strong id="gc-live-mpbp">-210° / -195.8 °C</strong></div>
+                    <div class="gc-live-wide"><span>Atoms · p / n / e⁻</span><strong id="gc-live-structure">—</strong></div>
                     <div class="gc-live-wide"><span>Gas Colour</span><strong id="gc-live-colour"><span class="gc-colour-dot" id="gc-live-colour-dot"></span><span id="gc-live-colour-text">Violet-blue</span></strong></div>
                     <div class="gc-live-wide"><span>Electrons</span><strong id="gc-live-behaviour">Calm</strong></div>
                   </div>
