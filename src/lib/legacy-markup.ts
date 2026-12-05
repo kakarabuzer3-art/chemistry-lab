@@ -226,6 +226,9 @@ export const legacyMarkup = `<main class="app-shell">
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
         </div>
+        <!-- v2.11 — dock header quick actions: sound mute + camera reset, next to collapse -->
+        <button class="icon-button" id="lab-sound-toggle" type="button" aria-label="Mute lab sounds" aria-pressed="false" title="Mute lab sounds">🔊</button>
+        <button class="icon-button" id="reset-view-btn" type="button" aria-label="Reset camera view" title="Reset camera view">⟲</button>
         <button class="icon-button panel-collapse" id="panel-collapse" type="button" aria-label="Collapse controls" title="Collapse dock">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
         </button>
@@ -909,6 +912,8 @@ export const legacyMarkup = `<main class="app-shell">
               </button>
               <span class="burner-unit-tag" id="burner-selected-unit">No burner on bench</span>
             </div>
+            <!-- v2.11 — one-click mount: no dragging needed (mirrors the pan button on the Balance page) -->
+            <button class="balance-place-btn" id="burner-place-on-burner-btn" type="button" title="Place the selected vessel on the burner grate">⇪ Place selected vessel on burner</button>
 
             <!-- ── Tier 2: Gas Identity & Verified Real-World Limits ── -->
             <div class="burner-spectra-studio">
@@ -1180,7 +1185,7 @@ export const legacyMarkup = `<main class="app-shell">
         </div>
 
       <!-- Draggable Mouse Resizer Handle (Width expansion / resizing like VS Code & Figma) -->
-      <div class="panel-resize-handle" id="panel-resize-handle" title="Drag to resize panel width · Double-click to reset" role="separator" aria-orientation="vertical"></div>
+      <div class="panel-resize-handle" id="panel-resize-handle" title="Drag to resize panel width · Double-click to reset · Arrow keys adjust" role="separator" aria-orientation="vertical"></div>
     </aside>
 
     <!-- In-Lab Floating Recycle Drawer (Bottom-Left bench corner, clear of Right Control Room) -->

@@ -189,7 +189,7 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
   gaschamber: { minC: -273, warnC: 980, burstC: 1150, shockDeltaC: 280 },
 });
 
-/** Persistent glass shard meshes that remain on bench until page reload or clearBench. */
+/** Glass shard meshes on the bench — live 10 s after a shatter, then fade out (v2.11). */
 const activeShards = [];
 const MAX_DEVICE_PIXEL_RATIO = 1.5; // Razor-sharp HD edges + locked 60 FPS GPU fill-rate
 let lastLiveTexUploadMs = 0;
@@ -2094,8 +2094,14 @@ let labAudioCtx = null;
 let lastLabClinkAt = 0;
 let isSceneBooted = false;
 
+// v2.11 — lab sound on/off (localStorage "lab_sound_on": "0" = muted).
+// The shatter is now LOUD by design, so the mute is mandatory, not optional.
+let labSoundOn = true;
+try { labSoundOn = localStorage.getItem("lab_sound_on") !== "0"; } catch {}
+function isLabSoundOn() { return labSoundOn; }
+
 function playLabImpactSound(kind = "glass_metal") {
-  if (!isSceneBooted || typeof window === "undefined") return;
+  if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return;
   const nowPerf = performance.now();
   if (kind === "collide_clink" && nowPerf - lastLabClinkAt < 180) return;
   if (kind === "collide_clink") lastLabClinkAt = nowPerf;
@@ -2207,9 +2213,11 @@ function playLabImpactSound(kind = "glass_metal") {
   } catch {}
 }
 
-// ── Glass Shatter Sound (3-oscillator burst — brittle borosilicate fracture) ──
+// ── Glass Shatter Sound (v2.11: LOUD real-world glass crash — white-noise
+// burst + oscillator cracks + low boom, ~0.7 s. Procedural Web Audio, no
+// audio files. Gated on the lab_sound_on mute flag — see isLabSoundOn. ──
 function playGlassShatterSound() {
-  if (!isSceneBooted || typeof window === "undefined") return;
+  if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return;
   try {
     const AudioCtor = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtor) return;
@@ -2217,49 +2225,95 @@ function playGlassShatterSound() {
     if (labAudioCtx.state === "suspended") labAudioCtx.resume().catch(() => {});
     const t = labAudioCtx.currentTime;
     const master = labAudioCtx.createGain();
-    master.gain.setValueAtTime(0.22, t);
+    master.gain.setValueAtTime(0.9, t);
     master.connect(labAudioCtx.destination);
 
-    // High crack: 3200 → 800 Hz, 0.18 s
+    // White-noise crash: the sound of real breaking glass is mostly noise.
+    // 0.6 s of noise through a 2500–4000 Hz bandpass, decaying hard.
+    const noiseLen = Math.floor(labAudioCtx.sampleRate * 0.6);
+    const noiseBuf = labAudioCtx.createBuffer(1, noiseLen, labAudioCtx.sampleRate);
+    const noiseData = noiseBuf.getChannelData(0);
+    for (let i = 0; i < noiseLen; i++) noiseData[i] = Math.random() * 2 - 1;
+    const noiseSrc = labAudioCtx.createBufferSource();
+    noiseSrc.buffer = noiseBuf;
+    const noiseFilter = labAudioCtx.createBiquadFilter();
+    noiseFilter.type = "bandpass";
+    noiseFilter.frequency.setValueAtTime(3200, t);
+    noiseFilter.Q.setValueAtTime(0.8, t);
+    const noiseGain = labAudioCtx.createGain();
+    noiseGain.gain.setValueAtTime(0.85, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+    noiseSrc.connect(noiseFilter).connect(noiseGain).connect(master);
+    noiseSrc.start(t);
+    noiseSrc.stop(t + 0.6);
+
+    // Low boom: the bench/thud underneath the crash (70 → 35 Hz, 0.5 s).
+    const boom = labAudioCtx.createOscillator();
+    const boomGain = labAudioCtx.createGain();
+    boom.type = "sine";
+    boom.frequency.setValueAtTime(70, t);
+    boom.frequency.exponentialRampToValueAtTime(35, t + 0.5);
+    boomGain.gain.setValueAtTime(0.7, t);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    boom.connect(boomGain).connect(master);
+    boom.start(t); boom.stop(t + 0.5);
+
+    // High crack: 3200 → 800 Hz, 0.35 s
     const osc1 = labAudioCtx.createOscillator();
     const g1   = labAudioCtx.createGain();
     osc1.type = "sawtooth";
     osc1.frequency.setValueAtTime(3200, t);
-    osc1.frequency.exponentialRampToValueAtTime(800, t + 0.18);
+    osc1.frequency.exponentialRampToValueAtTime(800, t + 0.32);
     g1.gain.setValueAtTime(0.6, t);
-    g1.gain.exponentialRampToValueAtTime(0.001, t + 0.20);
+    g1.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
     osc1.connect(g1).connect(master);
-    osc1.start(t); osc1.stop(t + 0.21);
+    osc1.start(t); osc1.stop(t + 0.36);
 
-    // Mid crunch: 1400 → 600 Hz, 0.12 s
+    // Mid crunch: 1400 → 600 Hz, 0.25 s
     const osc2 = labAudioCtx.createOscillator();
     const g2   = labAudioCtx.createGain();
     osc2.type = "square";
     osc2.frequency.setValueAtTime(1400, t + 0.01);
-    osc2.frequency.exponentialRampToValueAtTime(600, t + 0.13);
+    osc2.frequency.exponentialRampToValueAtTime(600, t + 0.24);
     g2.gain.setValueAtTime(0.45, t + 0.01);
-    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
     osc2.connect(g2).connect(master);
-    osc2.start(t + 0.01); osc2.stop(t + 0.15);
+    osc2.start(t + 0.01); osc2.stop(t + 0.27);
 
-    // Low thud: 180 → 60 Hz, 0.08 s
+    // Low thud: 180 → 60 Hz, 0.3 s
     const osc3 = labAudioCtx.createOscillator();
     const g3   = labAudioCtx.createGain();
     osc3.type = "triangle";
     osc3.frequency.setValueAtTime(180, t + 0.02);
-    osc3.frequency.exponentialRampToValueAtTime(60, t + 0.10);
+    osc3.frequency.exponentialRampToValueAtTime(60, t + 0.28);
     g3.gain.setValueAtTime(0.5, t + 0.02);
-    g3.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    g3.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
     osc3.connect(g3).connect(master);
-    osc3.start(t + 0.02); osc3.stop(t + 0.12);
+    osc3.start(t + 0.02); osc3.stop(t + 0.31);
+
+    // Late glass tinkles: a few high pings as shards settle (0.3–0.7 s).
+    const tinkleFreqs = [4180, 5120, 3640];
+    tinkleFreqs.forEach((freq, i) => {
+      const startAt = t + 0.28 + i * 0.12;
+      const osc = labAudioCtx.createOscillator();
+      const g = labAudioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, startAt);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.82, startAt + 0.14);
+      g.gain.setValueAtTime(0.16, startAt);
+      g.gain.exponentialRampToValueAtTime(0.001, startAt + 0.15);
+      osc.connect(g).connect(master);
+      osc.start(startAt); osc.stop(startAt + 0.16);
+    });
   } catch {}
 }
 
-// ── Spawn persistent borosilicate glass shard meshes on the bench ──
+// ── Spawn borosilicate glass shard meshes on the bench (v2.11: they live
+// 10 s, fade during seconds 8→10, then vanish — see updateGlassShards) ──
 const MAX_ACTIVE_SHARDS = 36;
 function spawnGlassShards(position, capacityMl) {
   if (!scene) return;
-  const count = Math.min(16, 6 + Math.floor(capacityMl / 400));
+  const count = Math.min(20, 10 + Math.floor(capacityMl / 400));
   const shardColor = 0xd0eaf5; // Pale borosilicate blue-clear
   while (activeShards.length + count > MAX_ACTIVE_SHARDS && activeShards.length > 0) {
     const oldest = activeShards.shift();
@@ -2286,7 +2340,7 @@ function spawnGlassShards(position, capacityMl) {
     const radius = 0.04 + Math.random() * 0.40;
     mesh.position.set(
       position.x + Math.cos(angle) * radius,
-      0.001 + Math.random() * 0.012, // resting on bench
+      0.006 + Math.random() * 0.012, // v2.11 — resting 6 mm up: 1 mm z-fought at distance
       position.z + Math.sin(angle) * radius
     );
     mesh.rotation.set(
@@ -2294,6 +2348,11 @@ function spawnGlassShards(position, capacityMl) {
       Math.random() * Math.PI * 2,
       (Math.random() - 0.5) * 0.6
     );
+    // v2.11 — bornAt on the REAL clock (not lab time): shards vanish 10 s
+    // after the bang even if the Time Machine is STOPped. baseOpacity is
+    // each shard's own starting opacity so the 8→10 s fade scales from it.
+    mesh.userData.bornAt = performance.now();
+    mesh.userData.baseOpacity = mat.opacity;
     mesh.castShadow = false;
     mesh.renderOrder = 1;
     scene.add(mesh);
@@ -2310,6 +2369,34 @@ function clearGlassShards() {
   }
   activeShards.length = 0;
   markShadowMapDirty();
+}
+
+// ── v2.11 — shards live 10 s, then vanish: fade opacity during seconds
+// 8→10, remove + dispose at 10 s. Same dispose pattern as clearGlassShards
+// (geometry.dispose() + material.dispose() per mesh — never skip disposal,
+// or repeated shatters leak GPU memory). Called from the renderLoop next to
+// updateDroplets(); uses performance.now() so the lifetime is real time.
+// ──
+function updateGlassShards() {
+  if (!activeShards.length || !scene) return;
+  const now = performance.now();
+  for (let i = activeShards.length - 1; i >= 0; i--) {
+    const mesh = activeShards[i];
+    const ageS = (now - (mesh.userData.bornAt ?? now)) / 1000;
+    if (ageS >= 10) {
+      scene.remove(mesh);
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      activeShards.splice(i, 1);
+      continue;
+    }
+    if (ageS > 8) {
+      const mat = mesh.material;
+      if (mat && mat.transparent) {
+        mat.opacity = (mesh.userData.baseOpacity ?? 0.8) * Math.max(0, (10 - ageS) / 2);
+      }
+    }
+  }
 }
 
 // ── Shatter a vessel: sound + shards + remove from scene ──
@@ -3674,7 +3761,11 @@ function syncBurnerControlRoomUI() {
       // labelled second value, never the headline.
       const setFlameC = isLit ? computeBurnerFlameTempC(burner) : BURNER_THERMAL_MODEL.ambientC;
       const lowWaterTxt = vol > 0 && vol < 10 ? " · ⚠️ LOW WATER" : "";
-      nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong> · Set <strong>${formatBurnerTemp(setFlameC, burnerTempUnit, 0)}</strong> · Vessel <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}${lowWaterTxt}`;
+      // v2.11 — the burst limit is written on the readout itself, so the
+      // user sees "Breaks at 505 °C" BEFORE the glass gets there.
+      const tLimMounted = GLASS_THERMAL_LIMITS[mounted.type];
+      const breaksTxt = tLimMounted ? ` · Breaks at ${tLimMounted.burstC}°C` : "";
+      nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong> · Set <strong>${formatBurnerTemp(setFlameC, burnerTempUnit, 0)}</strong> · Vessel <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}${lowWaterTxt}${breaksTxt}`;
     } else if (isInert) {
       nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · <strong>Non-Flammable Inert Gas</strong>). Switch to CH₄, H₂, C₃H₈, etc. to burn.`;
     } else {
@@ -3688,7 +3779,7 @@ function syncBurnerControlRoomUI() {
         return gap <= 1.65;
       });
       nextHtml = nearVessel
-        ? `⚠️ <strong>${getApparatusDisplayName(nearVessel)} (${nearVessel.id})</strong> is NEXT TO the burner, not on it — drag it onto the grate centre to mount it.${nearVessel.liquid?.volumeMl > 0 ? " Its liquid can only reach 100 °C and boil once it is ON the burner." : ""}`
+        ? `⚠️ <strong>${getApparatusDisplayName(nearVessel)} (${nearVessel.id})</strong> is NEXT TO the burner, not on it — drag it onto the grate centre to mount it.${nearVessel.liquid?.volumeMl > 0 ? " It heats slowly nearby — boils fastest on the burner." : ""}`
         : `Burner <strong>${burner.id}</strong> (${spec.symbol} · ${isLit ? `${Math.round(powerW)} W · <strong>${formatBurnerTemp(liveFlameC, burnerTempUnit, 0)}</strong>` : "OFF"} · Cap <strong>${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}</strong>). Drag any vessel onto its 3D grate to heat.`;
     }
     if (nextHtml !== lastBurnerReadoutHtml) {
@@ -3768,7 +3859,7 @@ function updateApparatusLiquid(item) {
 function drawVesselThermalCanvas(canvas, ctx, item) {
   if (!canvas || !ctx || !item) return;
   const w = 512;
-  const h = 184;
+  const h = 212; // v2.11 — was 184; +28 px for the "Breaks at X °C" third line
   ctx.setTransform(0.75, 0, 0, 0.75, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
@@ -3880,6 +3971,16 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
 
   ctx.fillStyle = "#f8fafc";
   ctx.fillText(zone.label, w / 2 + 8, 138);
+
+  // v2.11 — burst limit, always visible on the badge (third line, under the
+  // zone pill): "⚠ Breaks at 505 °C". Uses the vessel's real burstC.
+  const tLimBadge = GLASS_THERMAL_LIMITS[item.type];
+  if (tLimBadge) {
+    ctx.textAlign = "center";
+    ctx.font = "700 21px Inter, -apple-system, sans-serif";
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillText(`⚠ Breaks at ${tLimBadge.burstC} °C`, w / 2, 188);
+  }
 }
 
 function attachVesselThermalBadge(group, preset, assets, id) {
@@ -3901,11 +4002,11 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   let badgeW = isNecked || isTube
     ? Math.max(0.28, Math.min(0.68, Math.max(collarRadius * 1.95, h * 0.24)))
     : Math.max(0.32, Math.min(0.84, Math.max(collarRadius * 1.24, h * 0.28)));
-  let badgeH = badgeW * (184 / 512);
+  let badgeH = badgeW * (212 / 512); // v2.11 — design height 212 (was 184)
   const maxBandH = isNecked ? h * 0.145 : h * 0.165;
   if (badgeH > maxBandH && maxBandH > 0.05) {
     badgeH = maxBandH;
-    badgeW = badgeH * (512 / 184);
+    badgeW = badgeH * (512 / 212);
   }
 
   const pivot = new THREE.Group();
@@ -3930,7 +4031,7 @@ function attachVesselThermalBadge(group, preset, assets, id) {
 
   const canvas = document.createElement("canvas");
   canvas.width = 384;
-  canvas.height = 138;
+  canvas.height = 159; // v2.11 — 212 design height × 0.75 transform (was 138)
   const ctx = canvas.getContext("2d");
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -4326,7 +4427,7 @@ function getLiquidSurfaceInfo(item) {
   return { surfaceY: baseLiqY + Math.max(0.002, fullLiqH * fill), surfaceR: rBase * 0.94, mouthY: h, bottomY: baseLiqY };
 }
 
-const BOIL_STEAM_COUNT = 48;
+const BOIL_STEAM_COUNT = 96; // v2.11 — was 48; steam read as faint wisps
 const BOIL_BUBBLE_COUNT = 18;
 const _boilMatrix = new THREE.Matrix4();
 const _boilVec = new THREE.Vector3();
@@ -4473,7 +4574,7 @@ function syncBoilingVisuals(vessel, simDt) {
     const t = Math.min(1, p.age / p.life);
     pos.setXYZ(i, p.x, p.y, p.z);
     siz.setX(i, p.size * (1 + t * 2.2));
-    alp.setX(i, 0.55 * (1 - t) * Math.min(1, p.age / 0.25));
+    alp.setX(i, 0.75 * (1 - t) * Math.min(1, p.age / 0.25)); // v2.11 — was 0.55
   }
   pos.needsUpdate = true;
   siz.needsUpdate = true;
@@ -9887,6 +9988,24 @@ function initControlPanelResizer() {
   };
 
   const signal = labAbortController?.signal;
+
+  // v2.11 — keyboard support: Left/Right arrows adjust the dock width
+  // ±16 px (Left widens — the right-docked panel extends leftward). The
+  // handle is focusable (tabindex set here, next to the drag listeners).
+  handle.setAttribute("tabindex", "0");
+  handle.setAttribute("aria-label", "Resize control panel width — Left and Right arrow keys adjust, double-click resets");
+  const onKeyDown = (evt) => {
+    if (evt.key !== "ArrowLeft" && evt.key !== "ArrowRight") return;
+    evt.preventDefault();
+    const cur = Math.round(panel.getBoundingClientRect().width);
+    const maxAllowedWidth = Math.min(window.innerWidth - 40, 750);
+    const next = Math.max(260, Math.min(maxAllowedWidth, cur + (evt.key === "ArrowLeft" ? 16 : -16)));
+    panel.style.setProperty("--panel-width", `${next}px`);
+    try { localStorage.setItem("lab_control_panel_width", String(next)); } catch {}
+    if (typeof handleResize === "function") handleResize();
+  };
+  handle.addEventListener("keydown", onKeyDown, { signal });
+
   handle.addEventListener("pointerdown", onPointerDown, { signal });
   handle.addEventListener("pointermove", onPointerMove, { signal });
   handle.addEventListener("pointerup", onPointerUp, { signal });
@@ -10284,6 +10403,50 @@ function bindEventListeners() {
     syncScaleControlRoomUI(true);
     selectApparatus(vessel.id, { focus: true });
     showToast(`${getApparatusDisplayName(vessel)} set on Digital Balance ${freeScale.id}`);
+  });
+  // v2.11 — one-click "Place on burner": mirrors the v2.7 pan button, but
+  // reuses the EXISTING drop-time burner mount snap to choose the seat —
+  // findAvailableBurnerAt + the footprint fallback from the drop handler
+  // (:9702), then the same field assignments a drop makes (mountedOnBurnerId
+  // + baseY = crownWorldY + centre on the grate). No new mount path.
+  on($("#burner-place-on-burner-btn"), "click", () => {
+    const targetId = selectedApparatusId || lastSelectedApparatusId;
+    const vessel = targetId ? activeApparatusMap.get(targetId) : null;
+    if (!vessel || vessel.deleted || !isBurnerMountableType(vessel.type)) {
+      showToast("Select a vessel first — click a beaker, flask or gas chamber, then place it on the burner.");
+      return;
+    }
+    if (vessel.mountedOnBurnerId) {
+      showToast(`${getApparatusDisplayName(vessel)} is already on Electric Burner ${vessel.mountedOnBurnerId}.`);
+      return;
+    }
+    let seatBurner = findAvailableBurnerAt(vessel.position.x, vessel.position.z, vessel.id, vessel.radiusWorld);
+    if (!seatBurner) {
+      for (const b of getActiveBurners()) {
+        if (getVesselMountedOnBurner(b.id)) continue;
+        const d = Math.hypot(vessel.position.x - b.position.x, vessel.position.z - b.position.z);
+        if (d <= b.radiusWorld + vessel.radiusWorld * 0.55) { seatBurner = b; break; }
+      }
+    }
+    if (!seatBurner) {
+      seatBurner = getActiveBurners().find(b => !getVesselMountedOnBurner(b.id));
+    }
+    if (!seatBurner) {
+      showToast(getActiveBurners().length
+        ? "The burner already has a vessel on it — remove it first."
+        : "Add an Electric Burner to the bench first.");
+      return;
+    }
+    vessel.mountedOnScaleId = null;
+    vessel.mountedOnBurnerId = seatBurner.id;
+    vessel.baseY = seatBurner.burnerState?.crownWorldY ?? 0;
+    vessel.position.x = seatBurner.position.x;
+    vessel.position.z = seatBurner.position.z;
+    const baseY = getVesselBaseY(vessel);
+    vessel.group?.position.set(seatBurner.position.x, baseY, seatBurner.position.z);
+    syncBurnerControlRoomUI();
+    selectApparatus(vessel.id, { focus: true });
+    showToast(`${getApparatusDisplayName(vessel)} set on Electric Burner ${seatBurner.id}`);
   });
   on($("#balance-tare-btn"), "click", () => {
     const before = getActiveScaleTelemetry(getPrimaryScale()).tel;
@@ -10963,6 +11126,27 @@ function bindEventListeners() {
     if (reopenBtn) reopenBtn.hidden = false;
   });
 
+  // v2.11 — Reset view: one click re-frames the whole bench (autoFrameScene).
+  on($("#reset-view-btn"), "click", () => autoFrameScene({ animate: true }));
+
+  // v2.11 — Lab sound mute (mandatory with the louder shatter): persists in
+  // localStorage "lab_sound_on" ("0" = muted). Gates both sound functions.
+  const soundBtn = $("#lab-sound-toggle");
+  const syncSoundBtn = () => {
+    if (!soundBtn) return;
+    soundBtn.setAttribute("aria-pressed", String(!labSoundOn));
+    soundBtn.setAttribute("aria-label", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
+    soundBtn.setAttribute("title", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
+    soundBtn.textContent = labSoundOn ? "🔊" : "🔇";
+  };
+  syncSoundBtn();
+  on(soundBtn, "click", () => {
+    labSoundOn = !labSoundOn;
+    try { localStorage.setItem("lab_sound_on", labSoundOn ? "1" : "0"); } catch {}
+    syncSoundBtn();
+    showToast(labSoundOn ? "Lab sounds on" : "Lab sounds muted");
+  });
+
   on(reopenBtn, "click", () => {
     panel?.classList.remove("is-hidden");
     if (reopenBtn) reopenBtn.hidden = true;
@@ -11114,10 +11298,10 @@ function initScene() {
   keyLight.position.set(-5, 11, 7);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.left = -14;
-  keyLight.shadow.camera.right = 14;
-  keyLight.shadow.camera.top = 14;
-  keyLight.shadow.camera.bottom = -14;
+  keyLight.shadow.camera.left = -20; // v2.11 — was ±14; shadows ended mid-bench
+  keyLight.shadow.camera.right = 20;
+  keyLight.shadow.camera.top = 20;
+  keyLight.shadow.camera.bottom = -20;
   keyLight.shadow.bias = -0.0001;
   keyLight.shadow.radius = 2.0;
   scene.add(keyLight);
@@ -11154,7 +11338,13 @@ float bFade = 1.0 - smoothstep(8.0, 26.0, bDist);
 float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.05) * 0.16 * bFade;
 float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.25) * 0.32 * bFade;
 vec3 gCol = mix(vec3(0.20, 0.38, 0.46), vec3(0.30, 0.55, 0.62), step(gMinor, gMajor));
-diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));`);
+diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
+// v2.11 — fade the bench BASE colour to the horizon (#124a66, linear
+// 0.006/0.070/0.133) from r=26 to r=115, so the 240×240 plane has no hard
+// straight edge at ±120 when zoomed out. The grid already faded by r=26;
+// the base colour never did, which left the visible seam.
+float bEdge = smoothstep(26.0, 115.0, bDist);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006, 0.070, 0.133), bEdge);`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
   benchMesh.rotation.x = -Math.PI / 2;
@@ -11222,7 +11412,7 @@ function initCameraAndControls(container) {
     38,
     container.clientWidth / Math.max(1, container.clientHeight),
     0.025, // High depth-buffer precision across foreground and horizon
-    260
+    400 // v2.11 — was 260; the sky dome (r=180) clipped at max zoom-out (120)
   );
   camera.position.set(7.8, 6.2, 9.7);
 
@@ -11530,6 +11720,13 @@ function renderLoop() {
     // v2.8 — boiling flags reset each frame; the heating branch below sets
     // them while water is actually boiling (see the boil block).
     if (!isGasChamber && vessel.liquid) { vessel.isBoiling = false; vessel.boilRateGPerSec = 0; }
+    // v2.11 — warning-flag resets run EVERY frame, regardless of burner
+    // state, so a refilled-then-reboiled beaker warns again instead of
+    // shattering silently (dryWarned used to reset only inside the boil
+    // block, which needs ≥99.5 °C + net power; emptyHotWarned used to reset
+    // only inside the heating branch, which the burner-off path skips).
+    if (!isGasChamber && vessel.liquid && vessel.liquid.volumeMl > 25) vessel.dryWarned = false;
+    if (!vessel.mountedOnBurnerId || !activeApparatusMap.get(vessel.mountedOnBurnerId)?.burnerState?.lit) vessel.emptyHotWarned = false;
 
     for (const burner of activeBurners) {
       const powerW = computeBurnerPowerW(burner);
@@ -11641,6 +11838,10 @@ function renderLoop() {
           if (nextT >= tLim.warnC && !vessel.thermalStressWarned) {
             vessel.thermalStressWarned = true;
             showToast(`⚠️ ${getApparatusDisplayName(vessel)} approaching thermal limit — ${Math.round(nextT)}°C!`, 3200);
+          } else if (nextT < tLim.warnC - 20) {
+            // v2.11 hysteresis: re-arm the warning once the vessel cools
+            // 20 °C below the warn line, so a re-heated vessel warns again.
+            vessel.thermalStressWarned = false;
           }
         }
 
@@ -11863,6 +12064,7 @@ function renderLoop() {
   syncTimeMachineClock();
 
   updateDroplets();
+  updateGlassShards(); // v2.11 — 10 s shard lifetime, fade 8→10 s
   renderer?.render(scene, camera);
 }
 
