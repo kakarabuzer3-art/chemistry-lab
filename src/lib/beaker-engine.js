@@ -4709,9 +4709,9 @@ function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
 // buttons were plain coloured boxes with no text at all — a first-time user
 // could not tell TARE from UNIT from HOLD.
 const SCALE_BUTTON_LABELS = {
-  tare: { icon: "↺", word: "TARE", sub: "ZERO", help: "TARE — zero the vessel (net weight)" },
-  unit: { icon: "⇄", word: "UNIT", sub: "g → kg", help: "UNIT — change unit (g → kg → mg …)" },
-  hold: { icon: "II", word: "HOLD", sub: "FREEZE", help: "HOLD — freeze the reading" }
+  tare: { icon: "↺", word: "TARE", sub: "ZERO", wordColor: "#34d399", help: "TARE — zero the vessel (net weight)" },
+  unit: { icon: "⇄", word: "UNIT", sub: "g → kg", wordColor: "#38bdf8", help: "UNIT — change unit (g → kg → mg …)" },
+  hold: { icon: "II", word: "HOLD", sub: "FREEZE", wordColor: "#fbbf24", help: "HOLD — freeze the reading" }
 };
 function createScaleButtonLabelTexture(ctrl) {
   const cfg = SCALE_BUTTON_LABELS[ctrl] || SCALE_BUTTON_LABELS.tare;
@@ -4722,14 +4722,22 @@ function createScaleButtonLabelTexture(ctrl) {
   c.height = 160;
   const x = c.getContext("2d");
   if (!x) return null;
+  // v2.7.1 — dark label plate behind the text. The face colour washes pale
+  // under the bright key light, so white text on the bare face only reads
+  // ~2:1; on this near-black plate the bright psychology-coloured word reads
+  // 7:1+ and the white sub-label 15:1, whatever the light does to the face.
   x.clearRect(0, 0, 512, 160);
+  x.fillStyle = "rgba(6,12,20,0.94)";
+  x.beginPath();
+  x.roundRect(4, 4, 504, 152, 20);
+  x.fill();
   x.textAlign = "center";
   x.textBaseline = "middle";
-  x.fillStyle = "#ffffff";
-  x.font = "bold 62px ui-sans-serif, system-ui, sans-serif";
-  x.fillText(`${cfg.icon} ${cfg.word}`, 256, 62);
-  x.fillStyle = "rgba(255,255,255,0.88)";
-  x.font = "bold 28px ui-sans-serif, system-ui, sans-serif";
+  x.fillStyle = cfg.wordColor;
+  x.font = "bold 64px ui-sans-serif, system-ui, sans-serif";
+  x.fillText(`${cfg.icon} ${cfg.word}`, 256, 60);
+  x.fillStyle = "rgba(255,255,255,0.95)";
+  x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.fillText(cfg.sub, 256, 124);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -4785,30 +4793,29 @@ function create3DScaleGroup(preset, id) {
     metalness: 0.55,
     roughness: 0.36
   });
-  // Psychology colour language, readable at a glance (v2.7): each button
-  // keeps its meaning colour — green TARE = zero/safe, blue UNIT = change/
-  // info, amber HOLD = pause/attention — but the face is a DEEP shade of
-  // that colour, so the white bold label reads at 4–6:1 contrast. The old
-  // bright faces (white text on #10b981 / #f59e0b) were only ~1.5–2:1 and
-  // the emissive glow washed the words out. The bright colour survives as
-  // the emissive glow, so the meaning still shines.
+  // Psychology colour language, readable at a glance (v2.7, hardened in
+  // v2.7.1): each button keeps its meaning colour — green TARE = zero/safe,
+  // blue UNIT = change/info, amber HOLD = pause/attention — on a DEEP face
+  // with a low emissive glow (the bright key light washed the v2.7 faces
+  // pale). The word itself carries the bright colour on a dark plate (see
+  // createScaleButtonLabelTexture), so it reads whatever the light does.
   const emeraldBtnMat = new THREE.MeshStandardMaterial({
-    color: 0x047857,
+    color: 0x065f46,
     emissive: 0x10b981,
-    emissiveIntensity: 0.35,
-    roughness: 0.32
+    emissiveIntensity: 0.18,
+    roughness: 0.42
   });
   const amberBtnMat = new THREE.MeshStandardMaterial({
-    color: 0xb45309,
+    color: 0x92400e,
     emissive: 0xf59e0b,
-    emissiveIntensity: 0.35,
-    roughness: 0.32
+    emissiveIntensity: 0.18,
+    roughness: 0.42
   });
   const cyanBtnMat = new THREE.MeshStandardMaterial({
-    color: 0x0369a1,
+    color: 0x075985,
     emissive: 0x0284c7,
-    emissiveIntensity: 0.35,
-    roughness: 0.32
+    emissiveIntensity: 0.18,
+    roughness: 0.42
   });
 
   // 1. Adjustable Rubber Leveling Feet
@@ -4898,6 +4905,9 @@ function create3DScaleGroup(preset, id) {
     const rightGlass = new THREE.Mesh(new THREE.BoxGeometry(0.024, shieldH, shieldW), shieldMat);
     rightGlass.position.set(shieldW * 0.5, chassisTopY + shieldH * 0.5, -bodyD * 0.09);
     group.add(rightGlass);
+    // v2.7.1 — the glass must never eat a click: a vessel sitting on the pan
+    // has to stay grabbable through the shield, or it can never be dragged off.
+    for (const g of [backGlass, leftGlass, rightGlass]) g.raycast = () => {};
   }
 
   // 4. Tilted Front LCD Console & Tactile 3D Buttons — bigger console, bigger
@@ -10882,8 +10892,9 @@ function createStudioSkyDome(horizonHex = "#16324a", midHex = "#0a1826", zenithH
         vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.38, curve));
         col = mix(col, uZenithColor, smoothstep(0.32, 0.78, curve));
         // Soft warm lab-light glow hugging the horizon (complements the teal)
+        // — kept low (0.18) so it never warms the teal into dusty rose.
         float glow = exp(-pow(h * 5.0, 2.0));
-        col += uGlowColor * glow * 0.30;
+        col += uGlowColor * glow * 0.18;
         // Subtle 4K filmic dither to prevent 8-bit gradient banding
         float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
         gl_FragColor = vec4(col + dither, 1.0);
@@ -10898,13 +10909,13 @@ function createStudioSkyDome(horizonHex = "#16324a", midHex = "#0a1826", zenithH
 }
 
 function initScene() {
-  const horizonHex = "#16324a";
+  const horizonHex = "#0f3a52";
   scene = new THREE.Scene();
   scene.background = new THREE.Color(horizonHex);
   // Zero scene fog so 3D Burner OLED & Vessel badges have 0% blurriness from any distance
   scene.fog = null;
 
-  scene.add(createStudioSkyDome(horizonHex, "#0a1826", "#04060c", "#b45309"));
+  scene.add(createStudioSkyDome(horizonHex, "#0a1f30", "#04060c", "#b45309"));
 
   const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0a0e16, 1.32);
   scene.add(hemi);
@@ -10975,7 +10986,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));`);
   const dustGeo = new THREE.BufferGeometry();
   dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
   labDustMotes = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-    color: 0x9fd8e8, size: 0.045, transparent: true, opacity: 0.4,
+    color: 0x9fd8e8, size: 0.06, transparent: true, opacity: 0.5,
     blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
   }));
   labDustMotes.name = "LabDustMotes";
@@ -10986,14 +10997,14 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));`);
   glowCanvas.height = 256;
   const gc = glowCanvas.getContext("2d");
   const grad = gc.createRadialGradient(128, 128, 0, 128, 128, 128);
-  grad.addColorStop(0, "rgba(56,189,248,0.55)");
-  grad.addColorStop(0.5, "rgba(45,140,190,0.18)");
+  grad.addColorStop(0, "rgba(56,189,248,0.7)");
+  grad.addColorStop(0.5, "rgba(45,140,190,0.25)");
   grad.addColorStop(1, "rgba(45,140,190,0)");
   gc.fillStyle = grad;
   gc.fillRect(0, 0, 256, 256);
   const benchGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(22, 22),
-    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(glowCanvas), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
+    new THREE.PlaneGeometry(16, 16),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(glowCanvas), transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })
   );
   benchGlow.rotation.x = -Math.PI / 2;
   benchGlow.position.y = 0.004;
