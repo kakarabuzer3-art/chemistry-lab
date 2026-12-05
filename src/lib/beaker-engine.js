@@ -3673,7 +3673,8 @@ function syncBurnerControlRoomUI() {
       // Burner readout shows the SET heat first; the vessel's own temperature is a
       // labelled second value, never the headline.
       const setFlameC = isLit ? computeBurnerFlameTempC(burner) : BURNER_THERMAL_MODEL.ambientC;
-      nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong> · Set <strong>${formatBurnerTemp(setFlameC, burnerTempUnit, 0)}</strong> · Vessel <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}`;
+      const lowWaterTxt = vol > 0 && vol < 10 ? " · ⚠️ LOW WATER" : "";
+      nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong> · Set <strong>${formatBurnerTemp(setFlameC, burnerTempUnit, 0)}</strong> · Vessel <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}${lowWaterTxt}`;
     } else if (isInert) {
       nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · <strong>Non-Flammable Inert Gas</strong>). Switch to CH₄, H₂, C₃H₈, etc. to burn.`;
     } else {
@@ -4155,11 +4156,14 @@ function create3DGasChamberGroup(preset, id) {
   liquidPool.renderOrder = 2.0;
   group.add(liquidPool);
 
+  // v2.10.1 — NormalBlending, not Additive: an additive wash over the
+  // bright bench can never saturate — O₂ read as pale cyan-white at any
+  // opacity. A translucent coloured body reads as the gas's true colour.
   const gasGlowMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.30,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     depthWrite: false,
     side: THREE.DoubleSide
   });
@@ -4176,11 +4180,14 @@ function create3DGasChamberGroup(preset, id) {
   // as a coloured cloud, not a few white specks.
   const particleCount = 40;
   const electronGeo = new THREE.SphereGeometry(Math.max(0.016, r * 0.11), 8, 8);
+  // v2.10.1 — solid coloured beads (NormalBlending): additive dots over the
+  // bright bench washed to pale cyan/white. The material colour stays white
+  // so the per-particle instance colours show true.
   const electronMat = new THREE.MeshBasicMaterial({
     color: 0x7dd3fc,
     transparent: true,
     opacity: 0.95,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     depthWrite: false
   });
   const electronInst = new THREE.InstancedMesh(electronGeo, electronMat, particleCount);
@@ -4686,31 +4693,34 @@ let lastGcTempC = null; // previous chamber temperature, for the heating/cooling
 // Discharge (glow) colour of each lab gas, from standard discharge-tube colours.
 // Short 1–3 word names on purpose (v2.3): the old full sentences crowded the panel.
 // Elements fall back to a generic line; the 3D glow itself always uses the spec's own hex.
+// v2.10.1 — DISPLAY names: what the chamber actually shows (the teaching
+// colours), not the spectral names. O₂ shows strong blue, H₂ white, N₂
+// violet — the panel's "Gas Colour" row must agree with the 3D view.
 const GAS_CHAMBER_GLOW_COLOUR_NAMES = {
-  "gas:nitrogen": "Violet-blue",
-  "gas:oxygen": "Pale blue-violet",
-  "gas:hydrogen": "Blue-violet",
-  "gas:helium": "Pink-orange",
-  "gas:neon": "Red-orange",
-  "gas:argon": "Violet",
+  "gas:nitrogen": "Violet",
+  "gas:oxygen": "Blue",
+  "gas:hydrogen": "White",
+  "gas:helium": "Orange",
+  "gas:neon": "Red",
+  "gas:argon": "Indigo",
   "gas:krypton": "Lavender-white",
   "gas:xenon": "Blue",
-  "gas:co2": "Pale blue-white",
-  "gas:carbon-dioxide": "Pale blue-white",
-  "gas:co": "Pale blue",
-  "gas:carbon-monoxide": "Pale blue",
-  "gas:methane": "Pale blue",
-  "gas:propane": "Blue",
-  "gas:butane": "Blue",
-  "gas:acetylene": "Blue-white",
-  "gas:oxyacetylene": "Blue-white",
-  "gas:ammonia": "Pale violet",
-  "gas:nitrous": "Blue",
-  "gas:nitrous-oxide": "Blue",
+  "gas:co2": "Grey",
+  "gas:carbon-dioxide": "Grey",
+  "gas:co": "Grey",
+  "gas:carbon-monoxide": "Grey",
+  "gas:methane": "Amber",
+  "gas:propane": "Purple",
+  "gas:butane": "Pink",
+  "gas:acetylene": "Orange",
+  "gas:oxyacetylene": "Teal",
+  "gas:ammonia": "Green",
+  "gas:nitrous": "Pink",
+  "gas:nitrous-oxide": "Pink",
   "gas:cyanogen": "Violet",
-  "gas:chlorine": "Pale green",
-  "gas:water": "Pale blue",
-  "gas:hcl": "Colourless"
+  "gas:chlorine": "Green",
+  "gas:water": "Cyan",
+  "gas:hcl": "Lime"
 };
 
 function getGasChamberGlowColourName(spec) {
@@ -11666,6 +11676,18 @@ function renderLoop() {
         // Known gas reactions fire when their temperature/spark condition is met.
         if (isGasChamber) checkGasMixtureReactions(vessel);
       }
+      // ── v2.10.1 — empty glass on a lit burner cracks: warn once while it
+      // is still cool enough to save (real lab safety — never heat empty
+      // glassware). The dry-boiling warning below covers the low-water case.
+      if (!isGasChamber && !hasLiquid && vessel.mountedOnBurnerId) {
+        const b = activeApparatusMap.get(vessel.mountedOnBurnerId);
+        if (b?.burnerState?.lit && curT > 150 && !vessel.emptyHotWarned) {
+          vessel.emptyHotWarned = true;
+          showToast(`⚠️ ${getApparatusDisplayName(vessel)} is EMPTY on a lit burner — it will crack! Add liquid or turn the burner off.`, 5000);
+        } else if (!b?.burnerState?.lit || curT < 100) {
+          vessel.emptyHotWarned = false;
+        }
+      }
       // ── v2.8 Boiling (real water): at the boiling point, extra heat
       // vaporises liquid instead of raising temperature — and the level
       // REALLY falls. This block has its OWN gate on purpose: the old
@@ -11687,6 +11709,15 @@ function renderLoop() {
         if (!vessel.boilingNotified) {
           vessel.boilingNotified = true;
           showToast(`💨 ${getApparatusDisplayName(vessel)} is boiling — steam is rising and the water level is falling.`);
+        }
+        // v2.10.1 — dry warning: once the liquid is nearly gone the glass
+        // keeps heating toward the flame and WILL crack past 505 °C. Warn
+        // once, while there is still time to turn the burner off.
+        if (vessel.liquid.volumeMl < 10 && !vessel.dryWarned) {
+          vessel.dryWarned = true;
+          showToast(`⚠️ ${getApparatusDisplayName(vessel)} is almost dry — turn the burner OFF or the glass will crack!`, 5000);
+        } else if (vessel.liquid.volumeMl > 25) {
+          vessel.dryWarned = false;
         }
       }
     } else if (vessel.wasBurnerHeated) {
