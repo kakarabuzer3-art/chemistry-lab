@@ -2311,10 +2311,10 @@ function playGlassShatterSound() {
 // ── Spawn borosilicate glass shard meshes on the bench (v2.11: they live
 // 10 s, fade during seconds 8→10, then vanish — see updateGlassShards) ──
 const MAX_ACTIVE_SHARDS = 36;
-function spawnGlassShards(position, capacityMl) {
+function spawnGlassShards(position, capacityMl, innerRadius = 0) {
   if (!scene) return;
   const count = Math.min(20, 10 + Math.floor(capacityMl / 400));
-  const shardColor = 0xd0eaf5; // Pale borosilicate blue-clear
+  const shardColor = 0xeaf7ff; // v2.11.1 — brighter ice-white so shards read against the dark bench (was pale 0xd0eaf5)
   while (activeShards.length + count > MAX_ACTIVE_SHARDS && activeShards.length > 0) {
     const oldest = activeShards.shift();
     scene.remove(oldest);
@@ -2322,12 +2322,14 @@ function spawnGlassShards(position, capacityMl) {
     oldest.material?.dispose();
   }
   for (let i = 0; i < count; i++) {
-    const size = 0.015 + Math.random() * 0.065;
+    const size = 0.03 + Math.random() * 0.09; // v2.11.1 — was 0.015–0.08: shards were too small to see
     const geo  = Math.random() > 0.5
       ? new THREE.TetrahedronGeometry(size, 0)
       : new THREE.OctahedronGeometry(size, 0);
     const mat = new THREE.MeshStandardMaterial({
       color: shardColor,
+      emissive: 0x7cc0ee, // v2.11.1 — faint glow so shards stay visible even in shadow
+      emissiveIntensity: 0.3,
       roughness: 0.08,
       metalness: 0.05,
       transparent: true,
@@ -2335,9 +2337,13 @@ function spawnGlassShards(position, capacityMl) {
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    // Scatter within a ~0.4 world-unit radius of vessel centre, flat on bench
+    // v2.11.1 — scatter in a RING outside the burner footprint when the
+    // vessel shattered on a burner (burner radius ≈1.08 world units hid
+    // every shard under the solid tower). Off-burner keeps the old scatter.
     const angle  = Math.random() * Math.PI * 2;
-    const radius = 0.04 + Math.random() * 0.40;
+    const radius = innerRadius > 0
+      ? innerRadius + 0.05 + Math.random() * 0.6
+      : 0.04 + Math.random() * 0.40;
     mesh.position.set(
       position.x + Math.cos(angle) * radius,
       0.006 + Math.random() * 0.012, // v2.11 — resting 6 mm up: 1 mm z-fought at distance
@@ -2410,7 +2416,12 @@ function shatterVessel(item, reason = "overheat") {
   const capMl   = item.capacityMl || 250;
 
   playGlassShatterSound();
-  spawnGlassShards(pos, capMl);
+  // v2.11.1 — shards scatter in a ring outside the burner footprint when
+  // the vessel shattered on a burner (radiusWorld ≈ 1.08); off-burner the
+  // old centred scatter is kept (innerRadius 0).
+  const mountedBurner = item.mountedOnBurnerId ? activeApparatusMap.get(item.mountedOnBurnerId) : null;
+  spawnGlassShards(pos, capMl, mountedBurner?.radiusWorld ?? 0);
+  item.recycleReason = "shattered"; // v2.11.1 — bin label tells the truth (was hardcoded "Deleted")
   removeToRecycleBin(item.id, { skipAutoFrame: true }); // keep user's current camera/zoom uninterrupted
 
   let msg;
@@ -2421,7 +2432,8 @@ function shatterVessel(item, reason = "overheat") {
   } else {
     msg = `💥 ${name} SHATTERED — sudden temperature shock! (ΔT > ${tLim?.shockDeltaC ?? 160}°C)`;
   }
-  showToast(msg, 4200);
+  showToast(msg, 6000); // v2.11.1 — was 4200 ms; survives between screenshots
+  lastBurnerReadoutHtml = ""; // v2.11.1 — force the readout rewrite (change guard can never skip it)
   syncBurnerControlRoomUI();
 }
 
@@ -3764,7 +3776,7 @@ function syncBurnerControlRoomUI() {
       // v2.11 — the burst limit is written on the readout itself, so the
       // user sees "Breaks at 505 °C" BEFORE the glass gets there.
       const tLimMounted = GLASS_THERMAL_LIMITS[mounted.type];
-      const breaksTxt = tLimMounted ? ` · Breaks at ${tLimMounted.burstC}°C` : "";
+      const breaksTxt = tLimMounted ? ` · Breaks at ${tLimMounted.burstC} °C` : ""; // v2.11.1 — space before °C (was "505°C")
       nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong> · Set <strong>${formatBurnerTemp(setFlameC, burnerTempUnit, 0)}</strong> · Vessel <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}${lowWaterTxt}${breaksTxt}`;
     } else if (isInert) {
       nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · <strong>Non-Flammable Inert Gas</strong>). Switch to CH₄, H₂, C₃H₈, etc. to burn.`;
@@ -4087,7 +4099,7 @@ function syncVesselThermalBadge(item, forceRedraw = false) {
 
   const nowMs = performance.now();
   const metaChanged = metaSig !== refs.lastMetaSig;
-  if (!forceRedraw && !metaChanged && refs.lastRedrawMs > 0 && (nowMs - refs.lastRedrawMs < 420 || nowMs - lastLiveTexUploadMs < 60)) {
+  if (!forceRedraw && !metaChanged && refs.lastRedrawMs > 0 && (nowMs - refs.lastRedrawMs < 200 || nowMs - lastLiveTexUploadMs < 60)) { // v2.11.1 — badge pacing 420 → 200 ms (single constant; throttle logic untouched)
     return;
   }
 
@@ -4544,7 +4556,10 @@ function syncBoilingVisuals(vessel, simDt) {
   const rate = vessel.boilRateGPerSec || 0;
   const hasDepth = info.surfaceY - info.bottomY > 0.05;
   // ── Steam: spawn rate ∝ real boil rate (≈100 puffs per gram boiled) ──
-  fx.spawnAcc += rate * dt * 100;
+  // v2.11.1 — spawn FLOOR of 0.6 g/s while boiling: at 1× the real rate
+  // (~0.17 g/s) spawned only ~18 puffs/s, so ~35 of 96 slots were alive
+  // and the plume read as faint wisps. Floor gives ~60/s → all slots alive.
+  fx.spawnAcc += Math.max(rate, 0.6) * dt * 100;
   const pos = fx.steam.geometry.attributes.position;
   const siz = fx.steam.geometry.attributes.aSize;
   const alp = fx.steam.geometry.attributes.aAlpha;
@@ -4558,11 +4573,11 @@ function syncBoilingVisuals(vessel, simDt) {
         p.x = Math.cos(a) * r;
         p.z = Math.sin(a) * r;
         p.y = info.surfaceY + 0.02;
-        p.vy = 0.55 + Math.random() * 0.3;
+        p.vy = 0.4 + Math.random() * 0.2; // v2.11.1 — was 0.55–0.85: slower rise, longer life, plume above the mouth
         p.drift = (Math.random() - 0.5) * 0.12;
-        p.life = 1.6 + Math.random() * 0.9;
+        p.life = 2.5 + Math.random() * 1.5; // v2.11.1 — was 1.6–2.5 s
         p.age = 0;
-        p.size = 0.10 + Math.random() * 0.06;
+        p.size = 0.20 + Math.random() * 0.10; // v2.11.1 — was 0.10–0.16: puffs were tiny
       } else {
         alp.setX(i, 0);
         continue;
@@ -4574,7 +4589,7 @@ function syncBoilingVisuals(vessel, simDt) {
     const t = Math.min(1, p.age / p.life);
     pos.setXYZ(i, p.x, p.y, p.z);
     siz.setX(i, p.size * (1 + t * 2.2));
-    alp.setX(i, 0.75 * (1 - t) * Math.min(1, p.age / 0.25)); // v2.11 — was 0.55
+    alp.setX(i, 0.9 * (1 - t) * Math.min(1, p.age / 0.25)); // v2.11.1 — peak alpha 0.9 (was 0.75, v2.11 was 0.55)
   }
   pos.needsUpdate = true;
   siz.needsUpdate = true;
@@ -8545,7 +8560,7 @@ function renderRecycleList() {
       <div class="recycle-item-top">
         <strong>${getApparatusDisplayName(it)} · ${it.id}</strong>
       </div>
-      <small>Deleted from 3D bench</small>
+      <small>${it.recycleReason === "shattered" ? "Shattered — glass broken" : "Deleted from 3D bench"}</small>
       <div class="recycle-item-actions">
         <button class="restore-button" data-action="restore" type="button">Restore</button>
         <button class="delete-forever-button" data-action="delete" type="button">Delete</button>
@@ -10997,6 +11012,8 @@ function bindEventListeners() {
       if (selectedApparatusId && selectedApparatusId !== "dropper" && selectedApparatusId !== "thermometer") {
         evt.preventDefault();
         const idToRemove = selectedApparatusId;
+        const itemToRemove = activeApparatusMap.get(idToRemove);
+        if (itemToRemove) itemToRemove.recycleReason = "deleted"; // v2.11.1 — bin label tells the truth
         removeToRecycleBin(idToRemove);
         showToast("Apparatus sent to Recycle Bin");
         return;
@@ -11343,8 +11360,11 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
 // 0.006/0.070/0.133) from r=26 to r=115, so the 240×240 plane has no hard
 // straight edge at ±120 when zoomed out. The grid already faded by r=26;
 // the base colour never did, which left the visible seam.
+// v2.11.1 — fade target darkened to vec3(0.002, 0.022, 0.036): the bench
+// is LIT (irradiance ~2.7–3.7×) while the dome is UNLIT, so the linear
+// horizon colour rendered ~3× too bright and the edge stayed visible.
 float bEdge = smoothstep(26.0, 115.0, bDist);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006, 0.070, 0.133), bEdge);`);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.002, 0.022, 0.036), bEdge);`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
   benchMesh.rotation.x = -Math.PI / 2;
