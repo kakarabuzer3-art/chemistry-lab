@@ -97,7 +97,7 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
 }
 
 .scene.is-pipette, .scene.is-pipette canvas {
-  cursor: none; /* 3D Pipette follows cursor directly in the 3D scene */
+  cursor: crosshair; /* v2.11.1 — was "none": the 3D pipette follows the pointer, but it is a thin glass tube lying on the bench plane, so the user could not see where they were pointing; the system pointer must stay visible (crosshair = precise, lab-appropriate) while the 3D pipette follows as a visual */
 }
 
 .scene-loading {
