@@ -2108,7 +2108,7 @@ function initGlassBreakAudio() {
     const a = new window.Audio("/sounds/glass-break.mp3");
     a.preload = "auto";
     a.volume = 0.9;
-    a.addEventListener("error", () => { glassBreakAudioFailed = true; glassBreakAudio = null; });
+    a.addEventListener("error", () => { console.info("[lab-sound] glass-break.mp3 failed to load"); glassBreakAudioFailed = true; glassBreakAudio = null; });
     glassBreakAudio = a;
   } catch { glassBreakAudioFailed = true; }
 }
@@ -2247,9 +2247,11 @@ function playGlassShatterSound() {
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch(() => playGlassShatterSoundProcedural());
       }
+      console.info("[lab-sound] glass-break.mp3 playing");
       return;
     } catch { /* fall through to the procedural fallback below */ }
   }
+  console.info("[lab-sound] glass-break.mp3 unavailable — procedural fallback");
   playGlassShatterSoundProcedural();
 }
 
@@ -2404,13 +2406,24 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
         : (severity === "violent" ? 0.35 + Math.random() * 0.35 : 0.7 + Math.random() * 0.5);
       const phiStart = Math.random() * Math.PI * 2;
       geo = new THREE.LatheGeometry(bandPts, 8, phiStart, phiLength);
-      const { glassMat } = createBorosilicateGlassMaterials(maxProfileR);
-      // True vessel glass is nearly transparent (opacity 0.24) and was invisible
-      // as shards — brighten to ~0.5 and keep the faint emissive for shadow readability.
-      glassMat.opacity = 0.5 + Math.random() * 0.1;
-      glassMat.emissive = new THREE.Color(0x7cc0ee);
-      glassMat.emissiveIntensity = 0.3;
-      mat = glassMat;
+      // v2.12.1 — dedicated shard material, NO Fresnel shader: the vessel glass
+      // shader overwrote gl_FragColor.a by viewing angle, so flat shards were
+      // ~0.13 alpha face-on (nearly invisible) and the 8→10 s fade was a no-op.
+      // Plain MeshPhysicalMaterial keeps the opacity we set, so the fade works.
+      mat = new THREE.MeshPhysicalMaterial({
+        color: 0xdff8f5,
+        roughness: 0.05,
+        metalness: 0,
+        transparent: true,
+        opacity: 0.65 + Math.random() * 0.10,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        side: THREE.DoubleSide,
+        emissive: 0x7cc0ee,
+        emissiveIntensity: 0.35,
+        envMapIntensity: 1.5,
+        depthWrite: false,
+      });
       part = band.part;
     } else {
       // Legacy fallback (gas chamber has no lathe profile): random glass polyhedra.
@@ -2435,7 +2448,7 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
     // every shard under the solid tower). Off-burner keeps the old scatter.
     const angle  = Math.random() * Math.PI * 2;
     const radius = innerRadius > 0
-      ? innerRadius + 0.05 + Math.random() * 0.6
+      ? innerRadius + 0.10 + Math.random() * 0.75
       : 0.04 + Math.random() * 0.40;
     mesh.position.set(
       position.x + Math.cos(angle) * radius,
@@ -2445,9 +2458,9 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
     if (useLatheSlices) {
       // Lathe slices stand vertical — lay them flat on the bench like real broken pieces.
       mesh.rotation.set(
-        -Math.PI / 2 + (Math.random() - 0.5) * 0.3,
+        -Math.PI / 2 + (Math.random() - 0.5) * 0.6,
         Math.random() * Math.PI * 2,
-        (Math.random() - 0.5) * 0.3
+        (Math.random() - 0.5) * 0.6
       );
     } else {
       mesh.rotation.set(
@@ -6130,12 +6143,13 @@ function getActiveTransferAmount(availableInContainer, isAspirate = true) {
 }
 
 function flushPipette() {
-  if (pipetteVolumeMl <= 0) return;
+  if (pipetteVolumeMl <= 0) { showToast("Pipette is already empty", 2000); return; }
   pipetteVolumeMl = 0;
   pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
   lastAspiratedFromId = null;
   updatePipetteLiquidVisuals();
   updateUI();
+  showToast("🧪 Pipette flushed — empty", 2500);
 }
 
 // Animate a falling liquid droplet into container
