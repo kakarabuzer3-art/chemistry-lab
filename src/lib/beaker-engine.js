@@ -8286,9 +8286,12 @@ let lastThermoGlowClass = "";
 function syncPhaseTargetLabel() {
   const el = $("#phase-target-label");
   if (!el) return;
-  const t = (thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null)
+  // v2.14.1 — mirror the retargeted chain: scene-selected vessel first.
+  const selectedTarget = selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null;
+  const selectedVessel = selectedTarget && !selectedTarget.deleted && selectedTarget.type !== "burner" && selectedTarget.type !== "thermometer" && selectedTarget.type !== "dropper" ? selectedTarget : null;
+  const t = selectedVessel
+    || (thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null)
     || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null)
-    || (selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null)
     || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
   el.textContent = t && t.type !== "burner" ? `${getApparatusDisplayName(t)} (${t.id})` : "— (no vessel)";
 }
@@ -8550,8 +8553,14 @@ let isManualTempSet = false;
 
 function adjustApparatusTemperature(item, deltaC) {
   const safeTarget = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
-  const candidate = item || safeTarget || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null) || (selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null) || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
+  // v2.14.1 — the scene-selected vessel wins over the probe vessel: the
+  // thermometer controls heat the vessel the user is looking at (green
+  // ring), with the probe vessel only as fallback.
+  const selectedTarget = selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null;
+  const selectedVessel = selectedTarget && !selectedTarget.deleted && selectedTarget.type !== "burner" && selectedTarget.type !== "thermometer" && selectedTarget.type !== "dropper" ? selectedTarget : null;
+  const candidate = item || selectedVessel || safeTarget || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null) || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
   const target = candidate && candidate.type !== "burner" ? candidate : null;
+  if (target && target !== thermometerTargetApparatus) thermometerTargetApparatus = target;
 
   if (target) {
     const isGasTarget = target.type === "gaschamber" && target.gasState;
@@ -8568,7 +8577,7 @@ function adjustApparatusTemperature(item, deltaC) {
     isManualTempSet = true;
     syncVesselThermalBadge(target, true);
     if (isGasTarget) syncGasChamberControlRoomUI(true);
-    showToast(`${target.preset.label} temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
+    showToast(`${target.preset.label} (${target.id}) temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual adjust
     const tLimAdj = GLASS_THERMAL_LIMITS[target.type];
     if (tLimAdj) {
@@ -8589,8 +8598,13 @@ function adjustApparatusTemperature(item, deltaC) {
 
 function setApparatusTemperature(item, targetTempC) {
   const safeTarget = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
-  const candidate = item || safeTarget || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null) || (selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null) || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
+  // v2.14.1 — same retarget as adjustApparatusTemperature: the
+  // scene-selected vessel wins over the probe vessel.
+  const selectedTarget = selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null;
+  const selectedVessel = selectedTarget && !selectedTarget.deleted && selectedTarget.type !== "burner" && selectedTarget.type !== "thermometer" && selectedTarget.type !== "dropper" ? selectedTarget : null;
+  const candidate = item || selectedVessel || safeTarget || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null) || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
   const target = candidate && candidate.type !== "burner" ? candidate : null;
+  if (target && target !== thermometerTargetApparatus) thermometerTargetApparatus = target;
   const next = Math.max(-273.15, Math.min(3650, targetTempC));
 
   if (target) {
@@ -8607,8 +8621,8 @@ function setApparatusTemperature(item, targetTempC) {
     syncVesselThermalBadge(target, true);
     if (isGasTarget) syncGasChamberControlRoomUI(true);
     // v2.13.1 — name the vessel id: the set-temp toast must say WHICH
-    // vessel is being heated (the phase select heats the probe vessel, not
-    // the scene-selected one — see syncPhaseTargetLabel).
+    // vessel is being heated (the phase select heats the scene-selected
+    // vessel — see syncPhaseTargetLabel).
     showToast(`${target.preset.label} (${target.id}) set to ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual set
     const tLimSet = GLASS_THERMAL_LIMITS[target.type];
@@ -11380,7 +11394,7 @@ function bindEventListeners() {
     else targetMod = "mod_d";
 
     setSensorModule(targetMod, false);
-    setApparatusTemperature(thermometerTargetApparatus, targetTemp);
+    setApparatusTemperature(null, targetTemp);
   });
 
   // Modular Probe Switcher Tab Buttons in Floating HUD
@@ -11390,20 +11404,20 @@ function bindEventListeners() {
   on($("#mod-tab-d"), "click", () => setSensorModule("mod_d"));
 
   // Thermometer HUD Thermal Action Buttons
-  on($("#thermal-cool-large-btn"), "click", () => adjustApparatusTemperature(thermometerTargetApparatus, -50));
-  on($("#thermal-cool-btn"), "click", () => adjustApparatusTemperature(thermometerTargetApparatus, -5));
-  on($("#thermal-heat-btn"), "click", () => adjustApparatusTemperature(thermometerTargetApparatus, 5));
-  on($("#thermal-heat-large-btn"), "click", () => adjustApparatusTemperature(thermometerTargetApparatus, 50));
+  on($("#thermal-cool-large-btn"), "click", () => adjustApparatusTemperature(null, -50));
+  on($("#thermal-cool-btn"), "click", () => adjustApparatusTemperature(null, -5));
+  on($("#thermal-heat-btn"), "click", () => adjustApparatusTemperature(null, 5));
+  on($("#thermal-heat-large-btn"), "click", () => adjustApparatusTemperature(null, 50));
   on($("#thermal-reset-btn"), "click", () => {
     isManualTempSet = false;
     setSensorModule("mod_b", false);
-    setApparatusTemperature(thermometerTargetApparatus, 21.5);
+    setApparatusTemperature(null, 21.5);
     const phaseSelect = $("#element-phase-select");
     if (phaseSelect) phaseSelect.value = "21.5";
     showToast("Reset to Standard Laboratory Ambient (21.5 °C / 70.7 °F SATP)");
   });
-  on($("#thermal-boil-btn"), "click", () => setApparatusTemperature(thermometerTargetApparatus, 100));
-  on($("#thermal-ice-btn"), "click", () => setApparatusTemperature(thermometerTargetApparatus, 0));
+  on($("#thermal-boil-btn"), "click", () => setApparatusTemperature(null, 100));
+  on($("#thermal-ice-btn"), "click", () => setApparatusTemperature(null, 0));
   on($("#thermometer-exit-btn"), "click", () => toggleThermometerTool(false));
 
   // Thermometer Studio & Navigation Handlers
@@ -11452,7 +11466,7 @@ function bindEventListeners() {
   on($("#telemetry-btn-sw2"), "click", () => {
     isManualTempSet = false;
     setSensorModule("mod_b", false);
-    setApparatusTemperature(thermometerTargetApparatus, 21.5);
+    setApparatusTemperature(null, 21.5);
     const phaseSelect = $("#element-phase-select");
     if (phaseSelect) phaseSelect.value = "21.5";
     showToast("Reset to Standard Ambient SATP (21.5 °C)");
@@ -11466,7 +11480,7 @@ function bindEventListeners() {
 
   on($("#telemetry-btn-sw4"), "click", () => {
     const targetTemp = Math.abs(displayTempC - 100) < 5 ? 0 : 100;
-    setApparatusTemperature(thermometerTargetApparatus, targetTemp);
+    setApparatusTemperature(null, targetTemp);
   });
 
   // Legacy tab compatibility triggers
