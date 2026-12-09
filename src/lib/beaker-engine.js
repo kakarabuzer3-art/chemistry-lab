@@ -2593,7 +2593,15 @@ function updateGlassShards() {
 
 // ── Shatter a vessel: sound + shards + remove from scene ──
 function shatterVessel(item, reason = "overheat", tempAtBurst = null) {
-  if (!item || item.deleted || item.shattered) return;
+  if (!item || item.deleted || item.shattered) {
+    // v2.14.3 — a blocked shatter must NEVER be silent. The v2.14.1 live
+    // failure (break sound heard, nothing shattered) can only exit here,
+    // so log it and toast it: the next console-backed live run settles
+    // whether the guard was already set.
+    console.warn(`[lab-shatter] blocked: id=${item?.id ?? "none"} deleted=${!!item?.deleted} shattered=${!!item?.shattered} reason=${reason}`);
+    if (item?.id) showToast(`⚠️ ${getApparatusDisplayName(item)} (${item.id}) already broken — check the Recycle Bin`);
+    return;
+  }
   item.shattered = true;
 
   const name    = getApparatusDisplayName(item);
@@ -8268,22 +8276,15 @@ let lastThermoHudMs = 0;
 let lastThermoTickKey = "";
 let lastThermoGlowClass = "";
 
-// v2.13.1 — phase-select target label: the element-phase select heats the
-// PROBE vessel (thermometerTargetApparatus), NOT the scene-selected vessel,
-// so say so next to the select. The v2.12.2 retest shattered B001 while
-// B002 was selected and nothing in the UI named the real target. The label
-// mirrors setApparatusTemperature's candidate chain, so it always shows the
-// vessel the select will actually heat.
+// v2.14.3 — phase-select target label: the element-phase select heats the
+// EXPLICIT manual target (the last vessel the user clicked in the scene),
+// resolved by resolveTempTarget — the same resolution the set/adjust
+// functions use, so the label always shows the vessel the select will
+// actually heat.
 function syncPhaseTargetLabel() {
   const el = $("#phase-target-label");
   if (!el) return;
-  // v2.14.1 — mirror the retargeted chain: scene-selected vessel first.
-  const selectedTarget = selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null;
-  const selectedVessel = selectedTarget && !selectedTarget.deleted && selectedTarget.type !== "burner" && selectedTarget.type !== "thermometer" && selectedTarget.type !== "dropper" ? selectedTarget : null;
-  const t = selectedVessel
-    || (thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null)
-    || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null)
-    || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
+  const t = resolveTempTarget(null);
   el.textContent = t && t.type !== "burner" ? `${getApparatusDisplayName(t)} (${t.id})` : "— (no vessel)";
 }
 function updateThermometerHud(force = false) {
@@ -8542,15 +8543,31 @@ function updateThermometerHud(force = false) {
 
 let isManualTempSet = false;
 
+// v2.14.3 — explicit manual temperature target, resolved ONCE per call
+// from stored state, never re-derived from volatile selection or pointer
+// hover. The last vessel the user explicitly selected in the scene
+// (lastSelectedApparatusId — written only by selectApparatus's vessel
+// branch, i.e. scene clicks and add-to-bench selections, never by
+// thermometer/dropper selection, hover, or studio navigation) wins over
+// the probe vessel. A "thermometer"/"dropper" selection can therefore
+// never silently fall through to B001 while a vessel was explicitly
+// chosen. Used by setApparatusTemperature, adjustApparatusTemperature
+// and syncPhaseTargetLabel — one resolution, one truth.
+function resolveTempTarget(explicitItem) {
+  if (explicitItem && !explicitItem.deleted && explicitItem.type !== "burner") return explicitItem;
+  const manual = lastSelectedApparatusId ? activeApparatusMap.get(lastSelectedApparatusId) : null;
+  if (manual && !manual.deleted && manual.type !== "burner" && manual.type !== "thermometer" && manual.type !== "dropper") return manual;
+  const probe = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
+  if (probe && probe.type !== "burner") return probe;
+  const mounted = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
+  if (mounted && !mounted.deleted && mounted.type !== "burner") return mounted;
+  const first = getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
+  return first || null;
+}
+
 function adjustApparatusTemperature(item, deltaC) {
-  const safeTarget = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
-  // v2.14.1 — the scene-selected vessel wins over the probe vessel: the
-  // thermometer controls heat the vessel the user is looking at (green
-  // ring), with the probe vessel only as fallback.
-  const selectedTarget = selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null;
-  const selectedVessel = selectedTarget && !selectedTarget.deleted && selectedTarget.type !== "burner" && selectedTarget.type !== "thermometer" && selectedTarget.type !== "dropper" ? selectedTarget : null;
-  const candidate = item || selectedVessel || safeTarget || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null) || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
-  const target = candidate && candidate.type !== "burner" ? candidate : null;
+  // v2.14.3 — resolve once from the explicit manual target (see resolveTempTarget).
+  const target = resolveTempTarget(item);
   if (target && target !== thermometerTargetApparatus) thermometerTargetApparatus = target;
 
   if (target) {
@@ -8571,6 +8588,7 @@ function adjustApparatusTemperature(item, deltaC) {
     showToast(`${target.preset.label} (${target.id}) temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual adjust
     const tLimAdj = GLASS_THERMAL_LIMITS[target.type];
+    console.info(`[lab-adjust-temp] target=${target.id} (${target.type}) next=${next} burst=${tLimAdj?.burstC ?? "n/a"} outcome=${tLimAdj && next >= tLimAdj.burstC ? "shatter-overheat" : tLimAdj && next < tLimAdj.minC - 5 ? "shatter-cryo" : "ok"}`);
     if (tLimAdj) {
       if (next >= tLimAdj.burstC) shatterVessel(target, "overheat", next);
       else if (next < tLimAdj.minC - 5) shatterVessel(target, "cryo", next);
@@ -8580,6 +8598,7 @@ function adjustApparatusTemperature(item, deltaC) {
     currentMeasuredTempC = next;
     isManualTempSet = true;
     showToast(`Probe temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
+    console.info(`[lab-adjust-temp] target=none next=${next} outcome=probe-only`);
   }
 
   autoSwitchModuleForTemp(currentMeasuredTempC);
@@ -8588,13 +8607,8 @@ function adjustApparatusTemperature(item, deltaC) {
 }
 
 function setApparatusTemperature(item, targetTempC) {
-  const safeTarget = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
-  // v2.14.1 — same retarget as adjustApparatusTemperature: the
-  // scene-selected vessel wins over the probe vessel.
-  const selectedTarget = selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null;
-  const selectedVessel = selectedTarget && !selectedTarget.deleted && selectedTarget.type !== "burner" && selectedTarget.type !== "thermometer" && selectedTarget.type !== "dropper" ? selectedTarget : null;
-  const candidate = item || selectedVessel || safeTarget || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null) || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
-  const target = candidate && candidate.type !== "burner" ? candidate : null;
+  // v2.14.3 — resolve once from the explicit manual target (see resolveTempTarget).
+  const target = resolveTempTarget(item);
   if (target && target !== thermometerTargetApparatus) thermometerTargetApparatus = target;
   const next = Math.max(-273.15, Math.min(3650, targetTempC));
 
@@ -8612,11 +8626,12 @@ function setApparatusTemperature(item, targetTempC) {
     syncVesselThermalBadge(target, true);
     if (isGasTarget) syncGasChamberControlRoomUI(true);
     // v2.13.1 — name the vessel id: the set-temp toast must say WHICH
-    // vessel is being heated (the phase select heats the scene-selected
-    // vessel — see syncPhaseTargetLabel).
+    // vessel is being heated (the phase select heats the explicit manual
+    // target — see resolveTempTarget).
     showToast(`${target.preset.label} (${target.id}) set to ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual set
     const tLimSet = GLASS_THERMAL_LIMITS[target.type];
+    console.info(`[lab-set-temp] target=${target.id} (${target.type}) next=${next} burst=${tLimSet?.burstC ?? "n/a"} outcome=${tLimSet && next >= tLimSet.burstC ? "shatter-overheat" : tLimSet && next < tLimSet.minC - 5 ? "shatter-cryo" : "ok"}`);
     if (tLimSet) {
       if (next >= tLimSet.burstC) shatterVessel(target, "overheat", next);
       else if (next < tLimSet.minC - 5) shatterVessel(target, "cryo", next);
@@ -8625,6 +8640,7 @@ function setApparatusTemperature(item, targetTempC) {
     currentMeasuredTempC = next;
     isManualTempSet = true;
     showToast(`Probe set to: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
+    console.info(`[lab-set-temp] target=none next=${next} outcome=probe-only`);
   }
 
   autoSwitchModuleForTemp(currentMeasuredTempC);
@@ -10206,8 +10222,10 @@ function updatePointerInteractions(evt) {
     const hit = findApparatusUnderPointer(evt);
     if (hit) {
       const targetItem = hit.record;
-      thermometerTargetApparatus = targetItem;
-      isManualTempSet = false;
+      // v2.14.3 — hover must NOT re-point the temperature target: the
+      // probe vessel follows the pointer no more. The dip below is visual
+      // + measurement only (currentMeasuredTempC); the heated vessel is
+      // the explicit manual target (see resolveTempTarget).
       const dipY = getMountedThermometerY(targetItem);
 
       thermometer3DGroup.position.set(targetItem.position.x, dipY, targetItem.position.z);
@@ -10239,7 +10257,10 @@ function updatePointerInteractions(evt) {
           ring.visible = thermometerTargetApparatus.id === selectedApparatusId;
           ring.material.color.setHex(COLOR_MINT);
         }
-        thermometerTargetApparatus = null;
+        // v2.14.3 — do NOT clear the probe vessel on hover-off: the
+        // thermal loop's probeTarget follows thermometerTargetApparatus,
+        // and clearing it here would drop the display back to a cold
+        // mounted vessel after every manual set.
       }
 
       // Smooth cool-down toward ambient environment handled continuously in renderLoop
@@ -11368,6 +11389,10 @@ function bindEventListeners() {
 
     setSensorModule(targetMod, false);
     setApparatusTemperature(null, targetTemp);
+    // v2.14.3 — reset to "custom" so re-selecting the same element fires
+    // change again: a <select> that silently does nothing on re-select
+    // is a trap when the same temperature is legitimately set twice.
+    evt.target.value = "custom";
   });
 
   // Modular Probe Switcher Tab Buttons in Floating HUD
@@ -12591,7 +12616,7 @@ function renderLoop() {
 
   // Real-time Thermometer Probe Thermal Exchange (Heats dynamically on active Burner, cools with environment when removed/off)
   const mountedProbeObj = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
-  const probeTarget = (isThermometerHeld ? thermometerTargetApparatus : null) || mountedProbeObj;
+  const probeTarget = thermometerTargetApparatus || mountedProbeObj; // v2.14.3 — the display follows the heated (manual-target) vessel, not a cold mounted one
 
   if (probeTarget?.type === "burner") {
     isManualTempSet = false;
