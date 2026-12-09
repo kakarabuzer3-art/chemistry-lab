@@ -97,7 +97,7 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
 }
 
 .scene.is-pipette, .scene.is-pipette canvas {
-  cursor: crosshair; /* v2.11.1 — was "none": the 3D pipette follows the pointer, but it is a thin glass tube lying on the bench plane, so the user could not see where they were pointing; the system pointer must stay visible (crosshair = precise, lab-appropriate) while the 3D pipette follows as a visual */
+  cursor: default; /* v2.12 — per Abuzer: real arrow pointer again (v2.11 "none" → v2.11.1 "crosshair" → v2.12 "default"); the 3D pipette still follows the pointer as the visual */
 }
 
 .scene-loading {
@@ -195,244 +195,6 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   box-shadow: 0 5px 16px #0284c755;
 }
 
-/* Floating Pipette HUD Badge (Mathematically centered in open space clear of Right Control Room) */
-.pipette-floating-hud {
-  z-index: 30;
-  position: absolute;
-  top: 18px;
-  left: 22px;
-  right: 420px;
-  width: fit-content;
-  margin-inline: auto;
-  transform: none;
-  max-width: calc(100vw - 442px);
-  background: #091316;
-  border: 1px solid #38bdf855;
-  border-radius: 12px;
-  padding: 6px 10px 6px 12px;
-  box-shadow: 0 10px 32px #00000088, 0 0 20px #38bdf822;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 10px;
-  animation: hudSlideDown .2s ease-out;
-}
-
-@keyframes hudSlideDown {
-  0% { opacity: 0; transform: translateY(-10px); }
-  100% { opacity: 1; transform: translateY(0); }
-}
-
-.pipette-hud-indicator {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pipette-color-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #38bdf8;
-  border: 1.5px solid #ffffffaa;
-  box-shadow: 0 0 10px currentColor;
-  transition: all .2s ease;
-  display: block;
-}
-
-.pipette-color-dot.is-empty {
-  background: transparent !important;
-  border-color: #94a3b866;
-  box-shadow: none;
-}
-
-.pipette-hud-content {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 160px;
-}
-
-.pipette-hud-title-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-
-.pipette-hud-title {
-  font-size: 9px;
-  color: #7dd3fc;
-  font-weight: 750;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
-.pipette-hud-volume {
-  font-size: 11px;
-  color: #f0f9ff;
-  font-weight: 750;
-  font-family: ui-monospace, monospace;
-}
-
-.pipette-hud-hint {
-  font-size: 10px;
-  color: #94a3b8;
-  white-space: nowrap;
-}
-
-.pipette-hud-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.pipette-hud-dose-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(56, 189, 248, 0.28);
-}
-
-.hud-dose-label {
-  font-size: 10px;
-  font-weight: 750;
-  color: #7dd3fc;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.hud-dose-input {
-  width: 54px;
-  background: #0c141c;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 5px;
-  color: #ffffff;
-  font: 750 9.5px/1.2 ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
-  padding: 2.5px 4px;
-  outline: none;
-  text-align: right;
-}
-
-.hud-dose-input:focus {
-  border-color: #38bdf8;
-}
-
-.hud-dose-input::-webkit-inner-spin-button,
-.hud-dose-input::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.hud-dose-unit {
-  font-size: 10px;
-  font-weight: 700;
-  color: #fbbf24;
-}
-
-.hud-action-btn.hud-dose-set {
-  background: #f59e0b;
-  border-color: #fbbf24;
-  color: #090a0d;
-  font-weight: 800;
-}
-
-.hud-action-btn.hud-dose-set:hover {
-  background: #fbbf24;
-  color: #000000;
-}
-
-.hud-dose-select {
-  background: #0c141c;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 5px;
-  color: #e0f2fe;
-  font: 700 8.5px/1.2 ui-monospace, monospace;
-  padding: 2.5px 4px;
-  cursor: pointer;
-  outline: none;
-}
-
-.hud-action-btn {
-  background: #ffffff0e;
-  border: 1px solid #ffffff26;
-  border-radius: 6px;
-  color: #e0f2fe;
-  cursor: pointer;
-  padding: 3px 7px;
-  font-size: 10px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  transition: all .12s ease;
-}
-
-.hud-action-btn.hud-pick {
-  background: #0284c726;
-  border-color: #38bdf855;
-  color: #7dd3fc;
-}
-
-.hud-action-btn.hud-pick:hover {
-  background: #0284c7;
-  color: #ffffff;
-  border-color: #7dd3fc;
-  box-shadow: 0 0 8px #38bdf844;
-}
-
-.hud-action-btn.hud-drop {
-  background: #05966926;
-  border-color: #80cfac55;
-  color: #80cfac;
-}
-
-.hud-action-btn.hud-drop:hover {
-  background: #059669;
-  color: #ffffff;
-  border-color: #a7f3d0;
-  box-shadow: 0 0 8px #80cfac44;
-}
-
-.pipette-flush-btn {
-  background: #ffffff0a;
-  border: 1px solid #ffffff22;
-  border-radius: 6px;
-  color: #cbd5e1;
-  cursor: pointer;
-  padding: 3px 6px;
-  font-size: 10px;
-  font-weight: 650;
-  transition: all .12s ease;
-}
-
-.pipette-flush-btn:hover {
-  background: #ef444422;
-  border-color: #ef444466;
-  color: #fca5a5;
-}
-
-.pipette-hud-exit {
-  background: #ffffff10;
-  border: 1px solid #ffffff1a;
-  border-radius: 6px;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 3px 6px;
-  font-size: 10px;
-  line-height: 1;
-  transition: all .12s ease;
-}
-
-.pipette-hud-exit:hover {
-  background: #ffffff22;
-  color: #fff;
-}
 
 /* ========================================================================= */
 /* CYBER-LAB TELEMETRY INSTRUMENT CHASSIS (HULKTECH INDUSTRIAL ARCHITECTURE)  */
@@ -446,13 +208,13 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   transform: none;
   background: linear-gradient(160deg, #181d26 0%, #0c0f14 100%);
   border: 2px solid #2b3545;
-  border-radius: 14px;
-  padding: 0;
+  border-radius: 16px;
+  padding: 10px;
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.85), 0 0 28px rgba(0, 0, 0, 0.6), inset 0 1px 1px rgba(255, 255, 255, 0.15);
   display: flex;
-  flex-direction: row;
-  width: 410px;
-  max-width: calc(100vw - 440px);
+  flex-direction: column;
+  width: 232px;
+  max-width: calc(100vw - 44px);
   animation: telemetryChassisEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   transition: border-color 0.25s ease, box-shadow 0.25s ease;
   overflow: hidden;
@@ -464,19 +226,26 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* Screen Bezel (Recessed Deep OLED Display) */
+/* Screen Bezel (v2.12 mini HUD: the chassis is the box now, bezel is a plain column) */
 .telemetry-screen-bezel {
   flex: 1;
   min-width: 0;
-  background: #020306;
-  border: 1.5px solid #1a2230;
-  border-radius: 9px;
-  margin: 7px 0 7px 7px;
-  padding: 8px 10px;
-  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.95);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
+}
+
+/* v2.12 mini HUD top row: unit chip left, exit right */
+.telemetry-mini-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 
 /* Top Sweeping Angular Thermal Bar Gauge (RPM Style) */
@@ -490,7 +259,7 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   display: flex;
   justify-content: space-between;
   padding: 0 5px;
-  font-size: 10.5px;
+  font-size: 8.5px;
   font-weight: 850;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   color: #cbd5e1;
@@ -498,12 +267,12 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
 }
 
 .telemetry-sweeping-gauge-track {
-  height: 22px;
+  height: 6px;
   background: #141b28;
   border: 1px solid #475569;
   position: relative;
   overflow: hidden;
-  clip-path: polygon(0 100%, 5% 0, 100% 0, 97% 100%);
+  border-radius: 3px;
   margin-top: 2px;
 }
 
@@ -518,7 +287,7 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 3px;
+  width: 2px;
   transform: translateX(-50%);
   background: #ffffff;
   box-shadow: 0 0 8px #ffffff, 0 0 14px #38bdf8;
@@ -527,18 +296,18 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   transition: left 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* v2.12 — zone word sits UNDER the thin gauge bar now (was inside the 22 px track) */
 .telemetry-gauge-label {
-  position: absolute;
-  right: 14px;
-  bottom: 3px;
-  font-size: 9.5px;
+  display: block;
+  text-align: right;
+  margin-top: 3px;
+  font-size: 9px;
   font-weight: 900;
   letter-spacing: 0.08em;
   color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
   text-transform: uppercase;
   font-family: ui-monospace, monospace;
-  z-index: 4;
 }
 
 /* Main Matrix: Side Softkeys + 4 Telemetry Tiles + Center Hero Value */
@@ -576,6 +345,10 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   color: #ffffff;
   border: 1px solid #38bdf8;
   box-shadow: 0 0 10px rgba(56, 189, 248, 0.55);
+  min-width: 34px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10px;
 }
 
 .telemetry-soft-btn.soft-sw1:hover {
@@ -677,12 +450,11 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
 }
 
 .telemetry-sub-hero-num {
-  font-size: 15px;
+  font-size: 10px;
   font-weight: 850;
-  color: #f1f5f9;
+  color: #94a3b8;
   font-family: ui-monospace, monospace;
   letter-spacing: -0.02em;
-  text-shadow: 0 0 8px rgba(255, 255, 255, 0.3);
 }
 
 /* Center Hero Temperature Readout */
@@ -696,8 +468,8 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
 }
 
 .telemetry-hero-value {
-  font-size: 38px;
-  font-weight: 900;
+  font-size: 30px;
+  font-weight: 800;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   letter-spacing: -0.03em;
   color: #ffffff;
@@ -706,7 +478,7 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
 }
 
 .telemetry-hero-unit-tag {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 850;
   color: #facc15;
   letter-spacing: 0.12em;
@@ -798,13 +570,13 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 50%;
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   color: #cbd5e1;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 10px;
   cursor: pointer;
   transition: all 0.15s ease;
   line-height: 1;
@@ -2885,6 +2657,37 @@ body.is-resizing-panel * {
   transform: translateY(-0.5px);
 }
 
+.dock-action-btn.flush-btn {
+  width: 100%;
+  margin-top: 4px;
+  background: rgba(239, 68, 68, 0.10);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+.dock-action-btn.flush-btn:hover {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #f87171;
+  transform: translateY(-0.5px);
+}
+
+/* v2.12 — static one-line dropper hint in the dock (floating bar removed) */
+.dock-dropper-hint {
+  font-size: 9px;
+  line-height: 1.5;
+  color: #94a3b8;
+  text-align: center;
+  padding: 2px 4px 0;
+}
+
+/* v2.12 — dose badge next to the Dropper card READY/ACTIVE badge */
+.card-badges {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
 /* Panel Reopen on Right */
 .panel-reopen {
   z-index: 9;
@@ -2941,21 +2744,14 @@ body.is-resizing-panel * {
     width: calc(100vw - 16px);
     max-width: calc(100vw - 16px);
   }
-  .pipette-floating-hud {
-    top: max(8px, env(safe-area-inset-top));
-    left: max(8px, env(safe-area-inset-left));
-    right: max(8px, env(safe-area-inset-right));
-    max-width: calc(100vw - 16px);
-    flex-wrap: wrap;
-    gap: 6px;
+  /* v2.12 mini HUD on small screens: ~96 px strip, hero 26 px */
+  .thermometer-telemetry-chassis .telemetry-hero-value {
+    font-size: 26px;
   }
   .toast {
     left: max(12px, env(safe-area-inset-left));
     right: max(12px, env(safe-area-inset-right));
     max-width: calc(100vw - 24px);
-  }
-  .pipette-hud-hint {
-    white-space: normal;
   }
   .control-panel.is-hidden {
     transform: translateY(20px);
