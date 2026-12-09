@@ -2420,7 +2420,7 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
         clearcoatRoughness: 0.05,
         side: THREE.DoubleSide,
         emissive: 0x7cc0ee,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.5, // v2.12.2 — was 0.35: contrast against the lit bench
         envMapIntensity: 1.5,
         depthWrite: false,
       });
@@ -2469,6 +2469,13 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
         (Math.random() - 0.5) * 0.6
       );
     }
+    // v2.12.2 — rest the shard ON the bench: the lathe patch is a curved shell
+    // pivoted at the vessel base-centre, and the random Y-spin can point its
+    // radial extent straight down, burying the whole piece under the opaque
+    // bench (probe: 26% fully buried). Lift so the lowest point rests at 8 mm.
+    mesh.updateMatrixWorld(true);
+    const shardBox = new THREE.Box3().setFromObject(mesh);
+    if (shardBox.min.y < 0.008) mesh.position.y += 0.008 - shardBox.min.y;
     // v2.11 — bornAt on the REAL clock (not lab time): shards vanish 10 s
     // after the bang even if the Time Machine is STOPped. baseOpacity is
     // each shard's own starting opacity so the 8→10 s fade scales from it.
@@ -2481,6 +2488,7 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
     scene.add(mesh);
     activeShards.push(mesh);
   }
+  console.info(`[lab-shards] spawned ${count} ${vesselType} pieces severity=${severity}`);
 }
 
 // ── Clear all glass shard meshes from the scene ──
