@@ -1639,6 +1639,21 @@ body.is-resizing-panel * {
   white-space: nowrap;
 }
 
+/* v2.12.2 — version chip next to the tools pill (bump the one line per release). */
+.version-pill {
+  color: #a9b8b1;
+  background: rgba(169, 184, 177, 0.10);
+  border: 1px solid rgba(169, 184, 177, 0.30);
+  border-radius: 9999px;
+  padding: 2.5px 8px;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  font-family: ui-monospace, monospace;
+  white-space: nowrap;
+}
+
 .subpage-dropdown-arrow {
   background: transparent;
   border: none;
