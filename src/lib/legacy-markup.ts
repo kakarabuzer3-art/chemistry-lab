@@ -166,7 +166,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.14.1 · 2026-12-09</span>
+              <span class="version-text">v2.14.2 · 2026-12-09</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -755,7 +755,6 @@ export const legacyMarkup = `<main class="app-shell">
 
           <!-- Burner details (opens below the cards) -->
           <div id="burner-details" hidden>
-            <button class="burner-bench-pill-btn" id="burner-stage-add-btn" type="button" title="Add or Focus Electric Burner on 3D Bench">1200 W · BENCH</button>
             <div class="thermo-studio-section burner-control-studio" id="burner-controls-studio">
 
               <!-- ── Tier 1: Ignition Command & Unit Scale Header ── -->
@@ -894,34 +893,8 @@ export const legacyMarkup = `<main class="app-shell">
             <div class="thermo-studio-section balance-control-studio" id="balance-controls-studio">
               <div class="studio-section-title">
                 <span>DIGITAL BALANCE</span>
-                <div class="burner-header-controls">
-                  <select class="balance-cap-select" id="scale-capacity-select" aria-label="Digital Balance Capacity Model">
-                    <option value="500">500 g · 0.1 mg</option>
-                    <option value="2200" selected>2200 g · 1 mg</option>
-                    <option value="5000">5 kg · 0.01 g</option>
-                    <option value="15000">15 kg · 0.1 g</option>
-                  </select>
-                  <button class="burner-bench-pill-btn balance-bench-btn" id="scale-stage-add-btn" type="button" title="Add or Focus Digital Balance on 3D Bench">+ ADD BALANCE</button>
-                </div>
               </div>
 
-              <!-- Draggable & Clickable Digital Scale Bench Card -->
-              <article class="measuring-card balance-bench-card" id="card-scale" data-type="scale" tabindex="0" role="button" aria-label="Drag or click to add Digital Analytical Balance to bench">
-                <div class="card-header-row">
-                  <div class="card-type-icon balance-accent">
-                    <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                      <path d="M5 9h14M7 9v2h10V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                      <path d="M4 13.5l1.5-2.5h13l1.5 2.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-                      <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
-                    </svg>
-                  </div>
-                  <span class="card-standard-badge badge-balance" id="badge-scale">OIML CLASS II · DRAG</span>
-                </div>
-                <div class="card-info">
-                  <strong class="card-title">Digital Balance</strong>
-                  <span class="card-subtitle">Drag onto Bench · Drop Any Vessel on Pan · R Rotate</span>
-                </div>
-              </article>
 
               <!-- Backlit LCD Readout Preview -->
               <div class="balance-lcd-panel" id="balance-lcd-panel">

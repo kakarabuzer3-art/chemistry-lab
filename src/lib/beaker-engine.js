@@ -6234,15 +6234,6 @@ function syncScaleControlRoomUI(force = false) {
   if (!force && sig === lastScaleUiSig) return;
   lastScaleUiSig = sig;
 
-  const addBtn = $("#scale-stage-add-btn");
-  if (addBtn) {
-    addBtn.textContent = scaleItem ? `FOCUS ${scaleItem.id}` : "+ ADD BALANCE";
-  }
-
-  const capSel = $("#scale-capacity-select");
-  if (capSel && scaleItem?.preset?.capacityMl) {
-    capSel.value = String(scaleItem.preset.capacityMl);
-  }
 
   const heroVal = $("#balance-hero-val");
   if (heroVal) heroVal.textContent = tel.overload ? "OVERLOAD" : tel.displayFormatted;
@@ -6261,7 +6252,7 @@ function syncScaleControlRoomUI(force = false) {
   if (tgtTag) {
     tgtTag.textContent = mounted
       ? `${getApparatusDisplayName(mounted)} (${mounted.id}) · Glass ${tel.vesselMassG} g`
-      : (scaleItem ? `${scaleItem.id} Pan Ready · ${tel.formula}` : `Calculator Ready · Drag/Add Balance`);
+      : (scaleItem ? `${scaleItem.id} Pan Ready · ${tel.formula}` : `Drag the Balance card onto the bench`);
   }
 
   const metaEl = $("#balance-tare-meta");
@@ -9167,6 +9158,13 @@ function getApparatusSVGIcon(type) {
       <path d="M9.5 10h3M9.5 14h2.5"/>
     </svg>`;
   }
+  if (type === "scale") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M5 9h14M7 9v2h10V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M4 13.5l1.5-2.5h13l1.5 2.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
+    </svg>`;
+  }
   return `<svg viewBox="0 0 24 28" aria-hidden="true">
     <path d="M6 3h12l-1.2 22H7.2L6 3Z"/>
     <path d="M7 7h10M8.5 11h7M9 16h6"/>
@@ -10727,6 +10725,37 @@ function bindEventListeners() {
   };
   on($("#card-burner"), "click", () => toggleHeatingDetails("burner"));
   on($("#card-balance"), "click", () => toggleHeatingDetails("balance"));
+
+  // v2.14.2 — Heating & Weighing cards work like the measuring cards:
+  // double-click adds to the bench (or focuses it if already there),
+  // pointer-down starts the standard dock drag. Single click still
+  // toggles the details (drag only activates after > 5 px movement).
+  on($("#card-burner"), "dblclick", () => {
+    setApparatusType("burner");
+    const existing = getPrimaryBurner();
+    const burner = existing || addApparatus("burner", 1200);
+    if (burner) {
+      selectApparatus(burner.id, { focus: true });
+      showToast(existing ? `Focused Burner ${burner.id} on bench` : `1200 W Electric Burner (${burner.id}) added to bench`);
+    }
+  });
+  on($("#card-balance"), "dblclick", () => {
+    setApparatusType("scale");
+    const existing = getPrimaryScale();
+    const scale = existing || addApparatus("scale", 2200);
+    if (scale) {
+      selectApparatus(scale.id, { focus: true });
+      showToast(existing ? `Focused Digital Balance ${scale.id} on bench` : `Digital Balance (${scale.id}) added to bench`);
+    }
+  });
+  on($("#card-burner"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "burner", 1200);
+  });
+  on($("#card-balance"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "scale", 2200);
+  });
   on($("#measuring-dropdown-toggle"), "click", () => {
     const grid = $(".measuring-grid");
     const dock = $("#apparatus-action-dock");
@@ -10991,16 +11020,6 @@ function bindEventListeners() {
   });
 
   // 6b. Lab Burner Page Controls (Bench Trigger, Ignition, Scale, Dimmer, Fuel, Gas Presets)
-  on($("#burner-stage-add-btn"), "click", () => {
-    setApparatusType("burner");
-    const existing = getPrimaryBurner();
-    const burner = existing || addApparatus("burner", 1200);
-    if (burner) {
-      selectApparatus(burner.id, { focus: true });
-      showToast(existing ? `Focused Burner ${burner.id} on bench` : `1200 W Electric Burner (${burner.id}) added to bench`);
-    }
-  });
-
   on($("#burner-power-toggle"), "click", () => {
     const hadBurner = !!getPrimaryBurner();
     const burner = ensureBurnerOnBench();
@@ -11035,49 +11054,6 @@ function bindEventListeners() {
     updateActiveBurnerSettings({ fuelValve: flow, airValve: Math.round(50 + flow * 0.42) });
   });
 
-  // ── Digital Balance (Tarazo) — dock softkeys. These were never bound before,
-  // so the whole balance panel was dead: empty selects, frozen LCD, dead buttons. ──
-  on($("#scale-stage-add-btn"), "click", () => {
-    const cap = Number($("#scale-capacity-select")?.value || 2200);
-    const existing = getPrimaryScale();
-    const scale = existing || addApparatus("scale", cap);
-    if (scale) {
-      selectApparatus(scale.id, { focus: true });
-      showToast(existing ? `Focused Digital Balance ${scale.id} on bench` : `Digital Balance (${scale.id}) added to bench`);
-    }
-  });
-  // v2.7 — one-click "Place on pan": the selected (or last touched) vessel
-  // goes straight onto a free balance pan — no dragging needed. This is the
-  // foolproof way to put equipment INTO the Tarazo.
-  on($("#balance-place-on-pan-btn"), "click", () => {
-    const targetId = selectedApparatusId || lastSelectedApparatusId;
-    const vessel = targetId ? activeApparatusMap.get(targetId) : null;
-    if (!vessel || vessel.deleted || !isBurnerMountableType(vessel.type)) {
-      showToast("Select a vessel first — click a beaker, flask or gas chamber, then place it on the pan.");
-      return;
-    }
-    if (vessel.mountedOnScaleId) {
-      showToast(`${getApparatusDisplayName(vessel)} is already on Digital Balance ${vessel.mountedOnScaleId}.`);
-      return;
-    }
-    const primary = getPrimaryScale();
-    const freeScale = (primary && !getVesselMountedOnScale(primary.id))
-      ? primary
-      : getActiveScales().find(sc => !getVesselMountedOnScale(sc.id));
-    if (!freeScale) {
-      showToast(getActiveScales().length
-        ? "The balance already has a vessel on it — remove it first."
-        : "Add a Digital Balance to the bench first.");
-      return;
-    }
-    vessel.mountedOnBurnerId = null;
-    vessel.mountedOnScaleId = freeScale.id;
-    vessel.baseY = freeScale.scaleState?.panWorldY ?? 0;
-    syncScaleMountedVesselPose(freeScale);
-    syncScaleControlRoomUI(true);
-    selectApparatus(vessel.id, { focus: true });
-    showToast(`${getApparatusDisplayName(vessel)} set on Digital Balance ${freeScale.id}`);
-  });
   // v2.11 — one-click "Place on burner": mirrors the v2.7 pan button, but
   // reuses the EXISTING drop-time burner mount snap to choose the seat —
   // findAvailableBurnerAt + the footprint fallback from the drop handler
@@ -11185,9 +11161,6 @@ function bindEventListeners() {
       return;
     }
     updateActiveScaleSettings({ addedMassG: v });
-  });
-  on($("#scale-capacity-select"), "change", evt => {
-    showToast(`Balance model ${evt.target.value} g selected — use ADD BALANCE to place it`);
   });
 
   // Gas & All 118 Chemical Elements Flame Emission Selectors
