@@ -12,6 +12,7 @@ import {
   GAS_CHAMBER_ELEMENTS,
   ALL_GAS_CHAMBER_SPECS,
   GAS_CHAMBER_MAX_COMPONENTS,
+  GAS_MOLECULE_COMPOSITION,
   getGasChamberSpecById,
   computeGasChamberState,
   computeGasChamberMixtureState,
@@ -305,6 +306,7 @@ function checkGasMixtureReactions(chamber) {
     }
     syncGasComponentAliases(gs);
     gs.reactionFlashUntil = performance.now() / 1000 + 1.5;
+    startMoleculeReactionAnim(chamber, reactants, productId, productCoeff); // v2.13 — break-and-reform animation (visual only)
     syncGasChamberVisuals(chamber, performance.now() / 1000);
     syncVesselThermalBadge(chamber, true);
     renderInventoryList();
@@ -2237,30 +2239,45 @@ function playLabImpactSound(kind = "glass_metal") {
 // ── Glass Shatter Sound (v2.12): plays the real recorded glass crash
 // (/sounds/glass-break.mp3, 3.12 s), gated on the mute flag. Falls back to
 // the procedural crash if the file is missing or playback is rejected. ──
+// v2.13 — the break sound runs at LAB speed: slow motion sounds slow.
+// Paused (0×) → 1× (a set-temp shatter while paused is a user action and
+// must still be heard). Clamped 0.25–4×: 50× would be a 62 ms blip and is
+// outside Chrome's 0.0625–16 playbackRate range. playbackRate shifts pitch
+// with speed like a tape — that is physically correct slow motion, so
+// preservesPitch stays false (do NOT set it true).
+function shatterPlaybackRate() {
+  if (timeScale === 0) return 1;
+  return Math.min(4, Math.max(0.25, timeScale));
+}
 function playGlassShatterSound() {
   if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return;
+  const rate = shatterPlaybackRate();
   initGlassBreakAudio();
   if (glassBreakAudio && !glassBreakAudioFailed) {
     try {
+      glassBreakAudio.playbackRate = rate; // v2.13 — set before EVERY play(): the rate persists on the element
       glassBreakAudio.currentTime = 0;
       const playPromise = glassBreakAudio.play();
       if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(() => playGlassShatterSoundProcedural());
+        playPromise.catch(() => playGlassShatterSoundProcedural(rate));
       }
-      console.info("[lab-sound] glass-break.mp3 playing");
+      console.info(`[lab-sound] glass-break.mp3 playing @ ${rate}×`);
       return;
     } catch { /* fall through to the procedural fallback below */ }
   }
   console.info("[lab-sound] glass-break.mp3 unavailable — procedural fallback");
-  playGlassShatterSoundProcedural();
+  playGlassShatterSoundProcedural(rate);
 }
 
 // ── Glass Shatter Sound — PROCEDURAL FALLBACK (v2.11 body, renamed v2.12).
 // White-noise burst + oscillator cracks + low boom, ~0.7 s. Used only when
 // the real mp3 file fails to load or play — see playGlassShatterSound.
 // Gated on the lab_sound_on mute flag — see isLabSoundOn. ──
-function playGlassShatterSoundProcedural() {
+// v2.13 — rate scales the fallback too: durations × (1/rate), frequencies × rate,
+// so a slow-motion shatter sounds stretched and low in both paths.
+function playGlassShatterSoundProcedural(rate = 1) {
   if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return;
+  const S = 1 / rate;
   try {
     const AudioCtor = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtor) return;
@@ -2273,7 +2290,7 @@ function playGlassShatterSoundProcedural() {
 
     // White-noise crash: the sound of real breaking glass is mostly noise.
     // 0.6 s of noise through a 2500–4000 Hz bandpass, decaying hard.
-    const noiseLen = Math.floor(labAudioCtx.sampleRate * 0.6);
+    const noiseLen = Math.floor(labAudioCtx.sampleRate * 0.6 * S);
     const noiseBuf = labAudioCtx.createBuffer(1, noiseLen, labAudioCtx.sampleRate);
     const noiseData = noiseBuf.getChannelData(0);
     for (let i = 0; i < noiseLen; i++) noiseData[i] = Math.random() * 2 - 1;
@@ -2281,72 +2298,72 @@ function playGlassShatterSoundProcedural() {
     noiseSrc.buffer = noiseBuf;
     const noiseFilter = labAudioCtx.createBiquadFilter();
     noiseFilter.type = "bandpass";
-    noiseFilter.frequency.setValueAtTime(3200, t);
+    noiseFilter.frequency.setValueAtTime(3200 * rate, t);
     noiseFilter.Q.setValueAtTime(0.8, t);
     const noiseGain = labAudioCtx.createGain();
     noiseGain.gain.setValueAtTime(0.85, t);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.6 * S);
     noiseSrc.connect(noiseFilter).connect(noiseGain).connect(master);
     noiseSrc.start(t);
-    noiseSrc.stop(t + 0.6);
+    noiseSrc.stop(t + 0.6 * S);
 
     // Low boom: the bench/thud underneath the crash (70 → 35 Hz, 0.5 s).
     const boom = labAudioCtx.createOscillator();
     const boomGain = labAudioCtx.createGain();
     boom.type = "sine";
-    boom.frequency.setValueAtTime(70, t);
-    boom.frequency.exponentialRampToValueAtTime(35, t + 0.5);
+    boom.frequency.setValueAtTime(70 * rate, t);
+    boom.frequency.exponentialRampToValueAtTime(35 * rate, t + 0.5 * S);
     boomGain.gain.setValueAtTime(0.7, t);
-    boomGain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, t + 0.5 * S);
     boom.connect(boomGain).connect(master);
-    boom.start(t); boom.stop(t + 0.5);
+    boom.start(t); boom.stop(t + 0.5 * S);
 
     // High crack: 3200 → 800 Hz, 0.35 s
     const osc1 = labAudioCtx.createOscillator();
     const g1   = labAudioCtx.createGain();
     osc1.type = "sawtooth";
-    osc1.frequency.setValueAtTime(3200, t);
-    osc1.frequency.exponentialRampToValueAtTime(800, t + 0.32);
+    osc1.frequency.setValueAtTime(3200 * rate, t);
+    osc1.frequency.exponentialRampToValueAtTime(800 * rate, t + 0.32 * S);
     g1.gain.setValueAtTime(0.6, t);
-    g1.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+    g1.gain.exponentialRampToValueAtTime(0.001, t + 0.35 * S);
     osc1.connect(g1).connect(master);
-    osc1.start(t); osc1.stop(t + 0.36);
+    osc1.start(t); osc1.stop(t + 0.36 * S);
 
     // Mid crunch: 1400 → 600 Hz, 0.25 s
     const osc2 = labAudioCtx.createOscillator();
     const g2   = labAudioCtx.createGain();
     osc2.type = "square";
-    osc2.frequency.setValueAtTime(1400, t + 0.01);
-    osc2.frequency.exponentialRampToValueAtTime(600, t + 0.24);
-    g2.gain.setValueAtTime(0.45, t + 0.01);
-    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+    osc2.frequency.setValueAtTime(1400 * rate, t + 0.01 * S);
+    osc2.frequency.exponentialRampToValueAtTime(600 * rate, t + 0.24 * S);
+    g2.gain.setValueAtTime(0.45, t + 0.01 * S);
+    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.26 * S);
     osc2.connect(g2).connect(master);
-    osc2.start(t + 0.01); osc2.stop(t + 0.27);
+    osc2.start(t + 0.01 * S); osc2.stop(t + 0.27 * S);
 
     // Low thud: 180 → 60 Hz, 0.3 s
     const osc3 = labAudioCtx.createOscillator();
     const g3   = labAudioCtx.createGain();
     osc3.type = "triangle";
-    osc3.frequency.setValueAtTime(180, t + 0.02);
-    osc3.frequency.exponentialRampToValueAtTime(60, t + 0.28);
-    g3.gain.setValueAtTime(0.5, t + 0.02);
-    g3.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    osc3.frequency.setValueAtTime(180 * rate, t + 0.02 * S);
+    osc3.frequency.exponentialRampToValueAtTime(60 * rate, t + 0.28 * S);
+    g3.gain.setValueAtTime(0.5, t + 0.02 * S);
+    g3.gain.exponentialRampToValueAtTime(0.001, t + 0.3 * S);
     osc3.connect(g3).connect(master);
-    osc3.start(t + 0.02); osc3.stop(t + 0.31);
+    osc3.start(t + 0.02 * S); osc3.stop(t + 0.31 * S);
 
     // Late glass tinkles: a few high pings as shards settle (0.3–0.7 s).
     const tinkleFreqs = [4180, 5120, 3640];
     tinkleFreqs.forEach((freq, i) => {
-      const startAt = t + 0.28 + i * 0.12;
+      const startAt = t + (0.28 + i * 0.12) * S;
       const osc = labAudioCtx.createOscillator();
       const g = labAudioCtx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, startAt);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.82, startAt + 0.14);
+      osc.frequency.setValueAtTime(freq * rate, startAt);
+      osc.frequency.exponentialRampToValueAtTime(freq * rate * 0.82, startAt + 0.14 * S);
       g.gain.setValueAtTime(0.16, startAt);
-      g.gain.exponentialRampToValueAtTime(0.001, startAt + 0.15);
+      g.gain.exponentialRampToValueAtTime(0.001, startAt + 0.15 * S);
       osc.connect(g).connect(master);
-      osc.start(startAt); osc.stop(startAt + 0.16);
+      osc.start(startAt); osc.stop(startAt + 0.16 * S);
     });
   } catch {}
 }
@@ -4163,6 +4180,13 @@ function attachVesselThermalBadge(group, preset, assets, id) {
     badgeH = maxBandH;
     badgeW = badgeH * (512 / 212);
   }
+  // v2.13 — BADGE_SCALE 0.62: the badge was ~54% of the beaker's diameter
+  // in photos (0.454 wide on a 0.84 beaker). Same 384×159 canvas on a
+  // smaller plane, so the text gets crisper, not blurrier. All three lines
+  // (temp, zone pill, "Breaks at") shrink together — nothing is re-hidden.
+  const BADGE_SCALE = 0.62;
+  badgeW *= BADGE_SCALE;
+  badgeH *= BADGE_SCALE;
 
   const pivot = new THREE.Group();
   pivot.name = "VesselThermalBadgePivot";
@@ -4451,6 +4475,12 @@ function create3DGasChamberGroup(preset, id) {
   electronInst.renderOrder = 3.0;
   group.add(electronInst);
 
+  // v2.13 — molecule layer: ball-and-stick molecules drift inside the chamber
+  // (populated by syncMoleculeLayer from the dominant gases; visual only).
+  const moleculeLayer = new THREE.Group();
+  moleculeLayer.name = "MoleculeLayer";
+  group.add(moleculeLayer);
+
   const particles = [];
   for (let i = 0; i < particleCount; i++) {
     particles.push({
@@ -4515,6 +4545,10 @@ function create3DGasChamberGroup(preset, id) {
     electronMat,
     particles,
     valveWheel,
+    moleculeLayer,
+    molecules: [],
+    _moleculeSig: "",
+    _molAnim: null,
     lastPhase: ""
   };
 
@@ -4589,6 +4623,38 @@ const _boilVec = new THREE.Vector3();
 const _boilQuat = new THREE.Quaternion();
 const _boilScale = new THREE.Vector3();
 
+// v2.13 — clear-gap steam alpha (Maxwell/Tyndall): real steam is invisible
+// as it leaves the mouth and only becomes a white cloud a short distance
+// above it, then melts away. The puff is invisible ~0.3 s while it rises
+// ~0.1–0.2 above the mouth, peaks ~0.5–0.8 above, then fades out.
+function steamAlpha(age, life, peak) {
+  const t = Math.min(1, age / life);
+  const ramp = THREE.MathUtils.smoothstep(age, 0.3, 0.8);
+  return peak * ramp * (1 - t);
+}
+
+// v2.13 — spawn one steam puff into the first dead slot (burst coupling +
+// pre-boil wisps). Returns false when all 96 slots are alive.
+function spawnSteamPuff(fx, info, opts = {}) {
+  for (let i = 0; i < BOIL_STEAM_COUNT; i++) {
+    const p = fx.steamData[i];
+    if (p.age < p.life) continue;
+    const a = opts.angle !== undefined ? opts.angle : Math.random() * Math.PI * 2;
+    const rr = opts.radius !== undefined ? opts.radius : Math.random() * info.surfaceR * 0.55;
+    p.x = opts.x !== undefined ? opts.x : Math.cos(a) * rr;
+    p.z = opts.z !== undefined ? opts.z : Math.sin(a) * rr;
+    p.y = info.surfaceY + 0.02;
+    p.vy = opts.vy !== undefined ? opts.vy : (0.4 + Math.random() * 0.2);
+    p.drift = (Math.random() - 0.5) * 2; // -1..1 direction; speed grows with age
+    p.life = opts.life !== undefined ? opts.life : (3.5 + Math.random() * 1.5);
+    p.age = 0;
+    p.size = opts.size !== undefined ? opts.size : (0.20 + Math.random() * 0.10);
+    p.peak = opts.peak !== undefined ? opts.peak : 0.75;
+    return true;
+  }
+  return false;
+}
+
 function getBoilFx(vessel) {
   if (vessel.boilFx) return vessel.boilFx;
   // Steam: one THREE.Points cloud with per-particle size + alpha.
@@ -4628,12 +4694,21 @@ function getBoilFx(vessel) {
   bubbles.renderOrder = 2.6;
   vessel.group.add(steam);
   vessel.group.add(bubbles);
+  // v2.13 — nucleation sites: 8 fixed spots on the heated bottom where
+  // bubbles are born (real boiling starts at imperfections on the bottom,
+  // not anywhere in the liquid). Each bubble respawns at its own site.
+  const sites = Array.from({ length: 8 }, (_, i) => ({
+    angle: (i / 8) * Math.PI * 2 + 0.35 * (((i * 13) % 10) / 10),
+    rFrac: 0.15 + 0.45 * (((i * 37) % 100) / 100)
+  }));
   const fx = {
     steam, bubbles,
-    steamData: Array.from({ length: BOIL_STEAM_COUNT }, () => ({ age: 9e9, life: 1, x: 0, y: -10, z: 0, vy: 0, drift: 0, size: 0 })),
-    bubbleData: Array.from({ length: BOIL_BUBBLE_COUNT }, () => ({ x: 0, z: 0, y: -10, speed: 0.3, size: 0.02, seed: Math.random() * 10 })),
+    steamData: Array.from({ length: BOIL_STEAM_COUNT }, () => ({ age: 9e9, life: 1, x: 0, y: -10, z: 0, vy: 0, drift: 0, size: 0, peak: 0.75 })),
+    bubbleData: Array.from({ length: BOIL_BUBBLE_COUNT }, (_, i) => ({ x: 0, z: 0, y: -10, speed: 0.3, size: 0.02, seed: Math.random() * 10, siteIdx: i % 8, baseSize: 0.02, baseSpeed: 0.3 })),
+    sites,
     spawnAcc: 0,
     idleTime: 0,
+    churn: 0, // v2.13 — surface-churn pulse level (0–1), kicked by bursting bubbles, decays over 0.4 s
     phase: Math.random() * 10
   };
   vessel.boilFx = fx;
@@ -4667,22 +4742,39 @@ function syncBoilingVisuals(vessel, simDt) {
     if ((vessel.liquid.temperatureC ?? 0) < 98) vessel.boilingNotified = false;
     if (!fx) return;
     fx.idleTime += dt;
+    // v2.13 — pre-boil wisps: hot (not boiling) water already steams.
+    // Above 70 °C, thin wisps rise at 8% of the boil rate, no bubbles.
+    const tempC = vessel.liquid.temperatureC ?? 0;
+    if (tempC > 70) {
+      const wispInfo = getLiquidSurfaceInfo(vessel);
+      fx.spawnAcc += 0.6 * 0.08 * dt * 100;
+      while (fx.spawnAcc >= 1) {
+        if (!spawnSteamPuff(fx, wispInfo, { size: 0.14 + Math.random() * 0.06, peak: 0.4, vy: 0.3 + Math.random() * 0.15 })) break;
+        fx.spawnAcc -= 1;
+      }
+    }
     let anyAlive = false;
     const pos = fx.steam.geometry.attributes.position;
+    const siz = fx.steam.geometry.attributes.aSize;
     const alp = fx.steam.geometry.attributes.aAlpha;
     for (let i = 0; i < BOIL_STEAM_COUNT; i++) {
       const p = fx.steamData[i];
       if (p.age < p.life) {
         p.age += dt;
+        p.vy += 0.15 * dt;
         p.y += p.vy * dt;
+        p.x += p.drift * (0.05 + 0.10 * p.age) * dt + Math.sin(p.age * 3 + i) * 0.02 * dt;
+        const t = Math.min(1, p.age / p.life);
         pos.setXYZ(i, p.x, p.y, p.z);
-        alp.setX(i, Math.max(0, 0.55 * (1 - p.age / p.life)));
+        siz.setX(i, p.size * (1 + t * 3.5));
+        alp.setX(i, steamAlpha(p.age, p.life, p.peak));
         anyAlive = true;
       } else {
         alp.setX(i, 0);
       }
     }
     pos.needsUpdate = true;
+    siz.needsUpdate = true;
     alp.needsUpdate = true;
     for (let i = 0; i < BOIL_BUBBLE_COUNT; i++) {
       _boilMatrix.makeScale(0.0001, 0.0001, 0.0001);
@@ -4690,6 +4782,9 @@ function syncBoilingVisuals(vessel, simDt) {
       fx.bubbles.setMatrixAt(i, _boilMatrix);
     }
     fx.bubbles.instanceMatrix.needsUpdate = true;
+    // v2.13 — settle the liquid surface flat once boiling stops.
+    const mg0 = vessel.liquid.meshGroup;
+    if (mg0) { mg0.position.y = 0; mg0.scale.set(1, 1, 1); }
     if (!anyAlive && fx.idleTime > 0.5) disposeBoilFx(vessel);
     return;
   }
@@ -4699,64 +4794,70 @@ function syncBoilingVisuals(vessel, simDt) {
   const rate = vessel.boilRateGPerSec || 0;
   const hasDepth = info.surfaceY - info.bottomY > 0.05;
   // ── Steam: spawn rate ∝ real boil rate (≈100 puffs per gram boiled) ──
-  // v2.11.1 — spawn FLOOR of 0.6 g/s while boiling: at 1× the real rate
-  // (~0.17 g/s) spawned only ~18 puffs/s, so ~35 of 96 slots were alive
-  // and the plume read as faint wisps. Floor gives ~60/s → all slots alive.
-  fx.spawnAcc += Math.max(rate, 0.6) * dt * 100;
+  // v2.13 — simmer/rolling floors: simmer (rate < 0.3 g/s) spawns at a 0.3
+  // floor, rolling at the 0.6 floor (v2.11.1). 1× real rate (~0.17 g/s)
+  // alone spawned only ~18 puffs/s.
+  const steamFloor = rate < 0.3 ? 0.3 : 0.6;
+  fx.spawnAcc += Math.max(rate, steamFloor) * dt * 100;
+  while (fx.spawnAcc >= 1) {
+    if (!spawnSteamPuff(fx, info, {})) break;
+    fx.spawnAcc -= 1;
+  }
   const pos = fx.steam.geometry.attributes.position;
   const siz = fx.steam.geometry.attributes.aSize;
   const alp = fx.steam.geometry.attributes.aAlpha;
   for (let i = 0; i < BOIL_STEAM_COUNT; i++) {
     const p = fx.steamData[i];
-    if (p.age >= p.life) {
-      if (fx.spawnAcc >= 1) {
-        fx.spawnAcc -= 1;
-        const a = Math.random() * Math.PI * 2;
-        const r = Math.random() * info.surfaceR * 0.55;
-        p.x = Math.cos(a) * r;
-        p.z = Math.sin(a) * r;
-        p.y = info.surfaceY + 0.02;
-        p.vy = 0.4 + Math.random() * 0.2; // v2.11.1 — was 0.55–0.85: slower rise, longer life, plume above the mouth
-        p.drift = (Math.random() - 0.5) * 0.12;
-        p.life = 2.5 + Math.random() * 1.5; // v2.11.1 — was 1.6–2.5 s
-        p.age = 0;
-        p.size = 0.20 + Math.random() * 0.10; // v2.11.1 — was 0.10–0.16: puffs were tiny
-      } else {
-        alp.setX(i, 0);
-        continue;
-      }
-    }
+    if (p.age >= p.life) { alp.setX(i, 0); continue; }
     p.age += dt;
+    p.vy += 0.15 * dt; // v2.13 — buoyant rise: older puffs accelerate upward
     p.y += p.vy * dt;
-    p.x += p.drift * dt + Math.sin(p.age * 3 + i) * 0.02 * dt;
+    p.x += p.drift * (0.05 + 0.10 * p.age) * dt + Math.sin(p.age * 3 + i) * 0.02 * dt; // v2.13 — cone spread: drift grows with age
     const t = Math.min(1, p.age / p.life);
     pos.setXYZ(i, p.x, p.y, p.z);
-    siz.setX(i, p.size * (1 + t * 2.2));
-    alp.setX(i, 0.9 * (1 - t) * Math.min(1, p.age / 0.25)); // v2.11.1 — peak alpha 0.9 (was 0.75, v2.11 was 0.55)
+    siz.setX(i, p.size * (1 + t * 3.5)); // v2.13 — size grows ×4.5 over life (was ×3.2)
+    alp.setX(i, steamAlpha(p.age, p.life, p.peak)); // v2.13 — clear-gap alpha curve (was 0.9 × (1-t) × ramp(age/0.25))
   }
   pos.needsUpdate = true;
   siz.needsUpdate = true;
   alp.needsUpdate = true;
-  // ── Bubbles: rise through the liquid, faster when the boil is stronger ──
+  // ── Bubbles: born at fixed nucleation sites on the heated bottom, grow
+  // and accelerate as they rise, and BURST at the surface (v2.13) ──
   const intensity = Math.min(1.6, 0.6 + rate * 4);
+  // v2.13 — simmer vs rolling, from the real boil rate: simmer shows 6
+  // bubbles, mid 12, rolling all 18 (rest hidden with the zero-scale matrix).
+  const activeBubbleCount = rate < 0.3 ? 6 : rate < 1 ? 12 : 18;
+  const bubbleSizeMult = rate > 1 ? 1.5 : 1;
   for (let i = 0; i < BOIL_BUBBLE_COUNT; i++) {
     const b = fx.bubbleData[i];
-    if (!hasDepth || b.y <= info.bottomY + 0.01 || b.y > info.surfaceY) {
-      if (!hasDepth) {
-        _boilMatrix.makeScale(0.0001, 0.0001, 0.0001);
-        _boilMatrix.setPosition(0, -10, 0);
-        fx.bubbles.setMatrixAt(i, _boilMatrix);
-        continue;
-      }
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * info.surfaceR * 0.6;
-      b.x = Math.cos(a) * r;
-      b.z = Math.sin(a) * r;
-      b.y = info.bottomY + 0.02;
-      b.speed = (0.22 + Math.random() * 0.2) * intensity;
-      b.size = 0.014 + Math.random() * 0.02;
+    if (i >= activeBubbleCount || !hasDepth) {
+      _boilMatrix.makeScale(0.0001, 0.0001, 0.0001);
+      _boilMatrix.setPosition(0, -10, 0);
+      fx.bubbles.setMatrixAt(i, _boilMatrix);
+      continue;
     }
-    b.y += b.speed * dt;
+    if (b.y <= info.bottomY + 0.01 || b.y > info.surfaceY) {
+      if (b.y > info.surfaceY) {
+        // v2.13 — BURST: the bubble pops at the surface, throws the water
+        // (churn pulse) and releases its vapour as one steam puff.
+        spawnSteamPuff(fx, info, { x: b.x, z: b.z, size: 0.16 + Math.random() * 0.06 });
+        fx.churn = Math.min(1, fx.churn + 0.4);
+      }
+      // Respawn at the bubble's OWN nucleation site (fixed angle + radius,
+      // ±0.05 jitter) — not at a random disc point.
+      const site = fx.sites[b.siteIdx % fx.sites.length];
+      const rr = Math.max(0.01, info.surfaceR * site.rFrac + (Math.random() - 0.5) * 0.05);
+      b.x = Math.cos(site.angle) * rr;
+      b.z = Math.sin(site.angle) * rr;
+      b.y = info.bottomY + 0.02;
+      b.baseSpeed = (0.22 + Math.random() * 0.2) * intensity;
+      b.baseSize = 0.014 + Math.random() * 0.02;
+    }
+    // v2.13 — growth + acceleration: bubbles grow as vapour evaporates into
+    // them, and bigger bubbles rise faster (buoyancy).
+    const frac = Math.max(0, Math.min(1, (b.y - info.bottomY) / Math.max(0.001, info.surfaceY - info.bottomY)));
+    b.y += b.baseSpeed * (1 + 1.5 * frac) * dt;
+    b.size = b.baseSize * (1 + 2.0 * frac) * bubbleSizeMult;
     const wob = Math.sin(b.y * 22 + b.seed) * 0.008;
     _boilVec.set(b.x + wob, b.y, b.z);
     _boilScale.set(b.size, b.size, b.size);
@@ -4764,13 +4865,354 @@ function syncBoilingVisuals(vessel, simDt) {
     fx.bubbles.setMatrixAt(i, _boilMatrix);
   }
   fx.bubbles.instanceMatrix.needsUpdate = true;
-  // ── Surface churn: the liquid surface shivers while boiling ──
+  // ── Surface churn: localised pulses from bursting bubbles (v2.13) ──
+  // Replaces the old uniform whole-mesh wobble: each burst kicks the surface
+  // +0.012, decaying over 0.4 s; a rolling boil keeps the surface broken.
+  fx.churn = Math.max(0, fx.churn - dt / 0.4);
   const mg = vessel.liquid.meshGroup;
   if (mg) {
-    const t = performance.now() / 1000;
-    mg.position.y = Math.sin(t * 11 + fx.phase) * 0.005;
-    const s = 1 + Math.sin(t * 9 + fx.phase) * 0.008;
+    mg.position.y = 0.012 * fx.churn;
+    const s = 1 + 0.008 * fx.churn;
     mg.scale.set(s, 1, s);
+  }
+}
+
+// ── v2.13 — MOLECULE LAYER: ball-and-stick molecules in the gas chamber ──
+// The chamber used to show only a coloured glow + 40 free-electron dots —
+// no atoms, no bonds, nothing to break. This layer adds 6 representative
+// molecules (CPK atom colours, covalent-radius spheres, shared-pair electron
+// dots) that drift on lab time, vibrate harder as they heat, and play a
+// 3-phase break-and-reform animation when a reaction fires. VISUAL ONLY:
+// it never changes mole bookkeeping, flash, toast or telemetry.
+//   Homolytic split note: the break phase shows each shared electron dot
+// following one atom (homolytic split) — a simplification of the real
+// H₂+O₂ radical-chain mechanism, not a claim about the full pathway.
+const MOLECULE_ATOM_STYLE = {
+  H: { r: 0.03, color: "#f8fafc" },
+  O: { r: 0.05, color: "#ef4444" },
+  N: { r: 0.05, color: "#3b82f6" },
+  Cl: { r: 0.07, color: "#22c55e" },
+};
+const MOLECULE_COUNT = 6;
+const MOLECULE_BOND_R = 0.012;
+const MOLECULE_DOT_R = 0.012;
+const _molUp = new THREE.Vector3(0, 1, 0);
+const _molTmpA = new THREE.Vector3();
+const _molTmpB = new THREE.Vector3();
+const _molTmpDir = new THREE.Vector3();
+
+// Local atom layout for a molecule: bond length ~0.09–0.11 world units.
+// H2O is bent (~104.5°); NH3 is a shallow pyramid; diatomics are linear.
+function moleculeAtomPositions(atoms) {
+  if (atoms.length === 2) {
+    return [new THREE.Vector3(-0.05, 0, 0), new THREE.Vector3(0.05, 0, 0)];
+  }
+  if (atoms.length === 3 && atoms[1] === "O") { // H2O: O centre, H bent up
+    return [new THREE.Vector3(-0.075, 0.055, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.075, 0.055, 0)];
+  }
+  if (atoms.length === 4 && atoms[0] === "N") { // NH3: N centre, 3 H pyramid
+    return [
+      new THREE.Vector3(0, 0.02, 0),
+      new THREE.Vector3(0.08, -0.04, 0),
+      new THREE.Vector3(-0.04, -0.04, 0.069),
+      new THREE.Vector3(-0.04, -0.04, -0.069),
+    ];
+  }
+  // Fallback: small ring.
+  return atoms.map((_, i) => {
+    const a = (i / atoms.length) * Math.PI * 2;
+    return new THREE.Vector3(Math.cos(a) * 0.05, Math.sin(a) * 0.05, 0);
+  });
+}
+
+function moleculeBondPairs(atoms) {
+  if (atoms.length === 2) return [[0, 1]];
+  if (atoms.length === 3 && atoms[1] === "O") return [[0, 1], [1, 2]];
+  if (atoms.length === 4 && atoms[0] === "N") return [[0, 1], [0, 2], [0, 3]];
+  return atoms.map((_, i) => [i, (i + 1) % atoms.length]);
+}
+
+// Build one molecule object. `reuse` is an optional pool of { el, mesh }
+// atom meshes to reparent (reaction reform reuses the reactant atoms).
+// Every mesh owns its own geometry/material, so a traverse-dispose on the
+// group is always safe (no shared assets to kill twice).
+function buildMoleculeObject(specId, atoms, reuse = null) {
+  const group = new THREE.Group();
+  group.name = `Molecule ${specId}`;
+  const positions = moleculeAtomPositions(atoms);
+  const molAtoms = atoms.map((el, i) => {
+    const style = MOLECULE_ATOM_STYLE[el] || MOLECULE_ATOM_STYLE.H;
+    let mesh = null;
+    if (reuse) {
+      const ri = reuse.findIndex((r) => r.el === el);
+      if (ri >= 0) mesh = reuse.splice(ri, 1)[0].mesh;
+    }
+    if (!mesh) {
+      mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(style.r, 16, 12),
+        new THREE.MeshStandardMaterial({ color: style.color, roughness: 0.35, metalness: 0.05 })
+      );
+    }
+    mesh.frustumCulled = false;
+    mesh.position.copy(positions[i]);
+    group.add(mesh);
+    return { el, mesh, basePos: positions[i].clone(), kick: new THREE.Vector3() };
+  });
+  const pairs = moleculeBondPairs(atoms);
+  const bonds = pairs.map(([a, b]) => {
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(MOLECULE_BOND_R, MOLECULE_BOND_R, 1, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.1 })
+    );
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    const dots = [0, 1].map(() => {
+      const d = new THREE.Mesh(
+        new THREE.SphereGeometry(MOLECULE_DOT_R, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0xfde047 })
+      );
+      d.frustumCulled = false;
+      d.userData.escapeUntil = 0;
+      group.add(d);
+      return d;
+    });
+    return { mesh, a, b, dots };
+  });
+  return {
+    species: specId, group, atoms: molAtoms, bonds,
+    drift: {
+      angle: Math.random() * Math.PI * 2,
+      radFrac: 0.2 + Math.random() * 0.5,
+      yFrac: 0.15 + Math.random() * 0.65,
+      speedMult: 0.6 + Math.random() * 0.7,
+      phase: Math.random() * Math.PI * 2
+    }
+  };
+}
+
+function disposeMoleculeObject(mol) {
+  mol.group.traverse((c) => {
+    if (c.geometry) c.geometry.dispose();
+    if (c.material) c.material.dispose();
+  });
+  mol.group.removeFromParent();
+}
+
+// Place a bond cylinder between two atom positions (group-local space),
+// stretched by `scale` (1 = full bond, 0 = broken).
+function updateMoleculeBond(bond, posA, posB, scale) {
+  _molTmpDir.subVectors(posB, posA);
+  const len = Math.max(0.0001, _molTmpDir.length());
+  bond.mesh.position.copy(posA).addScaledVector(_molTmpDir, 0.5);
+  bond.mesh.quaternion.setFromUnitVectors(_molUp, _molTmpDir.normalize());
+  bond.mesh.scale.set(1, len * scale, 1);
+  bond.mesh.visible = scale > 0.02;
+}
+
+// Shared electron pair: two dots at the bond midpoint, offset perpendicular
+// (bonds live in the molecule's local XY plane, so +Z is perpendicular).
+// splitK 0 → pair at the midpoint; 1 → one dot follows each atom.
+function updateMoleculeDots(bond, posA, posB, splitK, ionizerOn, timeSec) {
+  _molTmpA.addVectors(posA, posB).multiplyScalar(0.5); // midpoint
+  bond.dots.forEach((d, k) => {
+    const off = k === 0 ? 0.018 : -0.018;
+    _molTmpB.set(_molTmpA.x, _molTmpA.y, _molTmpA.z + off);
+    if (splitK > 0) {
+      _molTmpB.lerp(k === 0 ? posA : posB, splitK);
+    }
+    if (ionizerOn) {
+      // Ionizer: the pair jitters, and a dot occasionally "escapes" into the
+      // free-electron swarm (it hides briefly — the swarm is right there).
+      if (Math.random() < 0.002) d.userData.escapeUntil = timeSec + 0.5;
+      d.position.set(
+        _molTmpB.x + (Math.random() - 0.5) * 0.012,
+        _molTmpB.y + (Math.random() - 0.5) * 0.012,
+        _molTmpB.z + (Math.random() - 0.5) * 0.012
+      );
+      d.visible = timeSec < d.userData.escapeUntil ? false : true;
+    } else {
+      d.position.copy(_molTmpB);
+      d.visible = true;
+    }
+  });
+}
+
+// Advance one molecule: drift + tumble + bond vibration.
+// `pose` (from a reaction animation) overrides position/stretch/bonds.
+function updateMoleculeObject(mol, refs, timeSec, tempC, ionizerOn, pose) {
+  const g = mol.group;
+  if (pose && pose.pos) {
+    g.position.copy(pose.pos);
+  } else {
+    // Drift (lab time, same absolute-time pattern as the electron swarm).
+    const ang = mol.drift.angle + timeSec * 0.05 * mol.drift.speedMult;
+    const rad = refs.innerR * mol.drift.radFrac;
+    const y = refs.bodyBottomY + 0.05 + (((mol.drift.yFrac + timeSec * 0.01 * mol.drift.speedMult) % 1) * refs.chamberH * 0.8);
+    g.position.set(Math.cos(ang) * rad, y, Math.sin(ang) * rad);
+  }
+  g.rotation.y = timeSec * 0.15 * mol.drift.speedMult + mol.drift.phase;
+  g.rotation.x = 0.2 * Math.sin(timeSec * 0.1 + mol.drift.phase);
+  // Vibration: bonds strain with heat; ×3 near the reaction threshold.
+  const nearThreshold = tempC >= 500 || ionizerOn;
+  const amp = (0.02 + Math.max(0, tempC) / 5000) * (nearThreshold ? 3 : 1);
+  const stretch = pose && pose.stretch ? pose.stretch : 1;
+  const bondScale = pose && pose.bondScale !== undefined ? pose.bondScale : 1;
+  const splitK = pose && pose.splitK !== undefined ? pose.splitK : 0;
+  const pos = [];
+  mol.atoms.forEach((a, i) => {
+    const vib = 1 + amp * Math.sin(timeSec * 10 + mol.drift.phase + i * 1.7);
+    _molTmpA.copy(a.basePos).multiplyScalar(vib * stretch).add(a.kick);
+    a.mesh.position.copy(_molTmpA);
+    pos.push(_molTmpA.clone());
+  });
+  mol.bonds.forEach((bond) => {
+    updateMoleculeBond(bond, pos[bond.a], pos[bond.b], bondScale);
+    updateMoleculeDots(bond, pos[bond.a], pos[bond.b], splitK, ionizerOn, timeSec);
+  });
+}
+
+function addMoleculeToLayer(refs, specId) {
+  const atoms = GAS_MOLECULE_COMPOSITION[specId];
+  if (!atoms) return null;
+  const mol = buildMoleculeObject(specId, atoms);
+  refs.moleculeLayer.add(mol.group);
+  return mol;
+}
+
+// 3-phase reaction animation driver (LAB time, ~1.5 s total):
+// (a) approach + stretch 0.5 s, (b) break 0.3 s, (c) reform 0.7 s.
+function advanceMoleculeReactionAnim(refs, anim, e, timeSec, tempC, ionizerOn) {
+  if (e < 0.5) {
+    // (a) approach + stretch: drift together, bonds stretch +30%, vibrate hard.
+    const k = THREE.MathUtils.smoothstep(e / 0.5, 0, 1);
+    anim.mols.forEach((mol, i) => {
+      _molTmpA.copy(anim.center).add(anim.offsets[i]);
+      const pos = anim.startPos[i].clone().lerp(_molTmpA, k);
+      updateMoleculeObject(mol, refs, timeSec, tempC, ionizerOn, { pos, stretch: 1 + 0.3 * k, bondScale: 1, splitK: 0 });
+    });
+  } else if (e < 0.8) {
+    // (b) break: bonds scale to 0, atoms kick apart, electron dots split.
+    const k = (e - 0.5) / 0.3;
+    anim.mols.forEach((mol, i) => {
+      mol.atoms.forEach((a) => {
+        const dir = a.basePos.lengthSq() > 1e-8 ? _molTmpB.copy(a.basePos).normalize() : _molTmpB.set(0, 1, 0);
+        a.kick.copy(dir).multiplyScalar(0.06 * k);
+      });
+      _molTmpA.copy(anim.center).add(anim.offsets[i]);
+      updateMoleculeObject(mol, refs, timeSec, tempC, ionizerOn, { pos: _molTmpA.clone(), stretch: 1.3, bondScale: 1 - k, splitK: k });
+    });
+  } else {
+    // (c) reform: atoms regroup into product molecules, new bonds grow 0 → full.
+    if (!anim.reformed) {
+      const pool = [];
+      anim.mols.forEach((m) => m.atoms.forEach((a) => pool.push({ el: a.el, mesh: a.mesh })));
+      anim.reformed = [];
+      for (let gi = 0; gi < anim.productCoeff; gi++) {
+        const mol = buildMoleculeObject(anim.productId, anim.prodAtoms, pool);
+        refs.moleculeLayer.add(mol.group);
+        anim.reformed.push(mol);
+      }
+      anim.mols.forEach((m) => { m.group.visible = false; });
+    }
+    const k = Math.min(1, (e - 0.8) / 0.7);
+    anim.reformed.forEach((mol, i) => {
+      _molTmpA.copy(anim.center).add(new THREE.Vector3((i - (anim.reformed.length - 1) / 2) * 0.12, 0, 0));
+      updateMoleculeObject(mol, refs, timeSec, tempC, ionizerOn, { pos: _molTmpA.clone(), stretch: 1, bondScale: k, splitK: 0 });
+    });
+  }
+}
+
+// Start the break-and-reform animation for a fired reaction. Called from
+// react() after the mole bookkeeping; the flash + toast still happen as
+// before. Visual only — it never touches the chemistry numbers.
+function startMoleculeReactionAnim(chamber, reactants, productId, productCoeff) {
+  const refs = chamber?.group?.userData?.gasChamberRefs;
+  if (!refs || !refs.moleculeLayer || refs._molAnim) return;
+  const prodAtoms = GAS_MOLECULE_COMPOSITION[productId];
+  if (!prodAtoms || !productCoeff) return;
+  // Pick the reacting molecules out of the layer (2 H₂ + 1 O₂, or 1 H₂ + 1 Cl₂).
+  const picked = [];
+  for (const r of reactants) {
+    if (!GAS_MOLECULE_COMPOSITION[r.id]) continue;
+    const found = refs.molecules.filter((m) => m.species === r.id && !picked.includes(m));
+    for (let i = 0; i < Math.min(r.coeff, found.length); i++) picked.push(found[i]);
+  }
+  if (!picked.length) return;
+  refs.molecules = refs.molecules.filter((m) => !picked.includes(m));
+  const center = new THREE.Vector3();
+  picked.forEach((m) => center.add(m.group.position));
+  center.multiplyScalar(1 / picked.length);
+  refs._molAnim = {
+    t0: simTimeSec,
+    mols: picked,
+    productId, prodAtoms, productCoeff,
+    center,
+    startPos: picked.map((m) => m.group.position.clone()),
+    offsets: picked.map((_, i) => new THREE.Vector3((i % 2 === 0 ? -1 : 1) * 0.05, 0, (Math.floor(i / 2) - 0.5) * 0.06)),
+    reformed: null
+  };
+}
+
+// Per-frame molecule layer sync (called from syncGasChamberVisuals).
+function syncMoleculeLayer(item, timeSec, mix, showParticles) {
+  const refs = item?.group?.userData?.gasChamberRefs;
+  if (!refs || !refs.moleculeLayer) return;
+  const gs = item.gasState;
+  const tempC = gs?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+  const ionizerOn = !!gs?.hvIonizerOn;
+  refs.moleculeLayer.visible = showParticles;
+  if (!showParticles) return;
+
+  // Reaction animation first: while it runs, the normal layer rebuild is
+  // suppressed so the animation owns the molecules.
+  const anim = refs._molAnim;
+  if (anim) {
+    const e = simTimeSec - anim.t0;
+    if (e >= 1.5) {
+      // Done: remove the animation groups; the normal layer rebuilds from
+      // the post-reaction mixture on the next frame.
+      anim.mols.forEach((m) => disposeMoleculeObject(m));
+      (anim.reformed || []).forEach((m) => disposeMoleculeObject(m));
+      refs._molAnim = null;
+    } else {
+      advanceMoleculeReactionAnim(refs, anim, e, timeSec, tempC, ionizerOn);
+    }
+  }
+
+  if (!refs._molAnim) {
+    // Normal layer: show only the dominant 1–2 gases that have a composition.
+    const comps = (mix?.components || [])
+      .filter((c) => (Number(c.moles) || 0) > 0.00001 && GAS_MOLECULE_COMPOSITION[c.specId])
+      .sort((a, b) => (Number(b.moles) || 0) - (Number(a.moles) || 0))
+      .slice(0, 2);
+    const sig = comps.map((c) => c.specId).join("|");
+    if (refs._moleculeSig !== sig) {
+      refs._moleculeSig = sig;
+      refs.molecules.forEach((m) => disposeMoleculeObject(m));
+      refs.molecules = [];
+      if (comps.length === 1) {
+        for (let i = 0; i < MOLECULE_COUNT; i++) {
+          const mol = addMoleculeToLayer(refs, comps[0].specId);
+          if (mol) refs.molecules.push(mol);
+        }
+      } else if (comps.length === 2) {
+        const m0 = Number(comps[0].moles) || 0;
+        const m1 = Number(comps[1].moles) || 0;
+        const f0 = m0 / Math.max(0.00001, m0 + m1);
+        const n0 = Math.max(2, Math.min(4, Math.round(MOLECULE_COUNT * f0)));
+        for (let i = 0; i < n0; i++) {
+          const mol = addMoleculeToLayer(refs, comps[0].specId);
+          if (mol) refs.molecules.push(mol);
+        }
+        for (let i = n0; i < MOLECULE_COUNT; i++) {
+          const mol = addMoleculeToLayer(refs, comps[1].specId);
+          if (mol) refs.molecules.push(mol);
+        }
+      }
+    }
+  }
+  for (const mol of refs.molecules) {
+    updateMoleculeObject(mol, refs, timeSec, tempC, ionizerOn, null);
   }
 }
 
@@ -4905,6 +5347,9 @@ function syncGasChamberVisuals(item, timeSec = 0) {
     const totalFill = mix ? mix.components.reduce((s, c) => s + (c.moles > 0 ? 1 : 0), 0) : (gs.fillMult || 1);
     refs.valveWheel.rotation.z = Math.max(0.65, totalFill * 0.65);
   }
+
+  // v2.13 — molecule layer (ball-and-stick): visual only, follows the particle toggle.
+  syncMoleculeLayer(item, timeSec, mix, showParticles);
 }
 
 function getSelectedOrPrimaryGasChamber() {

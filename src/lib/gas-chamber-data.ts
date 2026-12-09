@@ -219,6 +219,19 @@ const CHAMBER_ONLY_GASES: GasChamberSpec[] = [
 GAS_CHAMBER_GASES.push(...CHAMBER_ONLY_GASES);
 export const ALL_GAS_CHAMBER_SPECS: GasChamberSpec[] = [...ALL_BURNER_FLAME_SPECS.map(buildGasChamberSpec), ...CHAMBER_ONLY_GASES];
 
+// v2.13 — molecule composition for the ball-and-stick layer: which atoms each
+// gas is made of (atom symbols, in bond order). Only gases with a composition
+// get molecules; single atoms (He, Ar, Ne…) and unlisted species show none.
+export const GAS_MOLECULE_COMPOSITION: Record<string, string[]> = {
+  "gas:hydrogen": ["H", "H"],
+  "gas:oxygen": ["O", "O"],
+  "gas:chlorine": ["Cl", "Cl"],
+  "gas:nitrogen": ["N", "N"],
+  "gas:water": ["H", "O", "H"],
+  "gas:hcl": ["H", "Cl"],
+  "gas:ammonia": ["N", "H", "H", "H"],
+};
+
 export function getGasChamberSpecById(specId?: string | null): GasChamberSpec {
   if (!specId) return GAS_CHAMBER_GASES[11] || GAS_CHAMBER_GASES[0]; // Default N₂ or CH₄
   return ALL_GAS_CHAMBER_SPECS.find((s) => s.id === specId) || GAS_CHAMBER_GASES[0];
