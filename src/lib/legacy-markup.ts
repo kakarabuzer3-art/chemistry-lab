@@ -94,13 +94,12 @@ export const legacyMarkup = `<main class="app-shell">
         <!-- ========================================== -->
         <div class="dock-page is-active" id="dock-page-categories">
           <div class="category-list-header">
-            <span class="section-eyebrow">EQUIPMENT CATEGORIES</span>
-            <span class="category-count-pill">Suite</span>
+            <span class="section-eyebrow">EQUIPMENT</span>
           </div>
 
           <div class="category-cards-stack" role="region" aria-label="Equipment categories">
             <!-- Main Category Button: Measurement Equipments (Same sleek card design as apparatus!) -->
-            <button class="category-nav-card" id="cat-card-measuring" type="button" aria-label="Open Measurement Equipments">
+            <button class="category-nav-card" id="cat-card-measuring" type="button" aria-label="Open Measurement Equipment">
               <div class="cat-card-left">
                 <span class="cat-card-icon">
                   <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
@@ -110,20 +109,18 @@ export const legacyMarkup = `<main class="app-shell">
                   </svg>
                 </span>
                 <div class="cat-card-text">
-                  <strong class="cat-card-title">Measurement Equipments</strong>
-                  <span class="cat-card-subtitle">Beakers, Flasks, Round Flasks, Test Tubes, Gas Chamber, Droppers &amp; Thermometers</span>
+                  <strong class="cat-card-title">Measurement Equipment</strong>
                 </div>
               </div>
               <div class="cat-card-right">
-                <span class="cat-card-badge">7 Tools</span>
                 <span class="cat-card-arrow" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </span>
               </div>
             </button>
 
-            <!-- Category Button: Lab Burner (Exact same layout & design style!) -->
-            <button class="category-nav-card" id="cat-card-burner" type="button" aria-label="Open Lab Burner">
+            <!-- Category Button: Heating & Weighing -->
+            <button class="category-nav-card" id="cat-card-heating" type="button" aria-label="Open Heating and Weighing">
               <div class="cat-card-left">
                 <span class="cat-card-icon">
                   <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
@@ -132,35 +129,11 @@ export const legacyMarkup = `<main class="app-shell">
                   </svg>
                 </span>
                 <div class="cat-card-text">
-                  <strong class="cat-card-title">Lab Burner</strong>
-                  <span class="cat-card-subtitle">Bunsen Flame &amp; Heating</span>
+                  <strong class="cat-card-title">Heating &amp; Weighing</strong>
                 </div>
               </div>
               <div class="cat-card-right">
-                <span class="cat-card-badge">Heat</span>
-                <span class="cat-card-arrow" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
-              </div>
-            </button>
-
-            <!-- Category Button: Digital Balance (Tarazo) -- same layout & design style -->
-            <button class="category-nav-card" id="cat-card-balance" type="button" aria-label="Open Digital Balance">
-              <div class="cat-card-left">
-                <span class="cat-card-icon">
-                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                    <path d="M5 9h14M7 9v2h10V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                    <path d="M4 13.5l1.5-2.5h13l1.5 2.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-                    <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
-                  </svg>
-                </span>
-                <div class="cat-card-text">
-                  <strong class="cat-card-title">Digital Balance (Tarazo)</strong>
-                  <span class="cat-card-subtitle">Weighing · Mass, Moles &amp; Molecules</span>
-                </div>
-              </div>
-              <div class="cat-card-right">
-                <span class="cat-card-badge">Weigh</span>
+                <span class="cat-card-badge">Heat &amp; Weigh</span>
                 <span class="cat-card-arrow" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </span>
@@ -193,8 +166,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="category-count-pill" id="tools-count-pill">7 TOOLS</span>
-              <span class="version-pill">v2.12.2 · 2026-12-09</span>
+              <span class="version-text">v2.14 · 2026-12-09</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -217,7 +189,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Beaker</strong>
-                <span class="card-subtitle">Griffin Low Form</span>
               </div>
             </article>
 
@@ -234,7 +205,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Conical Flask</strong>
-                <span class="card-subtitle">Erlenmeyer Narrow</span>
               </div>
             </article>
 
@@ -254,7 +224,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Dropper</strong>
-                <span class="card-subtitle">Calibrated Volumetric</span>
               </div>
             </article>
 
@@ -273,7 +242,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Thermometer</strong>
-                <span class="card-subtitle">Smart Modular Hub</span>
               </div>
             </article>
 
@@ -290,7 +258,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Test Tube</strong>
-                <span class="card-subtitle">Borosilicate 3.3 · Round Base</span>
               </div>
             </article>
 
@@ -307,7 +274,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Round Flask</strong>
-                <span class="card-subtitle">Spherical Boiling · Boro 3.3</span>
               </div>
             </article>
 
@@ -326,7 +292,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Gas Chamber</strong>
-                <span class="card-subtitle">Gas Phase · B.P./M.P. · e⁻</span>
               </div>
             </article>
           </div>
@@ -564,9 +529,9 @@ export const legacyMarkup = `<main class="app-shell">
         <div class="dock-page" id="dock-page-thermometer" hidden>
           <!-- Navigation Back Bar -->
           <div class="subpage-nav-bar">
-            <button class="subpage-back-button" id="thermometer-back-btn" type="button" title="Return to Measurement Equipments">
+            <button class="subpage-back-button" id="thermometer-back-btn" type="button" title="Return to Measurement Equipment">
               <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Back to Equipments</span>
+              <span>Back to Equipment</span>
             </button>
           </div>
 
@@ -694,6 +659,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <option value="3642.0">Carbon (C) · Sublimation: 3642.00 °C (3915 K)</option>
                 </optgroup>
               </select>
+              <div class="studio-field-note">Heats the probe vessel: <span id="phase-target-label">—</span></div>
             </div>
           </div>
 
@@ -729,17 +695,18 @@ export const legacyMarkup = `<main class="app-shell">
         </div>
 
         <!-- ========================================== -->
-        <!-- VIEW PAGE 4: LAB BURNER SUB-PAGE            -->
         <!-- ========================================== -->
-        <div class="dock-page" id="dock-page-burner" hidden>
+        <!-- VIEW PAGE: HEATING & WEIGHING SUB-PAGE      -->
+        <!-- ========================================== -->
+        <div class="dock-page" id="dock-page-heating" hidden>
           <div class="subpage-nav-bar">
-            <button class="subpage-back-button" id="burner-back-btn" type="button" title="Return to Categories">
+            <button class="subpage-back-button" id="heating-back-btn" type="button" title="Return to Categories">
               <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span>Back to Categories</span>
             </button>
           </div>
 
-          <div class="subpage-header" id="burner-subpage-header">
+          <div class="subpage-header" id="heating-subpage-header">
             <div class="subpage-header-left">
               <span class="subpage-header-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" class="m-svg">
@@ -747,194 +714,29 @@ export const legacyMarkup = `<main class="app-shell">
                   <path d="M7 20.5h10M9 17.5h6M10.5 17.5v3M13.5 17.5v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
                 </svg>
               </span>
-              <span class="section-eyebrow subpage-title-text">LAB BURNER</span>
+              <span class="section-eyebrow subpage-title-text">HEATING &amp; WEIGHING</span>
             </div>
-            <div class="subpage-header-right">
-              <button class="burner-bench-pill-btn" id="burner-stage-add-btn" type="button" title="Add or Focus Electric Burner on 3D Bench">1200 W · BENCH</button>
-            </div>
+            <div class="subpage-header-right"></div>
           </div>
 
-          <div class="thermo-studio-section burner-control-studio" id="burner-controls-studio">
-
-            <!-- ── Tier 1: Ignition Command & Unit Scale Header ── -->
-            <div class="studio-section-title">
-              <span>FLAME &amp; POWER CONTROLS</span>
-              <div class="burner-header-controls">
-                <div class="burner-unit-switch" role="group" aria-label="Burner Temperature Scale">
-                  <button class="burner-unit-btn is-active" data-burner-unit="C" type="button" title="Centigrade (°C)">°C</button>
-                  <button class="burner-unit-btn" data-burner-unit="F" type="button" title="Fahrenheit (°F)">°F</button>
-                  <button class="burner-unit-btn" data-burner-unit="K" type="button" title="Kelvin (K)">K</button>
+          <!-- Heating & Weighing cards: click a card to open its details below -->
+          <div class="measuring-grid" role="region" aria-label="Heating and weighing tools">
+            <article class="measuring-card" id="card-burner" data-type="burner" tabindex="0" role="button" aria-label="Lab Burner">
+              <div class="card-header-row">
+                <div class="card-type-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M12 2.5c2.2 3.2 4.5 5.6 4.5 9a4.5 4.5 0 1 1-9 0c0-2.1 1-4 2.4-5.7.2 1.4 1.1 2.4 2.1 2.7 0-2.3.4-4.2 0-6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M7 20.5h10M9 17.5h6M10.5 17.5v3M13.5 17.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
                 </div>
-                <span class="burner-status-pill" id="burner-live-status">STANDBY · CH₄</span>
+                <span class="card-standard-badge" id="badge-burner">1200 W</span>
               </div>
-            </div>
-
-            <div class="burner-power-row">
-              <button class="burner-rocker-btn" id="burner-power-toggle" type="button" aria-pressed="false">
-                <span class="burner-led" id="burner-power-led" aria-hidden="true"></span>
-                <span id="burner-power-label">IGNITION: OFF</span>
-              </button>
-              <span class="burner-unit-tag" id="burner-selected-unit">No burner on bench</span>
-            </div>
-            <!-- v2.11 — one-click mount: no dragging needed (mirrors the pan button on the Balance page) -->
-            <button class="balance-place-btn" id="burner-place-on-burner-btn" type="button" title="Place the selected vessel on the burner grate">⇪ Place selected vessel on burner</button>
-
-            <!-- ── Tier 2: Gas Identity & Verified Real-World Limits ── -->
-            <div class="burner-spectra-studio">
-              <div class="burner-spectra-header">
-                <span class="burner-spectra-title">CHEMISTRY LAB GASES</span>
-                <span class="burner-spectra-pill" id="burner-spectrum-badge">CH₄ · 431 nm</span>
+              <div class="card-info">
+                <strong class="card-title">Lab Burner</strong>
               </div>
+            </article>
 
-              <div class="burner-gas-chips" id="burner-gas-chips">
-                <button class="burner-gas-chip is-active" data-flame-id="gas:methane"   type="button" title="Natural Gas / Methane (Max 1950°C in air)">CH₄ Gas</button>
-                <button class="burner-gas-chip"           data-flame-id="gas:oxygen"    type="button" title="Oxy-Methane: Pure O₂ + CH₄ (Max 2810°C)">O₂+CH₄</button>
-                <button class="burner-gas-chip"           data-flame-id="gas:hydrogen"  type="button" title="Pure Hydrogen (Max 2045°C equilibrium)">H₂ Clean</button>
-                <button class="burner-gas-chip"           data-flame-id="gas:propane"   type="button" title="Propane LPG (Max 1967°C)">C₃H₈ LPG</button>
-                <button class="burner-gas-chip"           data-flame-id="gas:butane"    type="button" title="n-Butane (Max 1970°C)">C₄H₁₀</button>
-                <button class="burner-gas-chip"           data-flame-id="gas:acetylene" type="button" title="Acetylene in Air (Max 2500°C)">C₂H₂ Air</button>
-                <button class="burner-gas-chip"           data-flame-id="gas:co"        type="button" title="Carbon Monoxide (Max 2121°C)">CO Gas</button>
-                <button class="burner-gas-chip"           data-flame-id="gas:nitrogen"  type="button" title="Nitrogen (Inert Non-Flammable Gas)">N₂ Inert</button>
-              </div>
-
-              <input type="search" id="burner-element-search" class="burner-search-input"
-                placeholder="Search lab gas or flame element (CH4, O2, H2, C3H8, Cu, Na...)"
-                aria-label="Search chemistry lab gas or element"/>
-
-              <select class="action-dock-select burner-element-select" id="burner-element-select"
-                aria-label="Select Chemistry Lab Gas or Flame Test">
-                <option value="gas:methane">CH₄ · Natural Gas / Methane (Max 1950°C)</option>
-              </select>
-
-              <!-- Selected Gas Info Banner (untruncated 2-line wrap) -->
-              <div class="burner-spectrum-banner" id="burner-spectrum-banner">
-                <span class="burner-flame-orb" id="burner-flame-orb" aria-hidden="true"></span>
-                <div class="burner-spectrum-meta">
-                  <strong id="burner-spectrum-name">Natural Gas / Methane (CH₄)</strong>
-                  <small id="burner-spectrum-detail">Auto-ignites 537–580°C · Max air flame 1950°C (O₂: 2810°C)</small>
-                </div>
-              </div>
-
-              <!-- Hard Real-World Max Ceiling Grid (°C | °F | K) -->
-              <div class="burner-maxtemp-card" id="burner-maxtemp-card">
-                <div class="burner-maxtemp-cell">
-                  <span>MAX LIMIT °C</span>
-                  <strong id="burner-max-c" class="is-c">1950 °C</strong>
-                </div>
-                <div class="burner-maxtemp-cell is-divider">
-                  <span>MAX LIMIT °F</span>
-                  <strong id="burner-max-f" class="is-f">3542 °F</strong>
-                </div>
-                <div class="burner-maxtemp-cell">
-                  <span>MAX LIMIT K</span>
-                  <strong id="burner-max-k" class="is-k">2223 K</strong>
-                </div>
-              </div>
-
-              <!-- Auto-Ignition & Live Flame Range Strip -->
-              <div class="burner-limits-strip">
-                <div class="burner-limit-pill">
-                  <span>AUTO-IGNITE / ROLE</span>
-                  <strong id="burner-autoignite-val">537–580 °C</strong>
-                </div>
-                <div class="burner-limit-pill">
-                  <span>LIVE → MAX RANGE</span>
-                  <strong id="burner-range-val">21.5 → 1950 °C</strong>
-                </div>
-              </div>
-            </div>
-
-            <!-- ── Tier 3: Precision Output & Flow Controls ── -->
-            <div class="burner-slider-group">
-              <div class="burner-slider-row">
-                <div class="burner-slider-label">
-                  <span>Flame Dimmer</span>
-                  <strong id="burner-intensity-val">68%</strong>
-                </div>
-                <div class="burner-dimmer-track-wrap">
-                  <div class="burner-dimmer-gradient" aria-hidden="true"></div>
-                  <input type="range" id="burner-intensity-slider" class="burner-range-input burner-dimmer-slider"
-                    min="0" max="100" step="1" value="68" aria-label="Burner Flame Dimmer"/>
-                </div>
-                <div class="burner-preset-row burner-preset-row-5">
-                  <button class="burner-preset-btn" data-intensity-preset="10"  type="button">10%</button>
-                  <button class="burner-preset-btn" data-intensity-preset="25"  type="button">25%</button>
-                  <button class="burner-preset-btn" data-intensity-preset="50"  type="button">50%</button>
-                  <button class="burner-preset-btn" data-intensity-preset="75"  type="button">75%</button>
-                  <button class="burner-preset-btn" data-intensity-preset="100" type="button">100%</button>
-                </div>
-              </div>
-
-              <div class="burner-slider-row">
-                <div class="burner-slider-label">
-                  <span>Gas Valve Flow</span>
-                  <strong id="burner-fuel-val">75%</strong>
-                </div>
-                <input type="range" id="burner-fuel-slider" class="burner-range-input"
-                  min="0" max="100" step="1" value="75" aria-label="Burner Gas Flow"/>
-              </div>
-            </div>
-
-            <div class="burner-preset-row">
-              <button class="burner-preset-btn" data-burner-preset="low"  type="button">Low 25%</button>
-              <button class="burner-preset-btn" data-burner-preset="med"  type="button">Med 65%</button>
-              <button class="burner-preset-btn" data-burner-preset="max"  type="button">Max 100%</button>
-              <button class="burner-preset-btn is-off" data-burner-preset="off" type="button">Turn Off</button>
-            </div>
-
-            <!-- ── Tier 4: Live Bench Telemetry Readout ── -->
-            <div class="burner-thermal-readout" id="burner-target-readout">
-              Tap IGNITION: ON, select a gas, or drag any Beaker/Flask onto the 3D grate to heat.
-            </div>
-          </div>
-
-        </div>
-      </div>
-
-        <!-- ========================================== -->
-        <!-- VIEW PAGE: DIGITAL BALANCE (TARAZO) SUB-PAGE -->
-        <!-- ========================================== -->
-        <div class="dock-page" id="dock-page-balance" hidden>
-          <div class="subpage-nav-bar">
-            <button class="subpage-back-button" id="balance-back-btn" type="button" title="Return to Categories">
-              <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Back to Categories</span>
-            </button>
-          </div>
-
-          <div class="subpage-header" id="balance-subpage-header">
-            <div class="subpage-header-left">
-              <span class="subpage-header-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" class="m-svg">
-                  <path d="M5 9h14M7 9v2h10V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M4 13.5l1.5-2.5h13l1.5 2.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-                  <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
-                </svg>
-              </span>
-              <span class="section-eyebrow subpage-title-text">DIGITAL BALANCE (TARAZO)</span>
-            </div>
-            <div class="subpage-header-right">
-              <span class="burner-bench-pill-btn">g · kg · mg · mol · N</span>
-            </div>
-          </div>
-
-          <!-- ── DIGITAL ANALYTICAL BALANCE (TARAZO) STUDIO — ITS OWN SECTION ── -->
-          <div class="thermo-studio-section balance-control-studio" id="balance-controls-studio">
-            <div class="studio-section-title">
-              <span>DIGITAL BALANCE (TARAZO)</span>
-              <div class="burner-header-controls">
-                <select class="balance-cap-select" id="scale-capacity-select" aria-label="Digital Balance Capacity Model">
-                  <option value="500">500 g · 0.1 mg</option>
-                  <option value="2200" selected>2200 g · 1 mg</option>
-                  <option value="5000">5 kg · 0.01 g</option>
-                  <option value="15000">15 kg · 0.1 g</option>
-                </select>
-                <button class="burner-bench-pill-btn balance-bench-btn" id="scale-stage-add-btn" type="button" title="Add or Focus Digital Balance (Tarazo) on 3D Bench">+ ADD TARAZO</button>
-              </div>
-            </div>
-
-            <!-- Draggable & Clickable Digital Scale Bench Card -->
-            <article class="measuring-card balance-bench-card" id="card-scale" data-type="scale" tabindex="0" role="button" aria-label="Drag or click to add Digital Analytical Balance (Tarazo) to bench">
+            <article class="measuring-card" id="card-balance" data-type="scale" tabindex="0" role="button" aria-label="Digital Balance">
               <div class="card-header-row">
                 <div class="card-type-icon balance-accent">
                   <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
@@ -943,111 +745,283 @@ export const legacyMarkup = `<main class="app-shell">
                     <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge badge-balance" id="badge-scale">OIML CLASS II · DRAG</span>
+                <span class="card-standard-badge badge-balance" id="badge-balance">OIML II</span>
               </div>
               <div class="card-info">
-                <strong class="card-title">Digital Balance (Tarazo)</strong>
-                <span class="card-subtitle">Drag onto Bench · Drop Any Vessel on Pan · R Rotate</span>
+                <strong class="card-title">Digital Balance</strong>
               </div>
             </article>
+          </div>
 
-            <!-- Backlit LCD Readout Preview -->
-            <div class="balance-lcd-panel" id="balance-lcd-panel">
-              <div class="balance-lcd-top">
-                <span class="balance-status-pill" id="balance-status-pill">STABLE</span>
-                <span class="balance-target-tag" id="balance-target-tag">No vessel on pan</span>
+          <!-- Burner details (opens below the cards) -->
+          <div id="burner-details" hidden>
+            <button class="burner-bench-pill-btn" id="burner-stage-add-btn" type="button" title="Add or Focus Electric Burner on 3D Bench">1200 W · BENCH</button>
+            <div class="thermo-studio-section burner-control-studio" id="burner-controls-studio">
+
+              <!-- ── Tier 1: Ignition Command & Unit Scale Header ── -->
+              <div class="studio-section-title">
+                <span>FLAME &amp; POWER CONTROLS</span>
+                <div class="burner-header-controls">
+                  <div class="burner-unit-switch" role="group" aria-label="Burner Temperature Scale">
+                    <button class="burner-unit-btn is-active" data-burner-unit="C" type="button" title="Centigrade (°C)">°C</button>
+                    <button class="burner-unit-btn" data-burner-unit="F" type="button" title="Fahrenheit (°F)">°F</button>
+                    <button class="burner-unit-btn" data-burner-unit="K" type="button" title="Kelvin (K)">K</button>
+                  </div>
+                  <span class="burner-status-pill" id="burner-live-status">STANDBY · CH₄</span>
+                </div>
               </div>
-              <div class="balance-lcd-hero">
-                <strong id="balance-hero-val">0.000</strong>
-                <span id="balance-hero-unit">g</span>
+
+              <div class="burner-power-row">
+                <button class="burner-rocker-btn" id="burner-power-toggle" type="button" aria-pressed="false">
+                  <span class="burner-led" id="burner-power-led" aria-hidden="true"></span>
+                  <span id="burner-power-label">IGNITION: OFF</span>
+                </button>
+                <span class="burner-unit-tag" id="burner-selected-unit">No burner on bench</span>
               </div>
-              <div class="balance-lcd-sub" id="balance-tare-meta">
-                Gross 0.00 g · Tare 0.00 g · Max 2200 g (d = 0.001 g)
+
+              <!-- ── Tier 2: Gas Identity & Verified Real-World Limits ── -->
+              <div class="burner-spectra-studio">
+                <div class="burner-spectra-header">
+                  <span class="burner-spectra-title">CHEMISTRY LAB GASES</span>
+                  <span class="burner-spectra-pill" id="burner-spectrum-badge">CH₄ · 431 nm</span>
+                </div>
+
+                <div class="burner-gas-chips" id="burner-gas-chips">
+                  <button class="burner-gas-chip is-active" data-flame-id="gas:methane"   type="button" title="Natural Gas / Methane (Max 1950°C in air)">CH₄ Gas</button>
+                  <button class="burner-gas-chip"           data-flame-id="gas:oxygen"    type="button" title="Oxy-Methane: Pure O₂ + CH₄ (Max 2810°C)">O₂+CH₄</button>
+                  <button class="burner-gas-chip"           data-flame-id="gas:hydrogen"  type="button" title="Pure Hydrogen (Max 2045°C equilibrium)">H₂ Clean</button>
+                  <button class="burner-gas-chip"           data-flame-id="gas:propane"   type="button" title="Propane LPG (Max 1967°C)">C₃H₈ LPG</button>
+                  <button class="burner-gas-chip"           data-flame-id="gas:butane"    type="button" title="n-Butane (Max 1970°C)">C₄H₁₀</button>
+                  <button class="burner-gas-chip"           data-flame-id="gas:acetylene" type="button" title="Acetylene in Air (Max 2500°C)">C₂H₂ Air</button>
+                  <button class="burner-gas-chip"           data-flame-id="gas:co"        type="button" title="Carbon Monoxide (Max 2121°C)">CO Gas</button>
+                  <button class="burner-gas-chip"           data-flame-id="gas:nitrogen"  type="button" title="Nitrogen (Inert Non-Flammable Gas)">N₂ Inert</button>
+                </div>
+
+                <input type="search" id="burner-element-search" class="burner-search-input"
+                  placeholder="Search lab gas or flame element (CH4, O2, H2, C3H8, Cu, Na...)"
+                  aria-label="Search chemistry lab gas or element"/>
+
+                <select class="action-dock-select burner-element-select" id="burner-element-select"
+                  aria-label="Select Chemistry Lab Gas or Flame Test">
+                  <option value="gas:methane">CH₄ · Natural Gas / Methane (Max 1950°C)</option>
+                </select>
+
+                <!-- Selected Gas Info Banner (untruncated 2-line wrap) -->
+                <div class="burner-spectrum-banner" id="burner-spectrum-banner">
+                  <span class="burner-flame-orb" id="burner-flame-orb" aria-hidden="true"></span>
+                  <div class="burner-spectrum-meta">
+                    <strong id="burner-spectrum-name">Natural Gas / Methane (CH₄)</strong>
+                    <small id="burner-spectrum-detail">Auto-ignites 537–580°C · Max air flame 1950°C (O₂: 2810°C)</small>
+                  </div>
+                </div>
+
+                <!-- Hard Real-World Max Ceiling Grid (°C | °F | K) -->
+                <div class="burner-maxtemp-card" id="burner-maxtemp-card">
+                  <div class="burner-maxtemp-cell">
+                    <span>MAX LIMIT °C</span>
+                    <strong id="burner-max-c" class="is-c">1950 °C</strong>
+                  </div>
+                  <div class="burner-maxtemp-cell is-divider">
+                    <span>MAX LIMIT °F</span>
+                    <strong id="burner-max-f" class="is-f">3542 °F</strong>
+                  </div>
+                  <div class="burner-maxtemp-cell">
+                    <span>MAX LIMIT K</span>
+                    <strong id="burner-max-k" class="is-k">2223 K</strong>
+                  </div>
+                </div>
+
+                <!-- Auto-Ignition & Live Flame Range Strip -->
+                <div class="burner-limits-strip">
+                  <div class="burner-limit-pill">
+                    <span>AUTO-IGNITE / ROLE</span>
+                    <strong id="burner-autoignite-val">537–580 °C</strong>
+                  </div>
+                  <div class="burner-limit-pill">
+                    <span>LIVE → MAX RANGE</span>
+                    <strong id="burner-range-val">21.5 → 1950 °C</strong>
+                  </div>
+                </div>
+              </div>
+
+              <!-- ── Tier 3: Precision Output & Flow Controls ── -->
+              <div class="burner-slider-group">
+                <div class="burner-slider-row">
+                  <div class="burner-slider-label">
+                    <span>Flame Dimmer</span>
+                    <strong id="burner-intensity-val">68%</strong>
+                  </div>
+                  <div class="burner-dimmer-track-wrap">
+                    <div class="burner-dimmer-gradient" aria-hidden="true"></div>
+                    <input type="range" id="burner-intensity-slider" class="burner-range-input burner-dimmer-slider"
+                      min="0" max="100" step="1" value="68" aria-label="Burner Flame Dimmer"/>
+                  </div>
+                  <div class="burner-preset-row burner-preset-row-5">
+                    <button class="burner-preset-btn" data-intensity-preset="10"  type="button">10%</button>
+                    <button class="burner-preset-btn" data-intensity-preset="25"  type="button">25%</button>
+                    <button class="burner-preset-btn" data-intensity-preset="50"  type="button">50%</button>
+                    <button class="burner-preset-btn" data-intensity-preset="75"  type="button">75%</button>
+                    <button class="burner-preset-btn" data-intensity-preset="100" type="button">100%</button>
+                  </div>
+                </div>
+
+                <div class="burner-slider-row">
+                  <div class="burner-slider-label">
+                    <span>Gas Valve Flow</span>
+                    <strong id="burner-fuel-val">75%</strong>
+                  </div>
+                  <input type="range" id="burner-fuel-slider" class="burner-range-input"
+                    min="0" max="100" step="1" value="75" aria-label="Burner Gas Flow"/>
+                </div>
+              </div>
+
+              <div class="burner-preset-row">
+                <button class="burner-preset-btn" data-burner-preset="low"  type="button">Low 25%</button>
+                <button class="burner-preset-btn" data-burner-preset="med"  type="button">Med 65%</button>
+                <button class="burner-preset-btn" data-burner-preset="max"  type="button">Max 100%</button>
+                <button class="burner-preset-btn is-off" data-burner-preset="off" type="button">Turn Off</button>
+              </div>
+
+              <!-- ── Tier 4: Live Bench Telemetry Readout ── -->
+              <div class="burner-thermal-readout" id="burner-target-readout">
+                Tap IGNITION: ON, select a gas, or drag any Beaker/Flask onto the 3D grate to heat.
               </div>
             </div>
+          </div>
 
-            <!-- Tactile Balance Softkeys: Tare / Clear Tare / Unit Cycle / Hold -->
-            <div class="balance-action-row">
-              <button class="balance-key-btn is-tare" id="balance-tare-btn" type="button" title="Zero current vessel mass (TARE)">TARE (0)</button>
-              <button class="balance-key-btn" id="balance-clear-tare-btn" type="button" title="Restore Gross Weight">GROSS</button>
-              <button class="balance-key-btn" id="balance-unit-cycle-btn" type="button" title="Cycle Measurement Unit (A-Z)">UNIT ⟳</button>
-              <button class="balance-key-btn" id="balance-hold-btn" type="button" aria-pressed="false" title="Freeze / Hold Reading">HOLD</button>
-            </div>
-            <button class="balance-place-btn" id="balance-place-on-pan-btn" type="button" title="Place the selected vessel on the balance pan">⇪ Place selected vessel on pan</button>
-            <div class="balance-3d-hint">3D buttons — Green TARE zeroes the vessel · Blue UNIT changes the unit · Amber HOLD freezes the reading · drag any vessel onto the pan, or use Place on pan</div>
+          <!-- Balance details (opens below the cards) -->
+          <div id="balance-details" hidden>
+            <div class="thermo-studio-section balance-control-studio" id="balance-controls-studio">
+              <div class="studio-section-title">
+                <span>DIGITAL BALANCE</span>
+                <div class="burner-header-controls">
+                  <select class="balance-cap-select" id="scale-capacity-select" aria-label="Digital Balance Capacity Model">
+                    <option value="500">500 g · 0.1 mg</option>
+                    <option value="2200" selected>2200 g · 1 mg</option>
+                    <option value="5000">5 kg · 0.01 g</option>
+                    <option value="15000">15 kg · 0.1 g</option>
+                  </select>
+                  <button class="burner-bench-pill-btn balance-bench-btn" id="scale-stage-add-btn" type="button" title="Add or Focus Digital Balance on 3D Bench">+ ADD BALANCE</button>
+                </div>
+              </div>
 
-            <!-- Unit Selector (A to Z: g, kg, mg, µg, mol, mmol, molecules, N, Da, ct, oz, lb...) -->
-            <div class="balance-field-block">
-              <div class="balance-field-head">
-                <label class="gaschamber-label" for="balance-unit-select">Measurement Unit (A–Z Mass / Mol / Force)</label>
-              </div>
-              <div class="balance-unit-chips" id="balance-unit-chips">
-                <button class="burner-gas-chip is-active" data-bal-unit="g" type="button">g</button>
-                <button class="burner-gas-chip" data-bal-unit="kg" type="button">kg</button>
-                <button class="burner-gas-chip" data-bal-unit="mg" type="button">mg</button>
-                <button class="burner-gas-chip" data-bal-unit="ug" type="button">µg</button>
-                <button class="burner-gas-chip" data-bal-unit="mol" type="button">mol</button>
-                <button class="burner-gas-chip" data-bal-unit="mmol" type="button">mmol</button>
-                <button class="burner-gas-chip" data-bal-unit="molecules" type="button">N₀</button>
-                <button class="burner-gas-chip" data-bal-unit="N" type="button">N</button>
-              </div>
-              <select class="action-dock-select" id="balance-unit-select" aria-label="All Weight, Mass, Mole &amp; Force Units"></select>
-            </div>
+              <!-- Draggable & Clickable Digital Scale Bench Card -->
+              <article class="measuring-card balance-bench-card" id="card-scale" data-type="scale" tabindex="0" role="button" aria-label="Drag or click to add Digital Analytical Balance to bench">
+                <div class="card-header-row">
+                  <div class="card-type-icon balance-accent">
+                    <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                      <path d="M5 9h14M7 9v2h10V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                      <path d="M4 13.5l1.5-2.5h13l1.5 2.5v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                      <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
+                    </svg>
+                  </div>
+                  <span class="card-standard-badge badge-balance" id="badge-scale">OIML CLASS II · DRAG</span>
+                </div>
+                <div class="card-info">
+                  <strong class="card-title">Digital Balance</strong>
+                  <span class="card-subtitle">Drag onto Bench · Drop Any Vessel on Pan · R Rotate</span>
+                </div>
+              </article>
 
-            <!-- Chemical Formula & Reagent Calculator -->
-            <div class="balance-field-block">
-              <div class="balance-field-head">
-                <label class="gaschamber-label" for="balance-substance-select">Chemical Substance / Formula (M &amp; ρ)</label>
-                <span class="balance-molar-pill" id="balance-molar-mass-pill">M = 18.015 g/mol</span>
+              <!-- Backlit LCD Readout Preview -->
+              <div class="balance-lcd-panel" id="balance-lcd-panel">
+                <div class="balance-lcd-top">
+                  <span class="balance-status-pill" id="balance-status-pill">STABLE</span>
+                  <span class="balance-target-tag" id="balance-target-tag">No vessel on pan</span>
+                </div>
+                <div class="balance-lcd-hero">
+                  <strong id="balance-hero-val">0.000</strong>
+                  <span id="balance-hero-unit">g</span>
+                </div>
+                <div class="balance-lcd-sub" id="balance-tare-meta">
+                  Gross 0.00 g · Tare 0.00 g · Max 2200 g (d = 0.001 g)
+                </div>
               </div>
-              <select class="action-dock-select" id="balance-substance-select" aria-label="Select Reagent or Element for Balance Formula"></select>
-              <div class="balance-formula-row">
-                <input type="text" id="balance-formula-input" class="balance-formula-input" value="H2O" placeholder="Custom formula: CuSO4.5H2O, Ca(OH)2, NaCl..." aria-label="Custom Chemical Formula"/>
-                <button type="button" id="balance-formula-apply-btn" class="balance-key-btn is-apply">Apply M</button>
-              </div>
-            </div>
 
-            <!-- Kam / Ziyada Calibration & Sample Mass Adjustment -->
-            <div class="balance-field-block">
-              <div class="balance-field-head">
-                <span class="gaschamber-label">Adjust Sample Weight (Kam / Ziyada)</span>
-                <span class="balance-sample-pill" id="balance-added-mass-pill">+0.00 g</span>
+              <!-- Tactile Balance Softkeys: Tare / Clear Tare / Unit Cycle / Hold -->
+              <div class="balance-action-row">
+                <button class="balance-key-btn is-tare" id="balance-tare-btn" type="button" title="Zero current vessel mass (TARE)">TARE (0)</button>
+                <button class="balance-key-btn" id="balance-clear-tare-btn" type="button" title="Restore Gross Weight">GROSS</button>
+                <button class="balance-key-btn" id="balance-unit-cycle-btn" type="button" title="Cycle Measurement Unit (A-Z)">UNIT ⟳</button>
+                <button class="balance-key-btn" id="balance-hold-btn" type="button" aria-pressed="false" title="Freeze / Hold Reading">HOLD</button>
               </div>
-              <div class="balance-step-row">
-                <button type="button" class="balance-step-btn is-minus" data-bal-delta="-10">-10 g</button>
-                <button type="button" class="balance-step-btn is-minus" data-bal-delta="-1">-1 g</button>
-                <button type="button" class="balance-step-btn is-plus" data-bal-delta="1">+1 g</button>
-                <button type="button" class="balance-step-btn is-plus" data-bal-delta="10">+10 g</button>
-                <button type="button" class="balance-step-btn" id="balance-zero-sample-btn" title="Clear manual calibration sample">0 g</button>
-              </div>
-              <div class="balance-formula-row">
-                <input type="number" id="balance-sample-mass-input" class="balance-formula-input" min="0" step="any" placeholder="Enter mass in g (e.g. 58.44)" aria-label="Set Sample Mass in Grams"/>
-                <button type="button" id="balance-sample-set-btn" class="balance-key-btn is-apply">Set (g)</button>
-              </div>
-            </div>
+              <div class="balance-3d-hint">3D buttons — Green TARE zeroes the vessel · Blue UNIT changes the unit · Amber HOLD freezes the reading · drag any vessel onto the pan</div>
 
-            <!-- All-Quantity Live Telemetry & Formula Substitution -->
-            <div class="balance-telemetry-card" id="balance-telemetry-card">
-              <div class="balance-metrics-grid">
-                <div><span>Grams (g)</span><strong id="bal-val-g">0.000 g</strong></div>
-                <div><span>Kilograms (kg)</span><strong id="bal-val-kg">0.00000 kg</strong></div>
-                <div><span>Milligrams (mg)</span><strong id="bal-val-mg">0.00 mg</strong></div>
-                <div><span>Micrograms (µg)</span><strong id="bal-val-ug">0 µg</strong></div>
-                <div><span>Moles (n = m/M)</span><strong id="bal-val-mol">0.0000 mol</strong></div>
-                <div><span>Millimoles (mmol)</span><strong id="bal-val-mmol">0.00 mmol</strong></div>
-                <div><span>Particles (N = n·Nₐ)</span><strong id="bal-val-molecules">0</strong></div>
-                <div><span>Weight (W = m·g)</span><strong id="bal-val-force">0.000 N</strong></div>
-                <div><span>Molarity (C = n/V)</span><strong id="bal-val-molarity">—</strong></div>
-                <div><span>Imperial (oz / lb)</span><strong id="bal-val-imperial">0.000 oz</strong></div>
+              <!-- Unit Selector (A to Z: g, kg, mg, µg, mol, mmol, molecules, N, Da, ct, oz, lb...) -->
+              <div class="balance-field-block">
+                <div class="balance-field-head">
+                  <label class="gaschamber-label" for="balance-unit-select">Measurement Unit (A–Z Mass / Mol / Force)</label>
+                </div>
+                <div class="balance-unit-chips" id="balance-unit-chips">
+                  <button class="burner-gas-chip is-active" data-bal-unit="g" type="button">g</button>
+                  <button class="burner-gas-chip" data-bal-unit="kg" type="button">kg</button>
+                  <button class="burner-gas-chip" data-bal-unit="mg" type="button">mg</button>
+                  <button class="burner-gas-chip" data-bal-unit="ug" type="button">µg</button>
+                  <button class="burner-gas-chip" data-bal-unit="mol" type="button">mol</button>
+                  <button class="burner-gas-chip" data-bal-unit="mmol" type="button">mmol</button>
+                  <button class="burner-gas-chip" data-bal-unit="molecules" type="button">N₀</button>
+                  <button class="burner-gas-chip" data-bal-unit="N" type="button">N</button>
+                </div>
+                <select class="action-dock-select" id="balance-unit-select" aria-label="All Weight, Mass, Mole &amp; Force Units"></select>
               </div>
-              <div class="balance-formula-equations">
-                <code id="bal-formula-line-1">n = m/M = 0.00 g / 18.02 = 0.0000 mol</code>
-                <code id="bal-formula-line-2">W = m·g = 0.0000 N · N = 0</code>
+
+              <!-- Chemical Formula & Reagent Calculator -->
+              <div class="balance-field-block">
+                <div class="balance-field-head">
+                  <label class="gaschamber-label" for="balance-substance-select">Chemical Substance / Formula (M &amp; ρ)</label>
+                  <span class="balance-molar-pill" id="balance-molar-mass-pill">M = 18.015 g/mol</span>
+                </div>
+                <select class="action-dock-select" id="balance-substance-select" aria-label="Select Reagent or Element for Balance Formula"></select>
+                <div class="balance-formula-row">
+                  <input type="text" id="balance-formula-input" class="balance-formula-input" value="H2O" placeholder="Custom formula: CuSO4.5H2O, Ca(OH)2, NaCl..." aria-label="Custom Chemical Formula"/>
+                  <button type="button" id="balance-formula-apply-btn" class="balance-key-btn is-apply">Apply M</button>
+                </div>
+              </div>
+
+              <!-- Kam / Ziyada Calibration & Sample Mass Adjustment -->
+              <div class="balance-field-block">
+                <div class="balance-field-head">
+                  <span class="gaschamber-label">Adjust Sample Weight (Less / More)</span>
+                  <span class="balance-sample-pill" id="balance-added-mass-pill">+0.00 g</span>
+                </div>
+                <div class="balance-step-row">
+                  <button type="button" class="balance-step-btn is-minus" data-bal-delta="-10">-10 g</button>
+                  <button type="button" class="balance-step-btn is-minus" data-bal-delta="-1">-1 g</button>
+                  <button type="button" class="balance-step-btn is-plus" data-bal-delta="1">+1 g</button>
+                  <button type="button" class="balance-step-btn is-plus" data-bal-delta="10">+10 g</button>
+                  <button type="button" class="balance-step-btn" id="balance-zero-sample-btn" title="Clear manual calibration sample">0 g</button>
+                </div>
+                <div class="balance-formula-row">
+                  <input type="number" id="balance-sample-mass-input" class="balance-formula-input" min="0" step="any" placeholder="Enter mass in g (e.g. 58.44)" aria-label="Set Sample Mass in Grams"/>
+                  <button type="button" id="balance-sample-set-btn" class="balance-key-btn is-apply">Set (g)</button>
+                </div>
+              </div>
+
+              <!-- All-Quantity Live Telemetry & Formula Substitution -->
+              <div class="balance-telemetry-card" id="balance-telemetry-card">
+                <div class="balance-metrics-grid">
+                  <div><span>Grams (g)</span><strong id="bal-val-g">0.000 g</strong></div>
+                  <div><span>Kilograms (kg)</span><strong id="bal-val-kg">0.00000 kg</strong></div>
+                  <div><span>Milligrams (mg)</span><strong id="bal-val-mg">0.00 mg</strong></div>
+                  <div><span>Micrograms (µg)</span><strong id="bal-val-ug">0 µg</strong></div>
+                  <div><span>Moles (n = m/M)</span><strong id="bal-val-mol">0.0000 mol</strong></div>
+                  <div><span>Millimoles (mmol)</span><strong id="bal-val-mmol">0.00 mmol</strong></div>
+                  <div><span>Particles (N = n·Nₐ)</span><strong id="bal-val-molecules">0</strong></div>
+                  <div><span>Weight (W = m·g)</span><strong id="bal-val-force">0.000 N</strong></div>
+                  <div><span>Molarity (C = n/V)</span><strong id="bal-val-molarity">—</strong></div>
+                  <div><span>Imperial (oz / lb)</span><strong id="bal-val-imperial">0.000 oz</strong></div>
+                </div>
+                <div class="balance-formula-equations">
+                  <code id="bal-formula-line-1">n = m/M = 0.00 g / 18.02 = 0.0000 mol</code>
+                  <code id="bal-formula-line-2">W = m·g = 0.0000 N · N = 0</code>
+                </div>
               </div>
             </div>
           </div>
         </div>
+      </div>
 
+        <!-- ========================================== -->
       <!-- Draggable Mouse Resizer Handle (Width expansion / resizing like VS Code & Figma) -->
       <div class="panel-resize-handle" id="panel-resize-handle" title="Drag to resize panel width · Double-click to reset · Arrow keys adjust" role="separator" aria-orientation="vertical"></div>
     </aside>

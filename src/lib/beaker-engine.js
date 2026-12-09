@@ -2371,6 +2371,47 @@ function playGlassShatterSoundProcedural(rate = 1) {
 // ── Spawn borosilicate glass shard meshes on the bench (v2.11: they live
 // 10 s, fade during seconds 8→10, then vanish — see updateGlassShards) ──
 const MAX_ACTIVE_SHARDS = 36;
+
+// v2.13.1 — densify the profile (subdivide any segment > 0.25 in y) so the
+// long straight wall is not one band, then scan height bands of span ≤ 0.3
+// with ≥ 2 points each. Index bands made wall-lower 92% of the height
+// (1.05 units — violent "small" pieces were 1.05-long strips) and rim
+// 0.007 tall (gentle pieces were hairlines). Probe-verified (probe 5):
+// gentle p10 projected area 71 → 440 px², violent 25 → 141 px².
+function densifyProfile(pts, maxDy = 0.25) {
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const steps = Math.max(1, Math.ceil(Math.abs((b.y ?? 0) - (a.y ?? 0)) / maxDy));
+    for (let s = 1; s <= steps; s++) {
+      out.push(new THREE.Vector2(
+        (a.x ?? 0) + ((b.x ?? 0) - (a.x ?? 0)) * s / steps,
+        (a.y ?? 0) + ((b.y ?? 0) - (a.y ?? 0)) * s / steps
+      ));
+    }
+  }
+  return out;
+}
+function scanHeightBands(pts, vesselType, maxSpan = 0.3) {
+  // Part labels, in order from the base up; the top band is "neck" for
+  // flask/roundflask (as before) and "rim" for everything else.
+  const PARTS = ["base", "wall-lower", "wall-mid", "wall-upper", "rim"];
+  const isNeckTop = vesselType === "flask" || vesselType === "roundflask";
+  const out = [];
+  let start = 0;
+  while (start < pts.length - 1) {
+    let end = start + 1;
+    while (end + 1 < pts.length && (pts[end + 1].y ?? 0) - (pts[start].y ?? 0) <= maxSpan) end++;
+    if (end === start) end = start + 1; // guarantee ≥ 2 points
+    const last = end === pts.length - 1;
+    out.push({
+      start, end,
+      part: last && isNeckTop ? "neck" : PARTS[Math.min(out.length, PARTS.length - 1)],
+    });
+    start = end; // share the boundary point so bands tile the profile
+  }
+  return out;
+}
 function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
   if (!scene) return;
   // v2.12 — count tied to heat severity (gentle = few large pieces, violent = many small):
@@ -2386,20 +2427,19 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
   const vesselType = opts.vesselType || "beaker";
   const useLatheSlices = Array.isArray(profilePoints) && profilePoints.length >= 4;
 
-  // Vertical bands of the vessel profile: base / wall-lower / wall-upper-or-neck / rim.
-  // Each band is an inclusive index range [start, end] into the profile points.
+  // v2.13.1 — height bands of the vessel profile (see densifyProfile /
+  // scanHeightBands above): each band is an inclusive index range
+  // [start, end] into the DENSIFIED profile points, spanning ≤ 0.3 in
+  // height. Index bands made wall-lower 92% of the vessel (1.05 units) and
+  // rim 0.007 tall, so violent "small" pieces were 1.05-long strips and
+  // gentle pieces were hairlines.
   let bands = null;
+  let bandPoints = null;
   let maxProfileR = 0.4;
   if (useLatheSlices) {
-    const n = profilePoints.length;
-    const b0 = Math.floor(n * 0.3), b1 = Math.floor(n * 0.6), b2 = Math.floor(n * 0.85);
-    bands = [
-      { start: 0, end: b0, part: "base" },
-      { start: b0, end: b1, part: "wall-lower" },
-      { start: b1, end: b2, part: (vesselType === "flask" || vesselType === "roundflask") ? "neck" : "wall-upper" },
-      { start: b2, end: n - 1, part: "rim" },
-    ];
-    for (const p of profilePoints) maxProfileR = Math.max(maxProfileR, p.x || 0);
+    bandPoints = densifyProfile(profilePoints);
+    bands = scanHeightBands(bandPoints, vesselType);
+    for (const p of bandPoints) maxProfileR = Math.max(maxProfileR, p.x || 0);
   }
 
   const shardColor = 0xeaf7ff; // v2.11.1 — brighter ice-white so shards read against the dark bench (was pale 0xd0eaf5)
@@ -2417,7 +2457,7 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
       // v2.12 — shard = a curved wall segment of the ACTUAL vessel: slice its own
       // lathe profile (vertical band × angular sector), in the vessel's own glass.
       const band = bands[Math.floor(Math.random() * bands.length)];
-      const bandPts = profilePoints.slice(band.start, band.end + 1);
+      const bandPts = bandPoints.slice(band.start, band.end + 1);
       const phiLength = severity === "gentle"
         ? 1.2 + Math.random() * 0.6
         : (severity === "violent" ? 0.35 + Math.random() * 0.35 : 0.7 + Math.random() * 0.5);
@@ -2473,12 +2513,16 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
       position.z + Math.sin(angle) * radius
     );
     if (useLatheSlices) {
-      // Lathe slices stand vertical — lay them flat on the bench like real broken pieces.
-      mesh.rotation.set(
-        -Math.PI / 2 + (Math.random() - 0.5) * 0.6,
-        Math.random() * Math.PI * 2,
-        (Math.random() - 0.5) * 0.6
-      );
+      // v2.13.1 — lay the slice FLAT, curved face up: roll the arc to the TOP
+      // (LatheGeometry: x = r·sin φ, so after the −90° tip the arc height is
+      // y = r·cos ψ; ψ = 0 is the top), tip it over, then yaw it on the bench.
+      // The old random Y-spin left the arc at a random height, so pieces read
+      // as thin slivers (probe: median projected area 256 px² ≈ a 16 px square).
+      const roll = -phiStart - phiLength / 2 + (Math.random() - 0.5) * 0.5;
+      const qRoll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), roll);
+      const qTip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2 + (Math.random() - 0.5) * 0.2);
+      const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2);
+      mesh.quaternion.copy(qYaw).multiply(qTip).multiply(qRoll); // applies roll, then tip, then yaw
     } else {
       mesh.rotation.set(
         (Math.random() - 0.5) * 0.6,
@@ -2584,13 +2628,17 @@ function shatterVessel(item, reason = "overheat", tempAtBurst = null) {
   item.recycleReason = "shattered"; // v2.11.1 — bin label tells the truth (was hardcoded "Deleted")
   removeToRecycleBin(item.id, { skipAutoFrame: true }); // keep user's current camera/zoom uninterrupted
 
+  // v2.13.1 — name the vessel id in the shatter toast: the display name
+  // alone ("250 mL Beaker") cannot tell WHICH beaker shattered when several
+  // are on the bench (v2.12.2 retest: set-temp shattered B001 while B002
+  // was selected). getApparatusDisplayName itself is NOT changed (35 sites).
   let msg;
   if (reason === "overheat") {
-    msg = `💥 ${name} SHATTERED — thermal limit exceeded! (>${tLim?.burstC ?? "?"}°C)`;
+    msg = `💥 ${name} (${item.id}) SHATTERED — thermal limit exceeded! (>${tLim?.burstC ?? "?"}°C)`;
   } else if (reason === "cryo") {
-    msg = `💥 ${name} SHATTERED — cryogenic thermal shock! (<${tLim?.minC ?? "?"}°C)`;
+    msg = `💥 ${name} (${item.id}) SHATTERED — cryogenic thermal shock! (<${tLim?.minC ?? "?"}°C)`;
   } else {
-    msg = `💥 ${name} SHATTERED — sudden temperature shock! (ΔT > ${tLim?.shockDeltaC ?? 160}°C)`;
+    msg = `💥 ${name} (${item.id}) SHATTERED — sudden temperature shock! (ΔT > ${tLim?.shockDeltaC ?? 160}°C)`;
   }
   showToast(msg, 6000); // v2.11.1 — was 4200 ms; survives between screenshots
   lastBurnerReadoutHtml = ""; // v2.11.1 — force the readout rewrite (change guard can never skip it)
@@ -4111,47 +4159,52 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
   ctx.textAlign = "center";
   ctx.lineWidth = 9;
   ctx.strokeStyle = "rgba(2, 6, 16, 0.96)";
-  ctx.font = heroLine.length > 14 ? "900 38px ui-monospace, monospace" : (heroLine.length > 9 ? "900 54px ui-monospace, monospace" : "900 68px ui-monospace, monospace");
-  ctx.strokeText(heroLine, w / 2, 68);
+  // v2.13.2 — rebalanced fonts: the hero was 68 px with 28/21 px sub-lines
+  // (41% / 31% of the hero), and the 0.62 world shrink pushed the pill and
+  // "Breaks at" below legibility at any normal zoom. Now pill = 62% and
+  // "Breaks at" = 48% of the hero; hero itself drops a little to fit.
+  ctx.font = heroLine.length > 14 ? "900 34px ui-monospace, monospace" : (heroLine.length > 9 ? "900 48px ui-monospace, monospace" : "900 58px ui-monospace, monospace");
+  ctx.strokeText(heroLine, w / 2, 62);
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(heroLine, w / 2, 68);
+  ctx.fillText(heroLine, w / 2, 62);
 
   // Highlighted tinted status pill with glowing status dot
   ctx.fillStyle = zone.bgTint;
   ctx.strokeStyle = zone.colorHex;
   ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.roundRect(36, 114, w - 72, 46, 23);
+  ctx.roundRect(30, 100, w - 60, 56, 28);
   ctx.fill();
   ctx.stroke();
 
   ctx.textAlign = "center";
-  ctx.font = zone.label.length > 16 ? "900 22px Inter, -apple-system, sans-serif" : "900 28px Inter, -apple-system, sans-serif";
+  ctx.font = zone.label.length > 16 ? "900 28px Inter, -apple-system, sans-serif" : "900 36px Inter, -apple-system, sans-serif";
   const labelW = ctx.measureText(zone.label).width;
   const dotX = w / 2 - labelW / 2 - 16;
   ctx.save();
   ctx.globalAlpha = 0.35;
   ctx.fillStyle = zone.colorHex;
   ctx.beginPath();
-  ctx.arc(dotX, 137, 10, 0, Math.PI * 2);
+  ctx.arc(dotX, 130, 10, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
   ctx.fillStyle = zone.colorHex;
   ctx.beginPath();
-  ctx.arc(dotX, 137, 6.2, 0, Math.PI * 2);
+  ctx.arc(dotX, 130, 6.2, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = "#f8fafc";
-  ctx.fillText(zone.label, w / 2 + 8, 138);
+  ctx.fillText(zone.label, w / 2 + 8, 130);
 
   // v2.11 — burst limit, always visible on the badge (third line, under the
   // zone pill): "⚠ Breaks at 505 °C". Uses the vessel's real burstC.
+  // v2.13.2 — 28 px (was 21): the limit line must read, not just exist.
   const tLimBadge = GLASS_THERMAL_LIMITS[item.type];
   if (tLimBadge) {
     ctx.textAlign = "center";
-    ctx.font = "700 21px Inter, -apple-system, sans-serif";
+    ctx.font = "700 28px Inter, -apple-system, sans-serif";
     ctx.fillStyle = "#fbbf24";
-    ctx.fillText(`⚠ Breaks at ${tLimBadge.burstC} °C`, w / 2, 188);
+    ctx.fillText(`⚠ Breaks at ${tLimBadge.burstC} °C`, w / 2, 196);
   }
 }
 
@@ -4180,11 +4233,12 @@ function attachVesselThermalBadge(group, preset, assets, id) {
     badgeH = maxBandH;
     badgeW = badgeH * (512 / 212);
   }
-  // v2.13 — BADGE_SCALE 0.62: the badge was ~54% of the beaker's diameter
-  // in photos (0.454 wide on a 0.84 beaker). Same 384×159 canvas on a
-  // smaller plane, so the text gets crisper, not blurrier. All three lines
-  // (temp, zone pill, "Breaks at") shrink together — nothing is re-hidden.
-  const BADGE_SCALE = 0.62;
+  // v2.13.2 — BADGE_SCALE 0.72 (was 0.62): 0.327 wide on a 0.84 beaker =
+  // 39% of the diameter — still clearly small vs the original 54% Abuzer
+  // objected to, but +16% text size. The font rebalance above does the
+  // heavy lifting; the scale buys the last legibility margin. All three
+  // lines (temp, zone pill, "Breaks at") shrink together — nothing re-hidden.
+  const BADGE_SCALE = 0.72;
   badgeW *= BADGE_SCALE;
   badgeH *= BADGE_SCALE;
 
@@ -4217,7 +4271,10 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   tex.generateMipmaps = false;
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 1;
+  // v2.13.2 — anisotropy 8 (was 1): the badge plane is bent, so at glancing
+  // angles anisotropy 1 smeared the few-pixel sub-line glyphs. three.js
+  // clamps to the GPU max automatically.
+  tex.anisotropy = 8;
 
   const face = new THREE.Mesh(
     geo,
@@ -4623,14 +4680,19 @@ const _boilVec = new THREE.Vector3();
 const _boilQuat = new THREE.Quaternion();
 const _boilScale = new THREE.Vector3();
 
-// v2.13 — clear-gap steam alpha (Maxwell/Tyndall): real steam is invisible
-// as it leaves the mouth and only becomes a white cloud a short distance
-// above it, then melts away. The puff is invisible ~0.3 s while it rises
-// ~0.1–0.2 above the mouth, peaks ~0.5–0.8 above, then fades out.
-function steamAlpha(age, life, peak) {
-  const t = Math.min(1, age / life);
-  const ramp = THREE.MathUtils.smoothstep(age, 0.3, 0.8);
-  return peak * ramp * (1 - t);
+// v2.13.2 — rim-keyed clear-gap steam alpha (Maxwell/Tyndall): real steam
+// is invisible as it leaves the mouth and only becomes a white cloud a
+// short distance ABOVE it, then melts away. v2.13 keyed the gap to spawn
+// AGE, but puffs spawn at the liquid surface ~0.75 below the rim, so the
+// whole invisible window happened inside the beaker where nobody could
+// see it — and puffs crossed the rim already visible. Now the gap is
+// keyed to HEIGHT ABOVE THE RIM: invisible until 0.05 above the mouth,
+// ramping in over 0.05–0.35 above it, then fading with age.
+function steamAlpha(p) {
+  const t = Math.min(1, p.age / p.life);
+  const mouthY = p.mouthY !== undefined ? p.mouthY : -1e9;
+  const gapK = THREE.MathUtils.smoothstep(p.y, mouthY + 0.05, mouthY + 0.35);
+  return p.peak * gapK * (1 - t);
 }
 
 // v2.13 — spawn one steam puff into the first dead slot (burst coupling +
@@ -4644,6 +4706,7 @@ function spawnSteamPuff(fx, info, opts = {}) {
     p.x = opts.x !== undefined ? opts.x : Math.cos(a) * rr;
     p.z = opts.z !== undefined ? opts.z : Math.sin(a) * rr;
     p.y = info.surfaceY + 0.02;
+    p.mouthY = info.mouthY; // v2.13.2 — rim datum for the clear-gap alpha
     p.vy = opts.vy !== undefined ? opts.vy : (0.4 + Math.random() * 0.2);
     p.drift = (Math.random() - 0.5) * 2; // -1..1 direction; speed grows with age
     p.life = opts.life !== undefined ? opts.life : (3.5 + Math.random() * 1.5);
@@ -4688,7 +4751,9 @@ function getBoilFx(vessel) {
   // Bubbles: small white spheres rising through the liquid (same
   // InstancedMesh pattern as the gas-chamber electron swarm).
   const bGeo = new THREE.SphereGeometry(1, 10, 8);
-  const bMat = new THREE.MeshBasicMaterial({ color: 0xeaf6ff, transparent: true, opacity: 0.5, depthWrite: false });
+  // v2.13.2 — white + 0.8 alpha: the old 0xeaf6ff at 0.5 was invisible
+  // inside the saturated blue liquid (bottom bubbles were 1.5–3.6 px).
+  const bMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false });
   const bubbles = new THREE.InstancedMesh(bGeo, bMat, BOIL_BUBBLE_COUNT);
   bubbles.frustumCulled = false;
   bubbles.renderOrder = 2.6;
@@ -4740,7 +4805,14 @@ function syncBoilingVisuals(vessel, simDt) {
   if (!boiling) {
     // Not boiling: clear the "started" toast flag once cooled, fade the FX out.
     if ((vessel.liquid.temperatureC ?? 0) < 98) vessel.boilingNotified = false;
-    if (!fx) return;
+    // v2.13.2 — lazy fx when hot: getBoilFx used to be created only by the
+    // boiling branch, so on a first heat-up fx was null and this branch
+    // returned before ever spawning a wisp — zero wisps until the vessel
+    // had boiled once. Cold vessels still skip the allocation.
+    if (!fx) {
+      if ((vessel.liquid.temperatureC ?? 0) <= 70) return;
+      fx = getBoilFx(vessel);
+    }
     fx.idleTime += dt;
     // v2.13 — pre-boil wisps: hot (not boiling) water already steams.
     // Above 70 °C, thin wisps rise at 8% of the boil rate, no bubbles.
@@ -4748,6 +4820,7 @@ function syncBoilingVisuals(vessel, simDt) {
     if (tempC > 70) {
       const wispInfo = getLiquidSurfaceInfo(vessel);
       fx.spawnAcc += 0.6 * 0.08 * dt * 100;
+      if (fx.spawnAcc > 5) fx.spawnAcc = 5; // v2.13.2 — cap runaway credit
       while (fx.spawnAcc >= 1) {
         if (!spawnSteamPuff(fx, wispInfo, { size: 0.14 + Math.random() * 0.06, peak: 0.4, vy: 0.3 + Math.random() * 0.15 })) break;
         fx.spawnAcc -= 1;
@@ -4767,7 +4840,7 @@ function syncBoilingVisuals(vessel, simDt) {
         const t = Math.min(1, p.age / p.life);
         pos.setXYZ(i, p.x, p.y, p.z);
         siz.setX(i, p.size * (1 + t * 3.5));
-        alp.setX(i, steamAlpha(p.age, p.life, p.peak));
+        alp.setX(i, steamAlpha(p));
         anyAlive = true;
       } else {
         alp.setX(i, 0);
@@ -4799,6 +4872,7 @@ function syncBoilingVisuals(vessel, simDt) {
   // alone spawned only ~18 puffs/s.
   const steamFloor = rate < 0.3 ? 0.3 : 0.6;
   fx.spawnAcc += Math.max(rate, steamFloor) * dt * 100;
+  if (fx.spawnAcc > 5) fx.spawnAcc = 5; // v2.13.2 — cap runaway credit (was unbounded at rolling boil)
   while (fx.spawnAcc >= 1) {
     if (!spawnSteamPuff(fx, info, {})) break;
     fx.spawnAcc -= 1;
@@ -4816,7 +4890,7 @@ function syncBoilingVisuals(vessel, simDt) {
     const t = Math.min(1, p.age / p.life);
     pos.setXYZ(i, p.x, p.y, p.z);
     siz.setX(i, p.size * (1 + t * 3.5)); // v2.13 — size grows ×4.5 over life (was ×3.2)
-    alp.setX(i, steamAlpha(p.age, p.life, p.peak)); // v2.13 — clear-gap alpha curve (was 0.9 × (1-t) × ramp(age/0.25))
+    alp.setX(i, steamAlpha(p)); // v2.13.2 — rim-keyed clear-gap alpha (was age-ramped)
   }
   pos.needsUpdate = true;
   siz.needsUpdate = true;
@@ -4827,7 +4901,7 @@ function syncBoilingVisuals(vessel, simDt) {
   // v2.13 — simmer vs rolling, from the real boil rate: simmer shows 6
   // bubbles, mid 12, rolling all 18 (rest hidden with the zero-scale matrix).
   const activeBubbleCount = rate < 0.3 ? 6 : rate < 1 ? 12 : 18;
-  const bubbleSizeMult = rate > 1 ? 1.5 : 1;
+  const bubbleSizeMult = rate > 1 ? 1.3 : 1; // v2.13.2 — was 1.5 (with the bigger base, 1.5 oversized the surface)
   for (let i = 0; i < BOIL_BUBBLE_COUNT; i++) {
     const b = fx.bubbleData[i];
     if (i >= activeBubbleCount || !hasDepth) {
@@ -4851,13 +4925,16 @@ function syncBoilingVisuals(vessel, simDt) {
       b.z = Math.sin(site.angle) * rr;
       b.y = info.bottomY + 0.02;
       b.baseSpeed = (0.22 + Math.random() * 0.2) * intensity;
-      b.baseSize = 0.014 + Math.random() * 0.02;
+      // v2.13.2 — bigger base (was 0.014–0.034): bottom bubbles were
+      // 1.5–3.6 px and invisible until the surface; now 3.2–5.8 px at birth.
+      b.baseSize = 0.030 + Math.random() * 0.025;
     }
     // v2.13 — growth + acceleration: bubbles grow as vapour evaporates into
     // them, and bigger bubbles rise faster (buoyancy).
     const frac = Math.max(0, Math.min(1, (b.y - info.bottomY) / Math.max(0.001, info.surfaceY - info.bottomY)));
     b.y += b.baseSpeed * (1 + 1.5 * frac) * dt;
-    b.size = b.baseSize * (1 + 2.0 * frac) * bubbleSizeMult;
+    b.size = b.baseSize * (1 + 1.5 * frac) * bubbleSizeMult; // v2.13.2 — growth 2.0× → 1.5× (bigger base)
+    if (frac > 0.9) b.size *= 1.4; // v2.13.2 — pre-surface pop: the burst reads in stills, not just in motion
     const wob = Math.sin(b.y * 22 + b.seed) * 0.008;
     _boilVec.set(b.x + wob, b.y, b.z);
     _boilScale.set(b.size, b.size, b.size);
@@ -4867,11 +4944,12 @@ function syncBoilingVisuals(vessel, simDt) {
   fx.bubbles.instanceMatrix.needsUpdate = true;
   // ── Surface churn: localised pulses from bursting bubbles (v2.13) ──
   // Replaces the old uniform whole-mesh wobble: each burst kicks the surface
-  // +0.012, decaying over 0.4 s; a rolling boil keeps the surface broken.
+  // +0.02 (v2.13.2 — was +0.012, invisible in stills), decaying over 0.4 s;
+  // a rolling boil keeps the surface broken.
   fx.churn = Math.max(0, fx.churn - dt / 0.4);
   const mg = vessel.liquid.meshGroup;
   if (mg) {
-    mg.position.y = 0.012 * fx.churn;
+    mg.position.y = 0.02 * fx.churn;
     const s = 1 + 0.008 * fx.churn;
     mg.scale.set(s, 1, s);
   }
@@ -4888,40 +4966,42 @@ function syncBoilingVisuals(vessel, simDt) {
 // following one atom (homolytic split) — a simplification of the real
 // H₂+O₂ radical-chain mechanism, not a claim about the full pathway.
 const MOLECULE_ATOM_STYLE = {
-  H: { r: 0.03, color: "#f8fafc" },
-  O: { r: 0.05, color: "#ef4444" },
-  N: { r: 0.05, color: "#3b82f6" },
-  Cl: { r: 0.07, color: "#22c55e" },
+  H: { r: 0.05, color: "#f8fafc" },
+  O: { r: 0.08, color: "#ef4444" },
+  N: { r: 0.08, color: "#3b82f6" },
+  Cl: { r: 0.11, color: "#22c55e" },
 };
 const MOLECULE_COUNT = 6;
-const MOLECULE_BOND_R = 0.012;
-const MOLECULE_DOT_R = 0.012;
+const MOLECULE_BOND_R = 0.02;
+const MOLECULE_DOT_R = 0.018;
 const _molUp = new THREE.Vector3(0, 1, 0);
 const _molTmpA = new THREE.Vector3();
 const _molTmpB = new THREE.Vector3();
 const _molTmpDir = new THREE.Vector3();
 
-// Local atom layout for a molecule: bond length ~0.09–0.11 world units.
+// Local atom layout for a molecule: bond length ~0.14–0.18 world units
+// (v2.13.2 — layout ×1.6 from v2.13 so molecules read as ball-and-stick
+// at normal zoom instead of blending into the electron-swarm dots).
 // H2O is bent (~104.5°); NH3 is a shallow pyramid; diatomics are linear.
 function moleculeAtomPositions(atoms) {
   if (atoms.length === 2) {
-    return [new THREE.Vector3(-0.05, 0, 0), new THREE.Vector3(0.05, 0, 0)];
+    return [new THREE.Vector3(-0.08, 0, 0), new THREE.Vector3(0.08, 0, 0)];
   }
   if (atoms.length === 3 && atoms[1] === "O") { // H2O: O centre, H bent up
-    return [new THREE.Vector3(-0.075, 0.055, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.075, 0.055, 0)];
+    return [new THREE.Vector3(-0.12, 0.088, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.12, 0.088, 0)];
   }
   if (atoms.length === 4 && atoms[0] === "N") { // NH3: N centre, 3 H pyramid
     return [
-      new THREE.Vector3(0, 0.02, 0),
-      new THREE.Vector3(0.08, -0.04, 0),
-      new THREE.Vector3(-0.04, -0.04, 0.069),
-      new THREE.Vector3(-0.04, -0.04, -0.069),
+      new THREE.Vector3(0, 0.032, 0),
+      new THREE.Vector3(0.128, -0.064, 0),
+      new THREE.Vector3(-0.064, -0.064, 0.1104),
+      new THREE.Vector3(-0.064, -0.064, -0.1104),
     ];
   }
   // Fallback: small ring.
   return atoms.map((_, i) => {
     const a = (i / atoms.length) * Math.PI * 2;
-    return new THREE.Vector3(Math.cos(a) * 0.05, Math.sin(a) * 0.05, 0);
+    return new THREE.Vector3(Math.cos(a) * 0.08, Math.sin(a) * 0.08, 0);
   });
 }
 
@@ -4962,7 +5042,9 @@ function buildMoleculeObject(specId, atoms, reuse = null) {
   const bonds = pairs.map(([a, b]) => {
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(MOLECULE_BOND_R, MOLECULE_BOND_R, 1, 8),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.1 })
+      // v2.13.2 — unlit bonds read against the coloured glow like the
+      // electron swarm does (lit Standard bonds were dimmer than the dots).
+      new THREE.MeshBasicMaterial({ color: 0xe2e8f0 })
     );
     mesh.frustumCulled = false;
     group.add(mesh);
@@ -5015,7 +5097,7 @@ function updateMoleculeBond(bond, posA, posB, scale) {
 function updateMoleculeDots(bond, posA, posB, splitK, ionizerOn, timeSec) {
   _molTmpA.addVectors(posA, posB).multiplyScalar(0.5); // midpoint
   bond.dots.forEach((d, k) => {
-    const off = k === 0 ? 0.018 : -0.018;
+    const off = k === 0 ? 0.028 : -0.028;
     _molTmpB.set(_molTmpA.x, _molTmpA.y, _molTmpA.z + off);
     if (splitK > 0) {
       _molTmpB.lerp(k === 0 ? posA : posB, splitK);
@@ -5096,7 +5178,7 @@ function advanceMoleculeReactionAnim(refs, anim, e, timeSec, tempC, ionizerOn) {
     anim.mols.forEach((mol, i) => {
       mol.atoms.forEach((a) => {
         const dir = a.basePos.lengthSq() > 1e-8 ? _molTmpB.copy(a.basePos).normalize() : _molTmpB.set(0, 1, 0);
-        a.kick.copy(dir).multiplyScalar(0.06 * k);
+        a.kick.copy(dir).multiplyScalar(0.09 * k); // v2.13.2 — scaled with the bigger atoms (was 0.06)
       });
       _molTmpA.copy(anim.center).add(anim.offsets[i]);
       updateMoleculeObject(mol, refs, timeSec, tempC, ionizerOn, { pos: _molTmpA.clone(), stretch: 1.3, bondScale: 1 - k, splitK: k });
@@ -5116,7 +5198,9 @@ function advanceMoleculeReactionAnim(refs, anim, e, timeSec, tempC, ionizerOn) {
     }
     const k = Math.min(1, (e - 0.8) / 0.7);
     anim.reformed.forEach((mol, i) => {
-      _molTmpA.copy(anim.center).add(new THREE.Vector3((i - (anim.reformed.length - 1) / 2) * 0.12, 0, 0));
+      // v2.13.2 — spacing ×1.6 with the bigger layout (was 0.12): two
+      // 0.34-wide H₂O molecules would overlap at 0.12 apart.
+      _molTmpA.copy(anim.center).add(new THREE.Vector3((i - (anim.reformed.length - 1) / 2) * 0.19, 0, 0));
       updateMoleculeObject(mol, refs, timeSec, tempC, ionizerOn, { pos: _molTmpA.clone(), stretch: 1, bondScale: k, splitK: 0 });
     });
   }
@@ -5148,7 +5232,9 @@ function startMoleculeReactionAnim(chamber, reactants, productId, productCoeff) 
     productId, prodAtoms, productCoeff,
     center,
     startPos: picked.map((m) => m.group.position.clone()),
-    offsets: picked.map((_, i) => new THREE.Vector3((i % 2 === 0 ? -1 : 1) * 0.05, 0, (Math.floor(i / 2) - 0.5) * 0.06)),
+    // v2.13.2 — approach offsets ×1.6 with the bigger layout (was
+    // ±0.05 / ±0.06): the reacting molecules would overlap on approach.
+    offsets: picked.map((_, i) => new THREE.Vector3((i % 2 === 0 ? -1 : 1) * 0.08, 0, (Math.floor(i / 2) - 0.5) * 0.1)),
     reformed: null
   };
 }
@@ -5181,18 +5267,22 @@ function syncMoleculeLayer(item, timeSec, mix, showParticles) {
 
   if (!refs._molAnim) {
     // Normal layer: show only the dominant 1–2 gases that have a composition.
+    // v2.13.2 — telemetry components carry `spec`, NOT `specId`
+    // (computeGasChamberState returns { spec, ... }); the old c.specId was
+    // always undefined, so this filter dropped everything and the layer
+    // never built. The swarm next door already uses c.spec.id.
     const comps = (mix?.components || [])
-      .filter((c) => (Number(c.moles) || 0) > 0.00001 && GAS_MOLECULE_COMPOSITION[c.specId])
+      .filter((c) => (Number(c.moles) || 0) > 0.00001 && GAS_MOLECULE_COMPOSITION[c.spec?.id])
       .sort((a, b) => (Number(b.moles) || 0) - (Number(a.moles) || 0))
       .slice(0, 2);
-    const sig = comps.map((c) => c.specId).join("|");
+    const sig = comps.map((c) => c.spec?.id).join("|");
     if (refs._moleculeSig !== sig) {
       refs._moleculeSig = sig;
       refs.molecules.forEach((m) => disposeMoleculeObject(m));
       refs.molecules = [];
       if (comps.length === 1) {
         for (let i = 0; i < MOLECULE_COUNT; i++) {
-          const mol = addMoleculeToLayer(refs, comps[0].specId);
+          const mol = addMoleculeToLayer(refs, comps[0].spec.id);
           if (mol) refs.molecules.push(mol);
         }
       } else if (comps.length === 2) {
@@ -5201,11 +5291,11 @@ function syncMoleculeLayer(item, timeSec, mix, showParticles) {
         const f0 = m0 / Math.max(0.00001, m0 + m1);
         const n0 = Math.max(2, Math.min(4, Math.round(MOLECULE_COUNT * f0)));
         for (let i = 0; i < n0; i++) {
-          const mol = addMoleculeToLayer(refs, comps[0].specId);
+          const mol = addMoleculeToLayer(refs, comps[0].spec.id);
           if (mol) refs.molecules.push(mol);
         }
         for (let i = n0; i < MOLECULE_COUNT; i++) {
-          const mol = addMoleculeToLayer(refs, comps[1].specId);
+          const mol = addMoleculeToLayer(refs, comps[1].spec.id);
           if (mol) refs.molecules.push(mol);
         }
       }
@@ -5655,7 +5745,7 @@ function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
   ctx.fillStyle = "#94a3b8";
   ctx.textAlign = "right";
   const capStr = tel.maxCapacityG >= 1000 ? `${tel.maxCapacityG / 1000} kg` : `${tel.maxCapacityG} g`;
-  ctx.fillText(`TARAZO ${scaleItem?.id || "S001"} · MAX ${capStr}`, w - 20, 38);
+  ctx.fillText(`BALANCE ${scaleItem?.id || "S001"} · MAX ${capStr}`, w - 20, 38);
 
   // Hero digital measurement readout — big enough to read at normal zoom.
   ctx.textAlign = "right";
@@ -6146,7 +6236,7 @@ function syncScaleControlRoomUI(force = false) {
 
   const addBtn = $("#scale-stage-add-btn");
   if (addBtn) {
-    addBtn.textContent = scaleItem ? `FOCUS ${scaleItem.id}` : "+ ADD TARAZO";
+    addBtn.textContent = scaleItem ? `FOCUS ${scaleItem.id}` : "+ ADD BALANCE";
   }
 
   const capSel = $("#scale-capacity-select");
@@ -6171,7 +6261,7 @@ function syncScaleControlRoomUI(force = false) {
   if (tgtTag) {
     tgtTag.textContent = mounted
       ? `${getApparatusDisplayName(mounted)} (${mounted.id}) · Glass ${tel.vesselMassG} g`
-      : (scaleItem ? `${scaleItem.id} Pan Ready · ${tel.formula}` : `Calculator Ready · Drag/Add Tarazo`);
+      : (scaleItem ? `${scaleItem.id} Pan Ready · ${tel.formula}` : `Calculator Ready · Drag/Add Balance`);
   }
 
   const metaEl = $("#balance-tare-meta");
@@ -8187,7 +8277,23 @@ let lastThermoHudMs = 0;
 let lastThermoTickKey = "";
 let lastThermoGlowClass = "";
 
+// v2.13.1 — phase-select target label: the element-phase select heats the
+// PROBE vessel (thermometerTargetApparatus), NOT the scene-selected vessel,
+// so say so next to the select. The v2.12.2 retest shattered B001 while
+// B002 was selected and nothing in the UI named the real target. The label
+// mirrors setApparatusTemperature's candidate chain, so it always shows the
+// vessel the select will actually heat.
+function syncPhaseTargetLabel() {
+  const el = $("#phase-target-label");
+  if (!el) return;
+  const t = (thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null)
+    || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null)
+    || (selectedApparatusId && selectedApparatusId !== "thermometer" && selectedApparatusId !== "dropper" ? activeApparatusMap.get(selectedApparatusId) : null)
+    || getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
+  el.textContent = t && t.type !== "burner" ? `${getApparatusDisplayName(t)} (${t.id})` : "— (no vessel)";
+}
 function updateThermometerHud(force = false) {
+  syncPhaseTargetLabel(); // v2.13.1 — keep the phase-select target label current (before the throttle return below)
   const cVal = displayTempC;
   const fVal = (cVal * 9 / 5) + 32;
   const kVal = cVal + 273.15;
@@ -8500,7 +8606,10 @@ function setApparatusTemperature(item, targetTempC) {
     isManualTempSet = true;
     syncVesselThermalBadge(target, true);
     if (isGasTarget) syncGasChamberControlRoomUI(true);
-    showToast(`${target.preset.label} set to ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
+    // v2.13.1 — name the vessel id: the set-temp toast must say WHICH
+    // vessel is being heated (the phase select heats the probe vessel, not
+    // the scene-selected one — see syncPhaseTargetLabel).
+    showToast(`${target.preset.label} (${target.id}) set to ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual set
     const tLimSet = GLASS_THERMAL_LIMITS[target.type];
     if (tLimSet) {
@@ -8682,11 +8791,10 @@ function navigateToDockPage(page) {
   const catPage = $("#dock-page-categories");
   const measPage = $("#dock-page-measuring");
   const thermPage = $("#dock-page-thermometer");
-  const burnerPage = $("#dock-page-burner");
-  const balancePage = $("#dock-page-balance");
+  const heatingPage = $("#dock-page-heating");
   const title = $("#panel-main-title");
 
-  [catPage, measPage, thermPage, burnerPage, balancePage].forEach(p => {
+  [catPage, measPage, thermPage, heatingPage].forEach(p => {
     p?.classList.remove("is-active");
     if (p) p.hidden = true;
   });
@@ -8698,20 +8806,15 @@ function navigateToDockPage(page) {
   } else if (page === "measuring") {
     measPage?.classList.add("is-active");
     if (measPage) measPage.hidden = false;
-    if (title) title.textContent = "Equipments";
+    if (title) title.textContent = "Equipment";
     if (activeApparatusType === "burner") {
       setApparatusType("beaker", false);
     }
-  } else if (page === "burner") {
-    burnerPage?.classList.add("is-active");
-    if (burnerPage) burnerPage.hidden = false;
-    if (title) title.textContent = "Lab Burner";
-    setApparatusType("burner");
+  } else if (page === "heating") {
+    heatingPage?.classList.add("is-active");
+    if (heatingPage) heatingPage.hidden = false;
+    if (title) title.textContent = "Heating & Weighing";
     syncBurnerControlRoomUI();
-  } else if (page === "balance") {
-    balancePage?.classList.add("is-active");
-    if (balancePage) balancePage.hidden = false;
-    if (title) title.textContent = "Digital Balance";
     syncScaleControlRoomUI(true);
   } else {
     catPage?.classList.add("is-active");
@@ -10580,25 +10683,36 @@ function bindEventListeners() {
 
   initControlPanelResizer();
 
-  // 1. Control Room Multi-Page Navigation (Categories <-> Measurement Equipments / Lab Burner)
+  // 1. Control Room Multi-Page Navigation (Categories <-> Measurement Equipment / Heating & Weighing)
   on($("#cat-card-measuring"), "click", () => {
     navigateToDockPage("measuring");
   });
-  on($("#cat-card-burner"), "click", () => {
-    navigateToDockPage("burner");
-  });
-  on($("#cat-card-balance"), "click", () => {
-    navigateToDockPage("balance");
+  on($("#cat-card-heating"), "click", () => {
+    navigateToDockPage("heating");
   });
   on($("#measuring-back-btn"), "click", () => {
     navigateToDockPage("categories");
   });
-  on($("#burner-back-btn"), "click", () => {
+  on($("#heating-back-btn"), "click", () => {
     navigateToDockPage("categories");
   });
-  on($("#balance-back-btn"), "click", () => {
-    navigateToDockPage("categories");
-  });
+
+  // v2.14 — Heating & Weighing cards: click a card to open its details below
+  // the grid; the other panel closes; clicking the open card again closes it.
+  const toggleHeatingDetails = (which) => {
+    const burnerDetails = $("#burner-details");
+    const balanceDetails = $("#balance-details");
+    const burnerCard = $("#card-burner");
+    const balanceCard = $("#card-balance");
+    const showBurner = which === "burner" && !!burnerDetails?.hidden;
+    const showBalance = which === "balance" && !!balanceDetails?.hidden;
+    if (burnerDetails) burnerDetails.hidden = !showBurner;
+    if (balanceDetails) balanceDetails.hidden = !showBalance;
+    burnerCard?.classList.toggle("is-active", showBurner);
+    balanceCard?.classList.toggle("is-active", showBalance);
+  };
+  on($("#card-burner"), "click", () => toggleHeatingDetails("burner"));
+  on($("#card-balance"), "click", () => toggleHeatingDetails("balance"));
   on($("#measuring-dropdown-toggle"), "click", () => {
     const grid = $(".measuring-grid");
     const dock = $("#apparatus-action-dock");
@@ -10939,7 +11053,7 @@ function bindEventListeners() {
     if (!freeScale) {
       showToast(getActiveScales().length
         ? "The balance already has a vessel on it — remove it first."
-        : "Add a Digital Balance (Tarazo) to the bench first.");
+        : "Add a Digital Balance to the bench first.");
       return;
     }
     vessel.mountedOnBurnerId = null;
@@ -11059,7 +11173,7 @@ function bindEventListeners() {
     updateActiveScaleSettings({ addedMassG: v });
   });
   on($("#scale-capacity-select"), "change", evt => {
-    showToast(`Balance model ${evt.target.value} g selected — use ADD TARAZO to place it`);
+    showToast(`Balance model ${evt.target.value} g selected — use ADD BALANCE to place it`);
   });
 
   // Gas & All 118 Chemical Elements Flame Emission Selectors
