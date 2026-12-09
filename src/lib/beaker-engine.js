@@ -429,6 +429,7 @@ const defaultBurnerSettings = {
 // --- PIPETTE & LIQUID TRANSFER STATE ---
 let isPipetteToolActive = false;
 let isPipetteHeld = false;              // true when being moved/carried by pointer, false when placed on bench/container
+let pipetteFirstUseToastShown = false; // v2.12 — one-time hint toast per session (floating bar removed; dose + buttons live in the dock)
 let pipetteMountedContainerId = null;   // ID of container when resting inside/over it, or null
 let pipetteBenchPos = new THREE.Vector3(0, 0, 0); // Position when resting on ground
 let pipetteBenchRotZ = 0.12;
@@ -1436,6 +1437,7 @@ function buildBeakerModelAssets(preset, camera, renderer) {
     radius: r,
     height: h,
     glassGeometry: glassGeo,
+    profilePoints: points, // v2.12 — raw lathe profile so shatter shards are real slices of this vessel
     glassMaterial: glassMat,
     edgeMaterial: edgeMat,
     labelGeometry: labelGeo,
@@ -1502,6 +1504,7 @@ function buildFlaskModelAssets(preset, camera, renderer) {
     neckRadius: rNeck,
     height: h,
     glassGeometry: glassGeo,
+    profilePoints: points, // v2.12 — raw lathe profile so shatter shards are real slices of this vessel
     glassMaterial: glassMat,
     edgeMaterial: edgeMat,
     labelGeometry: labelGeo,
@@ -1669,6 +1672,7 @@ function buildTestTubeModelAssets(preset, camera, renderer) {
     standRadius: collarR,
     height: h,
     glassGeometry: glassGeo,
+    profilePoints: points, // v2.12 — raw lathe profile so shatter shards are real slices of this vessel
     glassMaterial: glassMat,
     edgeMaterial: edgeMat,
     holderGeometry: holderGeo,
@@ -1910,6 +1914,7 @@ function buildRoundFlaskModelAssets(preset, camera, renderer) {
     footElevation,
     height: h,
     glassGeometry: glassGeo,
+    profilePoints: points, // v2.12 — raw lathe profile so shatter shards are real slices of this vessel
     glassMaterial: glassMat,
     edgeMaterial: edgeMat,
     holderGeometry: holderGeo,
@@ -2091,6 +2096,22 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
 
 // --- REAL-WORLD IRON BENCH IMPACT ACOUSTICS (Procedural Web Audio, Zero UI Clutter) ---
 let labAudioCtx = null;
+
+// ── v2.12 — Real recorded glass-break file (user-supplied mp3, public/sounds/glass-break.mp3).
+// Created lazily + preloaded at boot; volume 0.9. If the file fails to load or play,
+// the procedural crash below is the fallback — a shatter is never silent. ──
+let glassBreakAudio = null;
+let glassBreakAudioFailed = false;
+function initGlassBreakAudio() {
+  if (glassBreakAudio || glassBreakAudioFailed || typeof window === "undefined" || typeof window.Audio === "undefined") return;
+  try {
+    const a = new window.Audio("/sounds/glass-break.mp3");
+    a.preload = "auto";
+    a.volume = 0.9;
+    a.addEventListener("error", () => { glassBreakAudioFailed = true; glassBreakAudio = null; });
+    glassBreakAudio = a;
+  } catch { glassBreakAudioFailed = true; }
+}
 let lastLabClinkAt = 0;
 let isSceneBooted = false;
 
@@ -2213,10 +2234,30 @@ function playLabImpactSound(kind = "glass_metal") {
   } catch {}
 }
 
-// ── Glass Shatter Sound (v2.11: LOUD real-world glass crash — white-noise
-// burst + oscillator cracks + low boom, ~0.7 s. Procedural Web Audio, no
-// audio files. Gated on the lab_sound_on mute flag — see isLabSoundOn. ──
+// ── Glass Shatter Sound (v2.12): plays the real recorded glass crash
+// (/sounds/glass-break.mp3, 3.12 s), gated on the mute flag. Falls back to
+// the procedural crash if the file is missing or playback is rejected. ──
 function playGlassShatterSound() {
+  if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return;
+  initGlassBreakAudio();
+  if (glassBreakAudio && !glassBreakAudioFailed) {
+    try {
+      glassBreakAudio.currentTime = 0;
+      const playPromise = glassBreakAudio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => playGlassShatterSoundProcedural());
+      }
+      return;
+    } catch { /* fall through to the procedural fallback below */ }
+  }
+  playGlassShatterSoundProcedural();
+}
+
+// ── Glass Shatter Sound — PROCEDURAL FALLBACK (v2.11 body, renamed v2.12).
+// White-noise burst + oscillator cracks + low boom, ~0.7 s. Used only when
+// the real mp3 file fails to load or play — see playGlassShatterSound.
+// Gated on the lab_sound_on mute flag — see isLabSoundOn. ──
+function playGlassShatterSoundProcedural() {
   if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return;
   try {
     const AudioCtor = window.AudioContext || window.webkitAudioContext;
@@ -2311,9 +2352,37 @@ function playGlassShatterSound() {
 // ── Spawn borosilicate glass shard meshes on the bench (v2.11: they live
 // 10 s, fade during seconds 8→10, then vanish — see updateGlassShards) ──
 const MAX_ACTIVE_SHARDS = 36;
-function spawnGlassShards(position, capacityMl, innerRadius = 0) {
+function spawnGlassShards(position, capacityMl, innerRadius = 0, opts = {}) {
   if (!scene) return;
-  const count = Math.min(20, 10 + Math.floor(capacityMl / 400));
+  // v2.12 — count tied to heat severity (gentle = few large pieces, violent = many small):
+  // gentle (Δ ≤ 20 °C) → 6–9, medium (20 < Δ ≤ 100) → 12–18, violent (Δ > 100 / shock ΔT > 200) → 20–28.
+  const severity = opts.severity || "medium";
+  let count;
+  if (severity === "gentle") count = 6 + Math.floor(Math.random() * 4);
+  else if (severity === "violent") count = 20 + Math.floor(Math.random() * 9);
+  else count = 12 + Math.floor(Math.random() * 7);
+  count = Math.max(6, Math.min(28, count));
+
+  const profilePoints = opts.profilePoints || null;
+  const vesselType = opts.vesselType || "beaker";
+  const useLatheSlices = Array.isArray(profilePoints) && profilePoints.length >= 4;
+
+  // Vertical bands of the vessel profile: base / wall-lower / wall-upper-or-neck / rim.
+  // Each band is an inclusive index range [start, end] into the profile points.
+  let bands = null;
+  let maxProfileR = 0.4;
+  if (useLatheSlices) {
+    const n = profilePoints.length;
+    const b0 = Math.floor(n * 0.3), b1 = Math.floor(n * 0.6), b2 = Math.floor(n * 0.85);
+    bands = [
+      { start: 0, end: b0, part: "base" },
+      { start: b0, end: b1, part: "wall-lower" },
+      { start: b1, end: b2, part: (vesselType === "flask" || vesselType === "roundflask") ? "neck" : "wall-upper" },
+      { start: b2, end: n - 1, part: "rim" },
+    ];
+    for (const p of profilePoints) maxProfileR = Math.max(maxProfileR, p.x || 0);
+  }
+
   const shardColor = 0xeaf7ff; // v2.11.1 — brighter ice-white so shards read against the dark bench (was pale 0xd0eaf5)
   while (activeShards.length + count > MAX_ACTIVE_SHARDS && activeShards.length > 0) {
     const oldest = activeShards.shift();
@@ -2322,20 +2391,44 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0) {
     oldest.material?.dispose();
   }
   for (let i = 0; i < count; i++) {
-    const size = 0.03 + Math.random() * 0.09; // v2.11.1 — was 0.015–0.08: shards were too small to see
-    const geo  = Math.random() > 0.5
-      ? new THREE.TetrahedronGeometry(size, 0)
-      : new THREE.OctahedronGeometry(size, 0);
-    const mat = new THREE.MeshStandardMaterial({
-      color: shardColor,
-      emissive: 0x7cc0ee, // v2.11.1 — faint glow so shards stay visible even in shadow
-      emissiveIntensity: 0.3,
-      roughness: 0.08,
-      metalness: 0.05,
-      transparent: true,
-      opacity: 0.68 + Math.random() * 0.28,
-      side: THREE.DoubleSide,
-    });
+    let geo;
+    let mat;
+    let part = null;
+    if (useLatheSlices) {
+      // v2.12 — shard = a curved wall segment of the ACTUAL vessel: slice its own
+      // lathe profile (vertical band × angular sector), in the vessel's own glass.
+      const band = bands[Math.floor(Math.random() * bands.length)];
+      const bandPts = profilePoints.slice(band.start, band.end + 1);
+      const phiLength = severity === "gentle"
+        ? 1.2 + Math.random() * 0.6
+        : (severity === "violent" ? 0.35 + Math.random() * 0.35 : 0.7 + Math.random() * 0.5);
+      const phiStart = Math.random() * Math.PI * 2;
+      geo = new THREE.LatheGeometry(bandPts, 8, phiStart, phiLength);
+      const { glassMat } = createBorosilicateGlassMaterials(maxProfileR);
+      // True vessel glass is nearly transparent (opacity 0.24) and was invisible
+      // as shards — brighten to ~0.5 and keep the faint emissive for shadow readability.
+      glassMat.opacity = 0.5 + Math.random() * 0.1;
+      glassMat.emissive = new THREE.Color(0x7cc0ee);
+      glassMat.emissiveIntensity = 0.3;
+      mat = glassMat;
+      part = band.part;
+    } else {
+      // Legacy fallback (gas chamber has no lathe profile): random glass polyhedra.
+      const size = 0.03 + Math.random() * 0.09; // v2.11.1 — was 0.015–0.08: shards were too small to see
+      geo = Math.random() > 0.5
+        ? new THREE.TetrahedronGeometry(size, 0)
+        : new THREE.OctahedronGeometry(size, 0);
+      mat = new THREE.MeshStandardMaterial({
+        color: shardColor,
+        emissive: 0x7cc0ee, // v2.11.1 — faint glow so shards stay visible even in shadow
+        emissiveIntensity: 0.3,
+        roughness: 0.08,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.68 + Math.random() * 0.28,
+        side: THREE.DoubleSide,
+      });
+    }
     const mesh = new THREE.Mesh(geo, mat);
     // v2.11.1 — scatter in a RING outside the burner footprint when the
     // vessel shattered on a burner (burner radius ≈1.08 world units hid
@@ -2349,16 +2442,27 @@ function spawnGlassShards(position, capacityMl, innerRadius = 0) {
       0.006 + Math.random() * 0.012, // v2.11 — resting 6 mm up: 1 mm z-fought at distance
       position.z + Math.sin(angle) * radius
     );
-    mesh.rotation.set(
-      (Math.random() - 0.5) * 0.6,
-      Math.random() * Math.PI * 2,
-      (Math.random() - 0.5) * 0.6
-    );
+    if (useLatheSlices) {
+      // Lathe slices stand vertical — lay them flat on the bench like real broken pieces.
+      mesh.rotation.set(
+        -Math.PI / 2 + (Math.random() - 0.5) * 0.3,
+        Math.random() * Math.PI * 2,
+        (Math.random() - 0.5) * 0.3
+      );
+    } else {
+      mesh.rotation.set(
+        (Math.random() - 0.5) * 0.6,
+        Math.random() * Math.PI * 2,
+        (Math.random() - 0.5) * 0.6
+      );
+    }
     // v2.11 — bornAt on the REAL clock (not lab time): shards vanish 10 s
     // after the bang even if the Time Machine is STOPped. baseOpacity is
     // each shard's own starting opacity so the 8→10 s fade scales from it.
     mesh.userData.bornAt = performance.now();
     mesh.userData.baseOpacity = mat.opacity;
+    if (part) mesh.userData.part = part; // v2.12 — "base" | "wall-lower" | "wall-upper" | "neck" | "rim"
+    mesh.userData.vesselType = vesselType;
     mesh.castShadow = false;
     mesh.renderOrder = 1;
     scene.add(mesh);
@@ -2406,7 +2510,7 @@ function updateGlassShards() {
 }
 
 // ── Shatter a vessel: sound + shards + remove from scene ──
-function shatterVessel(item, reason = "overheat") {
+function shatterVessel(item, reason = "overheat", tempAtBurst = null) {
   if (!item || item.deleted || item.shattered) return;
   item.shattered = true;
 
@@ -2416,11 +2520,29 @@ function shatterVessel(item, reason = "overheat") {
   const capMl   = item.capacityMl || 250;
 
   playGlassShatterSound();
+  // v2.12 — severity from how far past the limit it went: overheat/cryo use the
+  // overshoot past burstC/minC; shock uses the ΔT itself (tempAtBurst IS the ΔT there).
+  let delta;
+  if (reason === "shock") delta = tempAtBurst ?? (tLim?.shockDeltaC ?? 160);
+  else if (reason === "cryo") delta = ((tLim?.minC ?? -18) - 5) - (tempAtBurst ?? ((tLim?.minC ?? -18) - 5));
+  else delta = (tempAtBurst ?? tLim?.burstC ?? 505) - (tLim?.burstC ?? 505);
+  const severity = delta <= 20 ? "gentle" : ((reason === "shock" ? delta <= 200 : delta <= 100) ? "medium" : "violent");
+  // v2.12 — fetch the vessel's own lathe profile (builders are cached) so shards
+  // are real slices of this vessel; gas chamber / unknown types fall back to polyhedra.
+  let profilePoints = null;
+  try {
+    const assets = item.type === "flask" ? buildFlaskModelAssets(item.preset, camera, renderer)
+      : item.type === "roundflask" ? buildRoundFlaskModelAssets(item.preset, camera, renderer)
+      : item.type === "testtube" ? buildTestTubeModelAssets(item.preset, camera, renderer)
+      : item.type === "beaker" ? buildBeakerModelAssets(item.preset, camera, renderer)
+      : null;
+    profilePoints = assets?.profilePoints || null;
+  } catch {}
   // v2.11.1 — shards scatter in a ring outside the burner footprint when
   // the vessel shattered on a burner (radiusWorld ≈ 1.08); off-burner the
   // old centred scatter is kept (innerRadius 0).
   const mountedBurner = item.mountedOnBurnerId ? activeApparatusMap.get(item.mountedOnBurnerId) : null;
-  spawnGlassShards(pos, capMl, mountedBurner?.radiusWorld ?? 0);
+  spawnGlassShards(pos, capMl, mountedBurner?.radiusWorld ?? 0, { vesselType: item.type, profilePoints, severity });
   item.recycleReason = "shattered"; // v2.11.1 — bin label tells the truth (was hardcoded "Deleted")
   removeToRecycleBin(item.id, { skipAutoFrame: true }); // keep user's current camera/zoom uninterrupted
 
@@ -5919,41 +6041,6 @@ function updatePipetteLiquidVisuals() {
     pipetteInternalLiquidMesh.material.attenuationColor.copy(pipetteLiquidColor);
   }
   pipetteInternalLiquidMesh.visible = pipetteVolumeMl > 0;
-
-  const volNum = $("#pipette-vol-num");
-  if (volNum) {
-    volNum.textContent = pipetteVolumeMl <= 0 ? "0 mL" : formatVolume(pipetteVolumeMl, false);
-  }
-
-  const capNum = $("#pipette-cap-num");
-  if (capNum) {
-    capNum.textContent = formatVolume(pipetteMaxCapacityMl, false);
-  }
-
-  const statusText = $("#pipette-btn-status");
-  if (statusText) {
-    const curDoseStr = selectedTransferDoseMl === "all" ? "All" : formatVolume(selectedTransferDoseMl);
-    statusText.textContent = pipetteVolumeMl > 0
-      ? `Filled: ${formatVolume(pipetteVolumeMl)} (Dose: ${curDoseStr})`
-      : `Empty · Dose: ${curDoseStr}`;
-  }
-
-  // Update floating HUD swatch
-  const swatch = $("#pipette-color-swatch");
-  if (swatch) {
-    if (pipetteVolumeMl > 0) {
-      const hex = `#${pipetteLiquidColor.getHexString()}`;
-      swatch.classList.remove("is-empty");
-      swatch.style.backgroundColor = hex;
-      swatch.style.color = hex;
-    } else {
-      swatch.classList.add("is-empty");
-      swatch.style.backgroundColor = "transparent";
-      swatch.style.color = "#94a3b8";
-    }
-  }
-
-  updatePipetteHudHint();
 }
 
 function setTransferDose(dose, announce = false) {
@@ -6006,7 +6093,6 @@ function setTransferDose(dose, announce = false) {
   };
 
   ensureOptionAndSelect($("#dropper-dose-select"));
-  ensureOptionAndSelect($("#hud-dose-select"));
   if (activeApparatusType === "dropper") {
     ensureOptionAndSelect($("#apparatus-capacity-select"));
   }
@@ -6014,8 +6100,6 @@ function setTransferDose(dose, announce = false) {
   if (exactVal != null) {
     const customInput = $("#custom-dose-input");
     if (customInput) customInput.value = String(exactVal);
-    const hudInput = $("#hud-dose-input");
-    if (hudInput) hudInput.value = String(exactVal);
   }
 
   const pickVal = $("#dock-pick-val");
@@ -6043,21 +6127,6 @@ function getActiveTransferAmount(availableInContainer, isAspirate = true) {
       : Math.min(pipetteVolumeMl, availableInContainer);
   }
   return selectedTransferDoseMl;
-}
-
-function updatePipetteHudHint() {
-  const hint = $("#pipette-hud-hint");
-  if (!hint) return;
-  const doseStr = selectedTransferDoseMl === "all" ? "all" : formatVolume(selectedTransferDoseMl);
-
-  if (!isPipetteHeld) {
-    hint.textContent = `Dropper Resting on Bench/Container · Left-Click 3D Dropper to Pick Up · [Backspace]: Dock`;
-  } else if (pipetteTargetApparatus) {
-    const item = pipetteTargetApparatus;
-    hint.textContent = `Right-Click: ⤓ Pick ${doseStr} | Left-Click: ⤒ Drop ${doseStr} | Shift+Right-Click: Place in ${getApparatusDisplayName(item)}`;
-  } else {
-    hint.textContent = `Right-Click: Place on Lab Bench | Left-Click: Dispense | Hold [R]: Rotate Dropper`;
-  }
 }
 
 function flushPipette() {
@@ -6828,7 +6897,6 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
   }
   if (pipetteTargetApparatus?.id === id) {
     pipetteTargetApparatus = null;
-    updatePipetteHudHint();
   }
 
   scene.remove(item.group);
@@ -6883,7 +6951,6 @@ function returnApparatusToStorage(id) {
   }
   if (pipetteTargetApparatus?.id === id) {
     pipetteTargetApparatus = null;
-    updatePipetteHudHint();
   }
 
   scene.remove(item.group);
@@ -7010,6 +7077,11 @@ function togglePipetteTool(forceState) {
       isPipetteHeld = true;
     }
     syncOrbitInteractionLock();
+    // v2.12 — first-use hint (floating bar removed; dose + buttons live in the dock)
+    if (!previousActive && !pipetteFirstUseToastShown) {
+      pipetteFirstUseToastShown = true;
+      showToast("Dropper: Left-click a vessel to Pick · Right-click to Drop · Shift+Right-click to place inside", 4200);
+    }
   } else {
     isPipetteHeld = false;
     pipetteMountedContainerId = null;
@@ -7020,7 +7092,6 @@ function togglePipetteTool(forceState) {
 
   const btn = $("#pipette-tool-toggle");
   const btnPill = $("#pipette-btn-state");
-  const hud = $("#pipette-hud");
   const sceneElem = $("#scene");
 
   btn?.classList.toggle("is-active", isPipetteToolActive);
@@ -7047,7 +7118,6 @@ function togglePipetteTool(forceState) {
   }
 
   sceneElem?.classList.toggle("is-pipette", isPipetteToolActive);
-  if (hud) hud.hidden = !isPipetteToolActive;
 
   if (pipette3DGroup) {
     pipette3DGroup.visible = isPipetteToolActive;
@@ -7068,7 +7138,7 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
   }
   const maxAllowed = roundVolumeMl(pipetteMaxCapacityMl - pipetteVolumeMl);
   if (maxAllowed <= 0) {
-    showToast(`Dropper full (${formatVolume(pipetteVolumeMl, false)}) — Left-click destination vessel to Drop`);
+    showToast(`Dropper full (${formatVolume(pipetteVolumeMl, false)}) — Right-click destination vessel to Drop`);
     return false;
   }
 
@@ -7120,7 +7190,7 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
 function dispenseLiquidIntoContainer(item, requestedAmount = null) {
   if (!item || !item.liquid || item.type === "burner") return false;
   if (pipetteVolumeMl <= 0) {
-    showToast("Dropper is empty (0 mL) — Right-click source vessel to Pick");
+    showToast("Dropper is empty (0 mL) — Left-click source vessel to Pick");
     return false;
   }
   const pendingMl = item.liquid.pendingIncomingMl || 0;
@@ -7169,7 +7239,7 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
       // ── Thermal Shock Check: sudden ΔT > shockDeltaC shatters vessel ──
       const tLimShock = GLASS_THERMAL_LIMITS[item.type];
       if (tLimShock && Math.abs(dropletTempC - oldT) > tLimShock.shockDeltaC) {
-        setTimeout(() => shatterVessel(item, "shock"), 350); // slight delay for droplet animation
+        setTimeout(() => shatterVessel(item, "shock", Math.abs(dropletTempC - oldT)), 350); // slight delay for droplet animation
       }
     }
 
@@ -7929,8 +7999,8 @@ function adjustApparatusTemperature(item, deltaC) {
     // Thermal limit check on manual adjust
     const tLimAdj = GLASS_THERMAL_LIMITS[target.type];
     if (tLimAdj) {
-      if (next >= tLimAdj.burstC) shatterVessel(target, "overheat");
-      else if (next < tLimAdj.minC - 5) shatterVessel(target, "cryo");
+      if (next >= tLimAdj.burstC) shatterVessel(target, "overheat", next);
+      else if (next < tLimAdj.minC - 5) shatterVessel(target, "cryo", next);
     }
   } else {
     const next = Math.max(-273.15, Math.min(3650, currentMeasuredTempC + deltaC));
@@ -7967,8 +8037,8 @@ function setApparatusTemperature(item, targetTempC) {
     // Thermal limit check on manual set
     const tLimSet = GLASS_THERMAL_LIMITS[target.type];
     if (tLimSet) {
-      if (next >= tLimSet.burstC) shatterVessel(target, "overheat");
-      else if (next < tLimSet.minC - 5) shatterVessel(target, "cryo");
+      if (next >= tLimSet.burstC) shatterVessel(target, "overheat", next);
+      else if (next < tLimSet.minC - 5) shatterVessel(target, "cryo", next);
     }
   } else {
     currentMeasuredTempC = next;
@@ -8925,13 +8995,11 @@ function onPointerDown(evt) {
           }
 
           showToast(`Dropper placed in ${getApparatusDisplayName(targetItem)} (Left-click to pick up)`);
-          updatePipetteHudHint();
           syncOrbitInteractionLock();
         } else {
-          // Standard Right-click = Aspirate liquid
-          if (aspirateLiquidFromContainer(targetItem)) {
-            lastAspiratedFromId = targetItem.id;
-          }
+          // v2.12 — Standard Right-click = Dispense liquid (swapped: Left = Pick, Right = Drop)
+          dispenseLiquidIntoContainer(targetItem);
+          if (pipetteVolumeMl === 0) lastAspiratedFromId = null;
         }
         return;
       } else {
@@ -8955,7 +9023,6 @@ function onPointerDown(evt) {
           }
 
           showToast("Dropper placed on lab bench (Left-click to pick up)");
-          updatePipetteHudHint();
           syncOrbitInteractionLock();
         }
         return;
@@ -9038,7 +9105,6 @@ function onPointerDown(evt) {
         renderer.domElement.setPointerCapture(evt.pointerId);
       } catch {}
       $("#scene")?.classList.add("is-dragging");
-      updatePipetteHudHint();
       return;
     }
   }
@@ -9096,8 +9162,10 @@ function onPointerDown(evt) {
     if (hit) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
-      dispenseLiquidIntoContainer(hit.record);
-      if (pipetteVolumeMl === 0) lastAspiratedFromId = null;
+      // v2.12 — Standard Left-click = Aspirate liquid (swapped: Left = Pick, Right = Drop)
+      if (aspirateLiquidFromContainer(hit.record)) {
+        lastAspiratedFromId = hit.record.id;
+      }
       return;
     }
 
@@ -9118,7 +9186,6 @@ function onPointerDown(evt) {
         pipetteBenchRotZ = 0.25;
       }
       showToast("Dropper placed on lab bench");
-      updatePipetteHudHint();
       syncOrbitInteractionLock();
       return;
     }
@@ -9514,7 +9581,6 @@ function updatePointerInteractions(evt) {
         ring.visible = true;
         ring.material.color.setHex(pipetteVolumeMl > 0 ? COLOR_MINT : COLOR_HOVER);
       }
-      updatePipetteHudHint();
     } else {
       if (pipetteTargetApparatus) {
         const ring = pipetteTargetApparatus.group.children.find(c => c.userData.isHighlightRing);
@@ -9523,7 +9589,6 @@ function updatePointerInteractions(evt) {
           ring.material.color.setHex(COLOR_MINT);
         }
         pipetteTargetApparatus = null;
-        updatePipetteHudHint();
       }
       const hoverY = 0.04;
       if (activeDragSession && activeDragSession.toolType === "dropper" && activeDragSession.startX !== undefined) {
@@ -9784,7 +9849,6 @@ function onPointerUp(evt) {
           showToast("Dropper placed on lab bench");
         }
       }
-      updatePipetteHudHint();
     }
     activeDragSession = null;
     syncOrbitInteractionLock();
@@ -10852,16 +10916,13 @@ function bindEventListeners() {
     if (!dockDragSession?.hasMoved) togglePipetteTool(true);
   });
 
-  // Pipette Launcher, Exit & Flush
+  // Pipette Launcher & Dock Flush (v2.12 — floating bar removed; Flush lives in the dock)
   on($("#pipette-tool-toggle"), "click", () => togglePipetteTool());
-  on($("#pipette-exit-btn"), "click", () => togglePipetteTool(false));
-  on($("#pipette-flush-btn"), "click", () => flushPipette());
+  on($("#dock-flush-btn"), "click", () => flushPipette());
 
-  // Direct Pick & Drop Action Buttons in Dock & HUD
+  // Direct Pick & Drop Action Buttons in Dock
   on($("#dock-pick-btn"), "click", executeDirectPick);
   on($("#dock-drop-btn"), "click", executeDirectDrop);
-  on($("#hud-pick-btn"), "click", executeDirectPick);
-  on($("#hud-drop-btn"), "click", executeDirectDrop);
 
   // Dose Presets Pills (1 mL .. 1000 mL, 5 L, All)
   document.querySelectorAll(".dose-pill").forEach(pill => {
@@ -10870,7 +10931,7 @@ function bindEventListeners() {
     });
   });
 
-  // Shared exact mL input applier for Dock (#custom-dose-input) and Floating HUD (#hud-dose-input)
+  // Exact mL input applier for the Dock (#custom-dose-input)
   const applyExactDoseFromInput = inputEl => {
     if (!inputEl) return;
     const raw = (inputEl.value ?? "").trim();
@@ -10889,22 +10950,6 @@ function bindEventListeners() {
       evt.preventDefault();
       applyExactDoseFromInput($("#custom-dose-input"));
     }
-  });
-
-  on($("#hud-dose-apply"), "click", () => applyExactDoseFromInput($("#hud-dose-input")));
-  on($("#hud-dose-input"), "keydown", evt => {
-    if (evt.key === "Enter") {
-      evt.preventDefault();
-      applyExactDoseFromInput($("#hud-dose-input"));
-    }
-  });
-  on($("#hud-dose-select"), "change", evt => {
-    const val = evt.target.value;
-    if (val === "custom") {
-      $("#hud-dose-input")?.focus();
-      return;
-    }
-    setTransferDose(val, true);
   });
 
   // Direct Spatial Keyboard Controls:
@@ -11847,11 +11892,11 @@ function renderLoop() {
         const tLim = GLASS_THERMAL_LIMITS[vessel.type];
         if (tLim) {
           if (nextT >= tLim.burstC) {
-            shatterVessel(vessel, "overheat");
+            shatterVessel(vessel, "overheat", nextT);
             continue;
           }
           if (nextT < tLim.minC - 5) {
-            shatterVessel(vessel, "cryo");
+            shatterVessel(vessel, "cryo", nextT);
             continue;
           }
           // Stress warning zone (85–99% of burst threshold)
@@ -12219,8 +12264,6 @@ function disposeLabStage() {
   isThermometerHeld = false;
   isPlacementActive = false;
   if (typeof document !== "undefined") {
-    const pHud = $("#pipette-hud");
-    if (pHud) pHud.hidden = true;
     const tHud = $("#thermometer-hud");
     if (tHud) tHud.hidden = true;
     $("#scene")?.classList.remove("is-pipette", "is-thermometer", "is-placing", "is-dragging", "is-hovered");
@@ -12256,6 +12299,7 @@ function initLabStage() {
     setApparatusType("beaker", false);
     updateDetailsCard(getPreset("beaker", 250), false);
     setTransferDose(1);
+    initGlassBreakAudio(); // v2.12 — preload the real glass-break mp3 so the first shatter plays instantly
     updateUI();
     initTimeMachineUI();
 
