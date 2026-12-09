@@ -16,56 +16,21 @@ export const legacyMarkup = `<main class="app-shell">
         <span class="hub-count" id="recycle-count">0</span>
       </button>
 
-      <!-- Active Pipette Tool Indicator Overlay (Shows current drawn liquid & quick actions) -->
-      <div class="pipette-floating-hud" id="pipette-hud" hidden aria-live="polite">
-        <div class="pipette-hud-indicator">
-          <span class="pipette-color-dot" id="pipette-color-swatch" aria-hidden="true"></span>
-        </div>
-        <div class="pipette-hud-content">
-          <div class="pipette-hud-title-row">
-            <span class="pipette-hud-title">Pipette Dropper</span>
-            <span class="pipette-hud-volume"><span id="pipette-vol-num">0 mL</span> / <span id="pipette-cap-num">1 mL</span></span>
-          </div>
-          <div class="pipette-hud-hint" id="pipette-hud-hint">Right-Click: Pick liquid · Left-Click: Drop liquid · Hold [R]: Rotate</div>
-        </div>
-        <div class="pipette-hud-dose-bar" title="Set exact pick/drop volume in mL (e.g. 1, 250, 400, 500, 600, 1000)">
-          <span class="hud-dose-label">Dose</span>
-          <input class="hud-dose-input" id="hud-dose-input" type="number" min="0.01" max="15000" step="any" value="1" aria-label="Exact transfer volume in mL"/>
-          <span class="hud-dose-unit">mL</span>
-          <button class="hud-action-btn hud-dose-set" id="hud-dose-apply" type="button" title="Apply exact dose">Set</button>
-          <select class="hud-dose-select" id="hud-dose-select" aria-label="Quick volume presets">
-            <option value="0.05">0.05 mL</option>
-            <option value="0.5">0.5 mL</option>
-            <option value="1" selected>1 mL</option>
-            <option value="5">5 mL</option>
-            <option value="10">10 mL</option>
-            <option value="50">50 mL</option>
-            <option value="100">100 mL</option>
-            <option value="250">250 mL</option>
-            <option value="400">400 mL</option>
-            <option value="500">500 mL</option>
-            <option value="600">600 mL</option>
-            <option value="1000">1000 mL (1 L)</option>
-            <option value="2000">2000 mL (2 L)</option>
-            <option value="5000">5000 mL (5 L)</option>
-            <option value="15000">15000 mL (15 L)</option>
-            <option value="all">All</option>
-          </select>
-        </div>
-        <div class="pipette-hud-actions">
-          <button class="hud-action-btn hud-pick" id="hud-pick-btn" type="button" title="Right-Click container or tap here to Pick exact dose">⤓ Pick</button>
-          <button class="hud-action-btn hud-drop" id="hud-drop-btn" type="button" title="Left-Click container or tap here to Drop exact dose">⤒ Drop</button>
-          <button class="pipette-flush-btn" id="pipette-flush-btn" type="button" title="Flush / empty pipette">Flush</button>
-          <button class="pipette-hud-exit" id="pipette-exit-btn" type="button" title="Exit Pipette Tool (Esc)">✕</button>
-        </div>
-      </div>
 
-      <!-- Active Smart Modular Multi-Range Thermometer HUD (118 Elements Hub) -->
-      <!-- Advanced Cyber-Lab Telemetry Thermometer Instrument (HULKTECH Industrial Architecture) -->
+      <!-- Mini Thermometer HUD (v2.12 — compact 232 px: hero + unit chip + gauge + Kelvin line; tiles/ticker/flange moved to the Studio dock page) -->
       <div class="thermometer-telemetry-chassis thermometer-floating-hud" id="thermometer-hud" hidden aria-live="polite">
-        <!-- Main Digital Screen Bezel -->
         <div class="telemetry-screen-bezel">
-          <!-- Top Sweeping Angular Thermal Spectrum / Energy Gauge -->
+          <div class="telemetry-mini-top-row">
+            <button class="telemetry-soft-btn soft-sw1 is-active" id="telemetry-btn-sw1" type="button" title="Active Scale: Centigrade (°C) · Click for Fahrenheit (°F)">°C</button>
+            <button class="telemetry-chassis-exit" id="thermometer-exit-btn" type="button" title="Close Display (Esc or Backspace)">✕</button>
+          </div>
+          <div class="telemetry-hero-temp-row">
+            <div class="telemetry-hero-value" id="thermometer-temp-display">
+              <span id="temp-celsius">21.50</span>
+            </div>
+            <div class="telemetry-hero-unit-tag" id="telemetry-hero-unit-tag">°C (Standard)</div>
+            <div class="telemetry-sub-hero-num" id="telemetry-sub-k-readout">294.65 K</div>
+          </div>
           <div class="telemetry-top-bar-area">
             <div class="telemetry-scale-ticks" id="telemetry-scale-ticks">
               <span>0°</span>
@@ -77,129 +42,18 @@ export const legacyMarkup = `<main class="app-shell">
             <div class="telemetry-sweeping-gauge-track">
               <div class="telemetry-sweeping-gauge-fill" id="telemetry-sweeping-fill" style="width: 25%;"></div>
               <div class="telemetry-scale-cursor" id="telemetry-scale-cursor" style="left: 25%;"></div>
-              <span class="telemetry-gauge-label" id="telemetry-gauge-zone-label">ROOM TEMP · 0–1000°C</span>
             </div>
+            <span class="telemetry-gauge-label" id="telemetry-gauge-zone-label">ROOM TEMP · 0–1000°C</span>
           </div>
 
-          <!-- Main Core Matrix: Softkeys + 4 Telemetry Quadrants + Hero Temperature -->
-          <div class="telemetry-core-grid">
-            <!-- Left Softkeys: Sw1 (Unit Toggle), Sw2 (Reset) -->
-            <div class="telemetry-side-column left-column">
-              <button class="telemetry-soft-btn soft-sw1 is-active" id="telemetry-btn-sw1" type="button" title="Active Scale: Centigrade (°C) · Click for Fahrenheit (°F)">°C</button>
-              <button class="telemetry-soft-btn soft-sw2" id="telemetry-btn-sw2" type="button" title="Reset to Room Temperature (21.5°C)">21.5°</button>
-            </div>
-
-            <!-- Center Telemetry Display -->
-            <div class="telemetry-center-display">
-              <!-- Top Row: Probe Temp & Pressure -->
-              <div class="telemetry-metrics-row top-row">
-                <div class="telemetry-mini-tile left-tile">
-                  <div class="tile-val-row">
-                    <span class="tile-num" id="telemetry-val-clt">21.5°C</span>
-                  </div>
-                  <div class="tile-mini-bar-track">
-                    <div class="tile-mini-bar-fill" id="telemetry-bar-clt" style="width: 58%;"></div>
-                  </div>
-                  <span class="tile-label">PROBE TEMP</span>
-                </div>
-
-                <div class="telemetry-sub-hero-num" id="telemetry-sub-k-readout">294.65 K</div>
-
-                <div class="telemetry-mini-tile right-tile">
-                  <div class="tile-val-row">
-                    <span class="tile-num" id="telemetry-val-boost">1.00 atm</span>
-                  </div>
-                  <div class="tile-mini-bar-track">
-                    <div class="tile-mini-bar-fill" id="telemetry-bar-boost" style="width: 42%;"></div>
-                  </div>
-                  <span class="tile-label">PRESSURE</span>
-                </div>
-              </div>
-
-              <!-- Center Giant Hero Temperature Readout -->
-              <div class="telemetry-hero-temp-row">
-                <div class="telemetry-hero-value" id="thermometer-temp-display">
-                  <span id="temp-celsius">21.50</span>
-                </div>
-                <div class="telemetry-hero-unit-tag" id="telemetry-hero-unit-tag">°C (Standard)</div>
-              </div>
-
-              <!-- Bottom Row: Room Temp & Liquid Dip -->
-              <div class="telemetry-metrics-row bottom-row">
-                <div class="telemetry-mini-tile left-tile">
-                  <div class="tile-val-row">
-                    <span class="tile-num" id="telemetry-val-iat">21.5°C</span>
-                  </div>
-                  <div class="tile-mini-bar-track">
-                    <div class="tile-mini-bar-fill" id="telemetry-bar-iat" style="width: 35%;"></div>
-                  </div>
-                  <span class="tile-label">ROOM TEMP</span>
-                </div>
-
-                <!-- Center Instrument Warning / Status Lights -->
-                <div class="telemetry-center-icons">
-                  <span class="telemetry-warning-icon is-active" id="telemetry-icon-sensor" title="Probe Sensor Active">
-                    <svg viewBox="0 0 24 24" fill="none" class="t-svg"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
-                  </span>
-                  <span class="telemetry-battery-icon is-active" id="telemetry-icon-battery" title="Lithium Power 3.8V Nominal">
-                    <svg viewBox="0 0 24 24" fill="none" class="t-svg"><rect x="2" y="6" width="16" height="12" rx="2" stroke="currentColor" stroke-width="2"/><path d="M20 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 12h3M12 10.5v3M10.5 12h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                  </span>
-                </div>
-
-                <div class="telemetry-mini-tile right-tile">
-                  <div class="tile-val-row">
-                    <span class="tile-num" id="telemetry-val-oilp">0%</span>
-                  </div>
-                  <div class="tile-mini-bar-track">
-                    <div class="tile-mini-bar-fill" id="telemetry-bar-oilp" style="width: 0%;"></div>
-                  </div>
-                  <span class="tile-label">LIQUID DIP %</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Right Softkeys: Sw3, Sw4, Menu -->
-            <div class="telemetry-side-column right-column">
-              <button class="telemetry-soft-btn soft-sw3" id="telemetry-btn-sw3" type="button" title="Cycle Probe Metallurgy Module (A -> B -> C -> D)">Probe</button>
-              <button class="telemetry-soft-btn soft-sw4" id="telemetry-btn-sw4" type="button" title="Quick 0°C / 100°C Boil or Freeze Conditioning">100°C</button>
-              <button class="telemetry-soft-btn soft-menu" id="thermo-open-control-room-btn" type="button" title="Open Full Thermometer Studio in Control Room">Studio</button>
-            </div>
-          </div>
-
-          <!-- Bottom Telemetry Ticker / Status Bar -->
-          <div class="telemetry-bottom-ticker">
-            <span class="telemetry-ticker-blend" id="telemetry-ticker-metallurgy">MOD B: Pt1000 · Inconel</span>
-            <span class="telemetry-ticker-target" id="thermometer-target-badge">Lab Bench</span>
-            <span class="telemetry-ticker-acc" id="thermometer-accuracy-badge">±0.03°C Precise</span>
-            
-            <!-- Compatibility elements for existing JS selectors -->
-            <span id="thermometer-metallurgy-pill" style="display:none;"></span>
-            <span id="thermometer-state-pill" style="display:none;"></span>
-            <span id="thermometer-sub-temp-display" style="display:none;"><span id="temp-sub-readout"></span></span>
-            <button id="unit-btn-c" style="display:none;"></button>
-            <button id="unit-btn-f" style="display:none;"></button>
-            <button id="unit-btn-k" style="display:none;"></button>
-            <button id="unit-btn-all" style="display:none;"></button>
-          </div>
-        </div>
-
-        <!-- Right Side Hardware Flange with Vertical Laser-Etched Branding -->
-        <div class="telemetry-hardware-flange">
-          <button class="telemetry-chassis-exit" id="thermometer-exit-btn" type="button" title="Close Display (Esc or Backspace)">✕</button>
-          
-          <div class="telemetry-chassis-branding">
-            <div class="telemetry-chip-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" class="chip-svg">
-                <rect x="5" y="5" width="14" height="14" rx="2" stroke="currentColor" stroke-width="1.8"/>
-                <path d="M9 9h6v6H9z" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.2"/>
-                <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              </svg>
-            </div>
-            <div class="telemetry-brand-vertical-text">
-              <span class="brand-hero">THERMO-LAB</span>
-              <span class="brand-sub">PRECISION LAB TELEMETRY</span>
-            </div>
-          </div>
+          <!-- Compatibility elements for existing JS selectors -->
+          <span id="thermometer-metallurgy-pill" style="display:none;"></span>
+          <span id="thermometer-state-pill" style="display:none;"></span>
+          <span id="thermometer-sub-temp-display" style="display:none;"><span id="temp-sub-readout"></span></span>
+          <button id="unit-btn-c" style="display:none;"></button>
+          <button id="unit-btn-f" style="display:none;"></button>
+          <button id="unit-btn-k" style="display:none;"></button>
+          <button id="unit-btn-all" style="display:none;"></button>
         </div>
       </div>
 
@@ -392,7 +246,10 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M4 20l-1 1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge badge-ready" id="badge-dropper">READY</span>
+                <span class="card-badges">
+                  <span class="card-standard-badge badge-ready" id="badge-dropper">READY</span>
+                  <span class="card-standard-badge" id="pipette-dock-badge">1 mL Dose</span>
+                </span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Dropper</strong>
@@ -527,6 +384,12 @@ export const legacyMarkup = `<main class="app-shell">
                   <span class="custom-dose-unit">mL</span>
                   <button class="custom-dose-apply" id="custom-dose-apply" type="button">Set</button>
                 </div>
+                <div class="dock-transfer-actions">
+                  <button class="dock-action-btn pick-btn" id="dock-pick-btn" type="button" title="Pick the exact dose from the hovered / selected vessel (Left-click a vessel works too)"><span class="action-icon">⤓</span> Pick <strong id="dock-pick-val">1 mL</strong></button>
+                  <button class="dock-action-btn drop-btn" id="dock-drop-btn" type="button" title="Drop the exact dose into the hovered / selected vessel (Right-click a vessel works too)"><span class="action-icon">⤒</span> Drop <strong id="dock-drop-val">1 mL</strong></button>
+                </div>
+                <button class="dock-action-btn flush-btn" id="dock-flush-btn" type="button" title="Flush / empty the dropper">Flush dropper</button>
+                <div class="dock-dropper-hint">Left-click a vessel to Pick · Right-click to Drop · Shift+Right-click to place inside · Hold [R] to rotate</div>
               </div>
 
               <!-- Gas Chamber: up to 4 gases + Freeze (v2.3). Short labels on purpose:
