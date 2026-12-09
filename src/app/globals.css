@@ -3888,16 +3888,6 @@ body.is-resizing-panel * {
   color: #6ee7b7;
 }
 
-.balance-bench-card {
-  margin-bottom: 10px;
-  cursor: grab;
-  border-color: rgba(16, 185, 129, 0.34);
-}
-
-.balance-bench-card:active {
-  cursor: grabbing;
-}
-
 .balance-accent {
   background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(6, 182, 212, 0.2));
   color: #34d399;
