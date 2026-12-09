@@ -101,7 +101,7 @@ export default function LabGuideModal() {
                     <strong>Rotate Apparatus:</strong> Hold <code>R</code> (or <code>Shift + R</code>) to rotate the active vessel, pipette, or thermometer.
                   </li>
                   <li>
-                    <strong>Pipette Dropper:</strong> Right-click a vessel to <em>Pick</em> exact mL; left-click a target vessel to <em>Drop</em>.
+                    <strong>Pipette Dropper:</strong> Left-click a vessel to <em>Pick</em> exact mL; right-click a target vessel to <em>Drop</em>.
                   </li>
                   <li>
                     <strong>Heating:</strong> Drag a vessel onto an active Lab Burner tripod grate or place it nearby for radiant heating.
