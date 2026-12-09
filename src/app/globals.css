@@ -733,6 +733,19 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   letter-spacing: 0.04em;
 }
 
+/* v2.13.1 — small note under a studio field (phase-select target label). */
+.studio-field-note {
+  font-size: 10px;
+  color: #9ca3af;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-top: 6px;
+}
+.studio-field-note span {
+  color: #f59e0b;
+  font-weight: 750;
+}
+
 .probe-module-cards-grid {
   display: flex;
   flex-direction: column;
@@ -1331,7 +1344,7 @@ body.is-resizing-panel * {
   color: #fbbf24;
   letter-spacing: .15em;
   font-size: 8.5px;
-  font-weight: 800;
+  font-weight: 600;
   display: block;
   text-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
 }
@@ -1341,7 +1354,7 @@ body.is-resizing-panel * {
   letter-spacing: -.02em;
   margin: 2px 0 0;
   font-size: 13px;
-  font-weight: 750;
+  font-weight: 600;
   color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
 }
@@ -1499,7 +1512,7 @@ body.is-resizing-panel * {
 
 .cat-card-title {
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 550;
   color: #ffffff;
   line-height: 1.25;
 }
@@ -1608,7 +1621,7 @@ body.is-resizing-panel * {
 
 .subpage-title-text {
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: .08em;
   color: #fbbf24;
   text-transform: uppercase;
@@ -1650,6 +1663,16 @@ body.is-resizing-panel * {
   font-weight: 750;
   letter-spacing: .04em;
   text-transform: uppercase;
+  font-family: ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+/* v2.14 — plain tiny version text (replaces the highlighted v2.12.2 pill). */
+.version-text {
+  color: #71717a;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: .04em;
   font-family: ui-monospace, monospace;
   white-space: nowrap;
 }
@@ -1723,8 +1746,13 @@ body.is-resizing-panel * {
   box-shadow: 0 0 16px rgba(2, 132, 199, 0.35), inset 0 0 8px rgba(2, 132, 199, 0.08);
 }
 
+/* v2.14 — Heating & Weighing detail panels open below the two cards. */
+#burner-details,
+#balance-details {
+  margin-top: 10px;
+}
+
 .measuring-card[data-type="testtube"] {
-  grid-column: 1 / -1;
   min-height: 74px;
 }
 
@@ -1901,7 +1929,7 @@ body.is-resizing-panel * {
 .card-title {
   display: block;
   font-size: 13.5px;
-  font-weight: 750;
+  font-weight: 550;
   color: #ffffff;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -3315,13 +3343,13 @@ body.is-resizing-panel * {
 .control-panel .panel-heading h1,
 .control-panel .panel-heading h2 {
   font-size: 18px;
-  font-weight: 800;
+  font-weight: 600;
   color: #ffffff;
 }
 
 .control-panel .subpage-title-text {
   font-size: 13.5px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .control-panel .subpage-back-button {
@@ -3335,7 +3363,7 @@ body.is-resizing-panel * {
 
 .control-panel .cat-card-title {
   font-size: 15px;
-  font-weight: 800;
+  font-weight: 550;
   color: #ffffff;
 }
 
