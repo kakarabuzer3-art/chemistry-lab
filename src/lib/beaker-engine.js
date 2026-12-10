@@ -159,6 +159,19 @@ const BURNER_PRESETS = Object.freeze([
   { type: "burner", capacityMl: 2500, label: "2500 W", diameterMm: 245, heightMm: 190, graduationMl: 0, standard: "DIN EN 61010 / 10L–15L Reactor" }
 ]);
 
+// v2.14.7 — Magnetic Stirrer plates (DIN 12880): a flat plate the vessel
+// sits on. capacityMl is the plate diameter in mm (the stirrer holds no
+// liquid of its own). The stirrer is NOT a heater — it only spins a stir
+// bar inside the vessel. Speed 200–1200 RPM.
+const STIRRER_PRESETS = Object.freeze([
+  { type: "stirrer", capacityMl: 180, label: "180 mm Plate", diameterMm: 180, heightMm: 48, graduationMl: 0, standard: "DIN 12880 / Compact Stir Plate" },
+  { type: "stirrer", capacityMl: 220, label: "220 mm Plate", diameterMm: 220, heightMm: 52, graduationMl: 0, standard: "DIN 12880 / Standard Stir Plate (Ref)" },
+  { type: "stirrer", capacityMl: 260, label: "260 mm Plate", diameterMm: 260, heightMm: 56, graduationMl: 0, standard: "DIN 12880 / Large Stir Plate" }
+]);
+const STIRRER_RPM_MIN = 200;
+const STIRRER_RPM_MAX = 1200;
+const STIRRER_RPM_DEFAULT = 600;
+
 // v2.14.6 — Compressed Gas Cylinders (ISO 9809): one separate cylinder per
 // gas (H₂ / O₂ / Cl₂ / N₂). Sizes 5 L / 10 L water capacity only — a real
 // 50 L cylinder is ~1.4 m tall and is chained to the floor in a real lab,
@@ -233,6 +246,7 @@ let gaschamberSeq = 1;
 let burnerSeq = 1;
 let scaleSeq = 1;
 let cylinderSeq = 1; // v2.14.6 — CYL### ids for gas cylinders
+let stirrerSeq = 1; // v2.14.7 — ST### ids for magnetic stirrers
 
 const defaultGasChamberSettings = {
   specId: "gas:nitrogen",
@@ -1038,6 +1052,7 @@ const THERMO_COL_HEIGHT = 1.88;
 function getApparatusDisplayName(item) {
   if (!item || !item.preset) return "Apparatus";
   if (item.type === "burner") return `${item.preset.label} Electric Burner`;
+  if (item.type === "stirrer") return `${item.preset.label} Magnetic Stirrer`;
   if (item.type === "scale") return `${item.preset.label} Digital Balance`;
   if (item.type === "gascylinder") {
     // v2.14.6 — a cylinder MUST NOT fall through to the "Beaker" default
@@ -1073,7 +1088,9 @@ function getPreset(type, capacity) {
             ? GASCYLINDER_PRESETS
             : (type === "scale"
               ? SCALE_PRESETS
-              : (type === "burner" ? BURNER_PRESETS : BEAKER_PRESETS))))));
+              : (type === "stirrer"
+                ? STIRRER_PRESETS
+                : (type === "burner" ? BURNER_PRESETS : BEAKER_PRESETS)))))));
   return list.find(p => p.capacityMl === Number(capacity)) || list[0];
 }
 
@@ -2413,7 +2430,7 @@ function buildRoundFlaskModelAssets(preset, camera, renderer) {
 }
 
 // --- LIQUID SIMULATION & CAPILLARY CONCAVE MENISCUS GEOMETRY ---
-function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
+function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, layer = null) {
   const isFlask = preset.type === "flask";
   const isRoundFlask = preset.type === "roundflask";
   const isTestTube = preset.type === "testtube";
@@ -2446,6 +2463,9 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
 
   const liquidGroup = new THREE.Group();
   liquidGroup.name = "ApparatusLiquidGroup";
+  // v2.14.7 — top of the main body (surface Y + radius), for the top layer.
+  let layerBaseY = 0;
+  let layerBaseR = 0.01;
 
   if (isRoundFlask) {
     // Round-Bottom Flask Spherical Segment Liquid + Concave Capillary Meniscus
@@ -2459,6 +2479,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
     const thetaTop = Math.asin(sinTop);
     const rTop = Math.max(0.008, Math.cos(thetaTop) * rLiq);
     const topY = cy + Math.sin(thetaTop) * rLiq;
+    layerBaseY = topY; layerBaseR = rTop;
     const meniscusRise = Math.min((topY - yBottom) * 0.35, Math.max(0.003, rTop * 0.075));
 
     const liqPoints = [];
@@ -2487,6 +2508,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
     const fullLiqH = (h * 0.82) - baseLiqY;
     const curH = Math.max(0.002, fullLiqH * fillRatio);
     const topY = baseLiqY + curH;
+    layerBaseY = topY; layerBaseR = rLiq;
     const meniscusRise = Math.min(curH * 0.35, Math.max(0.003, rLiq * 0.11));
 
     const liqPoints = [];
@@ -2520,6 +2542,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
     const fullLiqH = (h * 0.76) - baseLiqY;
     const curH = Math.max(0.002, fullLiqH * fillRatio);
     const topY = baseLiqY + curH;
+    layerBaseY = topY; layerBaseR = rLiq;
     const meniscusRise = Math.min(curH * 0.35, Math.max(0.004, rLiq * 0.065));
 
     const liqPoints = [
@@ -2544,6 +2567,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
     const rBottom = rBase * 0.91;
     const rTop = Math.max(0.01, rBottom * (1 - (curH / (h * 0.72)) * 0.62));
     const topY = baseLiqY + curH;
+    layerBaseY = topY; layerBaseR = rTop;
     const meniscusRise = Math.min(curH * 0.35, Math.max(0.004, rTop * 0.075));
 
     const liqPoints = [
@@ -2562,7 +2586,47 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null) {
     liquidGroup.add(mesh);
   }
 
-  liquidGroup.visible = volumeMl > 0;
+  // v2.14.7 — top layer: a second, slightly narrower lathe in its own
+  // colour, sitting exactly on the main body's surface. Its height is its
+  // share of the vessel, so it visibly shrinks as mixing merges it down.
+  if (layer && (layer.volumeMl ?? 0) > 0.005 && volumeMl > 0) {
+    const layerMat = new THREE.MeshPhysicalMaterial({
+      color: layer.colorHex,
+      roughness: 0.02,
+      ior: 1.333,
+      reflectivity: 0.98,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.012,
+      specularIntensity: 1.0,
+      specularColor: new THREE.Color(0xffffff),
+      envMapIntensity: 2.5,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const layerH = Math.max(0.004, (h * 0.68) * (layer.volumeMl / preset.capacityMl));
+    const rL = Math.max(0.008, layerBaseR * 0.92);
+    const layerTopY = layerBaseY + layerH;
+    const layerPoints = [
+      new THREE.Vector2(0, layerBaseY),
+      new THREE.Vector2(rL * 0.95, layerBaseY),
+      new THREE.Vector2(rL, layerBaseY + Math.min(layerH * 0.2, 0.01)),
+      new THREE.Vector2(rL, layerTopY),
+      new THREE.Vector2(rL * 0.92, layerTopY + 0.002),
+      new THREE.Vector2(rL * 0.72, layerTopY + 0.001),
+      new THREE.Vector2(0, layerTopY)
+    ];
+    const layerGeo = new THREE.LatheGeometry(layerPoints, 48);
+    layerGeo.computeVertexNormals();
+    const layerMesh = new THREE.Mesh(layerGeo, layerMat);
+    layerMesh.name = "ApparatusLiquidLayer";
+    layerMesh.renderOrder = 2.6;
+    liquidGroup.add(layerMesh);
+    liquidGroup.userData.layerMaterial = layerMat;
+  }
+
+  liquidGroup.visible = volumeMl > 0 || (layer && (layer.volumeMl ?? 0) > 0);
   return { group: liquidGroup, material: liquidMat };
 }
 
@@ -3225,6 +3289,50 @@ function findAvailableScaleAt(x, z, excludeVesselId = null, candidateRadius = 0.
   return closest;
 }
 
+// ── v2.14.7 — Magnetic Stirrer stations ──
+function getActiveStirrers() {
+  const res = [];
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "stirrer" && !it.deleted) res.push(it);
+  }
+  return res;
+}
+
+function getPrimaryStirrer() {
+  if (selectedApparatusId) {
+    const sel = activeApparatusMap.get(selectedApparatusId);
+    if (sel?.type === "stirrer" && !sel.deleted) return sel;
+  }
+  let last = null;
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "stirrer" && !it.deleted) last = it;
+  }
+  return last;
+}
+
+function getVesselMountedOnStirrer(stirrerId) {
+  for (const it of activeApparatusMap.values()) {
+    if (it.type !== "burner" && it.type !== "scale" && it.type !== "stirrer" && !it.deleted && it.mountedOnStirrerId === stirrerId) return it;
+  }
+  return null;
+}
+
+function findAvailableStirrerAt(x, z, excludeVesselId = null, candidateRadius = 0.42) {
+  let closest = null;
+  let minDist = Infinity;
+  for (const st of getActiveStirrers()) {
+    const occupiedBy = getVesselMountedOnStirrer(st.id);
+    if (occupiedBy && occupiedBy.id !== excludeVesselId) continue;
+    const snapRadius = Math.max(st.radiusWorld * 0.92, st.radiusWorld * 0.45 + candidateRadius * 0.70);
+    const dist = Math.hypot(x - st.position.x, z - st.position.z);
+    if (dist <= snapRadius && dist < minDist) {
+      closest = st;
+      minDist = dist;
+    }
+  }
+  return closest;
+}
+
 function getScalePanWorldXZ(scaleItem) {
   if (!scaleItem) return { x: 0, z: 0 };
   const offZ = scaleItem.scaleState?.panOffsetZ ?? 0;
@@ -3255,15 +3363,18 @@ function syncScaleMountedVesselPose(scaleItem) {
 function findAvailableMountStation(x, z, excludeVesselId = null, candidateRadius = 0.42) {
   const b = findAvailableBurnerAt(x, z, excludeVesselId, candidateRadius);
   const s = findAvailableScaleAt(x, z, excludeVesselId, candidateRadius);
-  if (b && s) {
-    const dB = Math.hypot(x - b.position.x, z - b.position.z);
+  const st = findAvailableStirrerAt(x, z, excludeVesselId, candidateRadius);
+  // Nearest free station wins; a vessel mounts on ONE station at a time.
+  const cands = [];
+  if (b) cands.push({ kind: "burner", item: b, d: Math.hypot(x - b.position.x, z - b.position.z) });
+  if (s) {
     const sp = getScalePanWorldXZ(s);
-    const dS = Math.hypot(x - sp.x, z - sp.z);
-    return dS < dB ? { kind: "scale", item: s } : { kind: "burner", item: b };
+    cands.push({ kind: "scale", item: s, d: Math.hypot(x - sp.x, z - sp.z) });
   }
-  if (b) return { kind: "burner", item: b };
-  if (s) return { kind: "scale", item: s };
-  return null;
+  if (st) cands.push({ kind: "stirrer", item: st, d: Math.hypot(x - st.position.x, z - st.position.z) });
+  if (!cands.length) return null;
+  cands.sort((a, b2) => a.d - b2.d);
+  return { kind: cands[0].kind, item: cands[0].item };
 }
 
 function getVesselMountedOnBurner(burnerId) {
@@ -3274,7 +3385,7 @@ function getVesselMountedOnBurner(burnerId) {
 }
 
 function getVesselBaseY(item) {
-  if (!item || item.type === "burner" || item.type === "scale") return 0;
+  if (!item || item.type === "burner" || item.type === "scale" || item.type === "stirrer") return 0;
   if (item.mountedOnBurnerId) {
     const burner = activeApparatusMap.get(item.mountedOnBurnerId);
     if (burner && !burner.deleted && burner.burnerState) {
@@ -3285,6 +3396,12 @@ function getVesselBaseY(item) {
     const scale = activeApparatusMap.get(item.mountedOnScaleId);
     if (scale && !scale.deleted && scale.scaleState) {
       return scale.scaleState.panWorldY;
+    }
+  }
+  if (item.mountedOnStirrerId) {
+    const stirrer = activeApparatusMap.get(item.mountedOnStirrerId);
+    if (stirrer && !stirrer.deleted && stirrer.stirrerState) {
+      return stirrer.stirrerState.plateTopY;
     }
   }
   return item.baseY || 0;
@@ -4541,6 +4658,264 @@ function cycleScaleUnit() {
   return next;
 }
 
+
+// ══════════════════════════════════════════════════════════════════════
+// v2.14.7 — PHYSICAL (colour) MIXING — shared model for Hand Shake (A)
+// and Magnetic Stirrer (B). Honest limit: colour + uniformity ONLY.
+// No chemId, no pH, no reaction — mixing can never cause a reaction.
+// Temperature is NOT layered (one temperatureC, instant-averaged as
+// today), so thermometer, thermal loop, badge and shock check are untouched.
+//   liquid.layers: null | { color: THREE.Color, volumeMl } — the incoming
+//     liquid sits as a visible top layer; a second dispense merges into
+//     the existing top layer (the top layer is itself always uniform).
+//   liquid.mixedness: 0–1. 1 = uniform, no layer.
+// Numbers (stated in the Lab Guide):
+//   Shake: full mix in ~3–5 s of holding for a 250 mL vessel (10% layer);
+//     rate scales with volume — 0.45 layer-fraction/s at 250 mL, clamped
+//     0.18–0.80/s; the last 2% of a layer snaps shut (folded in exactly).
+//   Stirrer: 200–1200 RPM; merge rate 0.10 + (rpm/1200)*0.35 per second
+//     (200 RPM ≈ 0.16/s ≈ 6 s; 1200 RPM ≈ 0.45/s ≈ 2 s).
+//   Boiling: a boiling vessel mixes itself at 0.20 layer-fraction/s.
+// ══════════════════════════════════════════════════════════════════════
+const MIX_BOIL_RATE = 0.20; // layer fraction merged per second while boiling
+let isShaking = false;
+let shakeTargetId = null;
+let shakePhase = 0;
+
+function getShakeRatePerSec(item) {
+  const v = Math.max(1, item?.liquid?.volumeMl ?? 250);
+  return Math.min(0.80, Math.max(0.18, 0.45 * Math.sqrt(250 / v)));
+}
+
+function getStirrerMixRatePerSec(rpm) {
+  const r = Math.min(STIRRER_RPM_MAX, Math.max(STIRRER_RPM_MIN, Number(rpm) || 0));
+  return 0.10 + (r / STIRRER_RPM_MAX) * 0.35;
+}
+
+// Incoming liquid becomes (or joins) the top layer instead of blending.
+function pushLiquidLayer(item, dropletColor, addedMl) {
+  const liq = item?.liquid;
+  if (!liq || addedMl <= 0) return;
+  if (liq.layers) {
+    const lv = liq.layers.volumeMl;
+    const nv = lv + addedMl;
+    liq.layers.color.setRGB(
+      (liq.layers.color.r * lv + dropletColor.r * addedMl) / nv,
+      (liq.layers.color.g * lv + dropletColor.g * addedMl) / nv,
+      (liq.layers.color.b * lv + dropletColor.b * addedMl) / nv
+    );
+    liq.layers.volumeMl = nv;
+  } else {
+    liq.layers = { color: dropletColor.clone(), volumeMl: addedMl };
+  }
+  liq.mixedness = Math.max(0, Math.min(1, 1 - liq.layers.volumeMl / Math.max(0.001, liq.volumeMl)));
+}
+
+// Merge `fraction` of the top layer into the main body, re-blending the
+// main colour by the existing volume-weighted formula. Returns true the
+// moment the liquid becomes fully mixed.
+function mergeLiquidLayer(item, fraction, opts = {}) {
+  const liq = item?.liquid;
+  if (!liq || !liq.layers || (liq.layers.volumeMl ?? 0) <= 0) return false;
+  const totalV = liq.volumeMl;
+  const moveMl = Math.min(liq.layers.volumeMl, Math.max(0, fraction) * liq.layers.volumeMl);
+  if (moveMl <= 0) return false;
+  const mainV = Math.max(0, totalV - liq.layers.volumeMl);
+  const newMainV = mainV + moveMl;
+  if (newMainV > 0) {
+    liq.color.setRGB(
+      (liq.color.r * mainV + liq.layers.color.r * moveMl) / newMainV,
+      (liq.color.g * mainV + liq.layers.color.g * moveMl) / newMainV,
+      (liq.color.b * mainV + liq.layers.color.b * moveMl) / newMainV
+    );
+  }
+  // Do NOT round the stored layer volume: rounding to 4 decimals mapped
+  // 0.00655 back to 0.0066 every frame, so the layer never shrank and the
+  // merge stalled forever (and pink was duplicated into the main body).
+  // The layer is internal state; the 0.005 mL completion cut below ends it.
+  const newLayerVol = liq.layers.volumeMl - moveMl;
+  // Snap: below 2% of the total the layer is a hairline — fold the whole
+  // remainder in (so the final colour is the exact weighted blend) and call
+  // it mixed. Without the snap the geometric tail takes ~17 s to finish.
+  if (newLayerVol <= 0.005 || newLayerVol <= totalV * 0.02) {
+    const remV = newLayerVol;
+    const curMainV = Math.max(0, totalV - remV);
+    if (totalV > 0 && remV > 0) {
+      liq.color.setRGB(
+        (liq.color.r * curMainV + liq.layers.color.r * remV) / totalV,
+        (liq.color.g * curMainV + liq.layers.color.g * remV) / totalV,
+        (liq.color.b * curMainV + liq.layers.color.b * remV) / totalV
+      );
+    }
+    liq.layers = null;
+    liq.mixedness = 1;
+    updateApparatusLiquid(item);
+    syncShakeDockUI();
+    if (opts.announce) showToast("Mixed! — uniform colour");
+    return true;
+  }
+  liq.layers.volumeMl = Math.max(0, newLayerVol);
+  liq.mixedness = Math.max(0, Math.min(1, 1 - liq.layers.volumeMl / Math.max(0.001, totalV)));
+  // Rebuilding the lathe every frame is wasteful; 120 ms steps are smooth.
+  const nowMs = typeof performance !== "undefined" ? performance.now() : 0;
+  if (nowMs - (liq._lastMixRebuildMs || 0) > 120) {
+    liq._lastMixRebuildMs = nowMs;
+    updateApparatusLiquid(item);
+  }
+  syncShakeDockUI();
+  return false;
+}
+
+function startShaking() {
+  const item = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+  if (!item || !item.liquid || (item.liquid.volumeMl ?? 0) <= 0) {
+    showToast("Select a vessel with liquid first, then hold Shake (S)");
+    return;
+  }
+  if (!item.liquid.layers) {
+    showToast("Already uniform — drop a different colour in to mix");
+    return;
+  }
+  shakeTargetId = item.id;
+  isShaking = true;
+}
+
+function stopShaking(silent = false) {
+  if (!isShaking && !shakeTargetId) return;
+  const item = shakeTargetId ? activeApparatusMap.get(shakeTargetId) : null;
+  if (item && item.group) {
+    item.group.rotation.x = 0;
+    item.group.rotation.z = 0;
+    const mg = item.liquid?.meshGroup;
+    if (mg) { mg.position.x = 0; mg.position.y = 0; }
+  }
+  isShaking = false;
+  shakeTargetId = null;
+  if (!silent) syncShakeDockUI();
+}
+
+function syncShakeDockUI() {
+  const row = $("#shake-dock");
+  if (!row) return;
+  const item = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+  const show = !!(item && item.liquid && (item.liquid.volumeMl ?? 0) > 0 && !item.deleted);
+  row.hidden = !show;
+  if (!show) return;
+  const line = $("#shake-mix-line");
+  if (!line) return;
+  if (item.liquid.layers) {
+    const pct = Math.round((item.liquid.mixedness ?? 0) * 100);
+    line.textContent = `Layered — Mixing… ${pct}% · hold Shake (or S) to mix`;
+  } else {
+    line.textContent = "Uniform colour — drop a different colour in to see layers";
+  }
+}
+
+// Per-frame mixing (REAL time: a hand shake is not scaled by the Time Machine).
+function tickMixing(dt) {
+  if (isShaking && shakeTargetId) {
+    const item = activeApparatusMap.get(shakeTargetId);
+    if (!item || item.deleted || !item.liquid || (item.liquid.volumeMl ?? 0) <= 0 || !item.liquid.layers) {
+      stopShaking(true);
+    } else {
+      shakePhase += dt * 6.5;
+      const tilt = 0.14; // ~8° tilt, circling
+      item.group.rotation.z = Math.sin(shakePhase) * tilt;
+      item.group.rotation.x = Math.cos(shakePhase * 0.9) * tilt * 0.7;
+      const mg = item.liquid.meshGroup;
+      if (mg) {
+        mg.position.x = Math.sin(shakePhase * 1.3) * 0.05; // slosh, ~5 cm
+        mg.position.y = 0.02 + Math.abs(Math.sin(shakePhase)) * 0.03;
+      }
+      mergeLiquidLayer(item, getShakeRatePerSec(item) * dt, { announce: true });
+    }
+  }
+  for (const st of getActiveStirrers()) {
+    const vessel = getVesselMountedOnStirrer(st.id);
+    if (!vessel) continue;
+    syncStirBarForVessel(vessel);
+    if (!st.stirrerState?.on || !vessel.liquid) continue;
+    const bar = vessel.stirBarMesh;
+    if (bar) bar.rotation.y += dt * (st.stirrerState.rpm * Math.PI * 2 / 60) * 0.25;
+    if (vessel.liquid.layers) {
+      const mg = vessel.liquid.meshGroup;
+      if (mg) mg.position.x = Math.sin(performance.now() / 90) * 0.012; // gentle vortex wobble
+      mergeLiquidLayer(vessel, getStirrerMixRatePerSec(st.stirrerState.rpm) * dt, { announce: true });
+    } else {
+      const mg = vessel.liquid.meshGroup;
+      if (mg) mg.position.x = 0;
+    }
+  }
+}
+
+// White stir bar inside the vessel: created when the vessel sits on a
+// stirrer, removed when it leaves (or is empty). Spun by tickMixing.
+function syncStirBarForVessel(item) {
+  if (!item || !item.group) return;
+  const mounted = !!item.mountedOnStirrerId && !item.deleted && (item.liquid?.volumeMl ?? 0) > 0;
+  if (mounted && !item.stirBarMesh) {
+    const hW = item.preset.heightMm * SCALE_FACTOR;
+    const barLen = Math.max(0.12, Math.min(0.55, (item.preset.diameterMm / 2) * SCALE_FACTOR * 1.1));
+    const geo = new THREE.CapsuleGeometry(0.035, barLen, 4, 12);
+    geo.rotateZ(Math.PI / 2); // lie flat on the vessel bottom
+    const mat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.05 });
+    const bar = new THREE.Mesh(geo, mat);
+    bar.name = "StirBar";
+    bar.position.y = Math.max(0.03, hW * 0.075);
+    bar.userData.isStirBar = true;
+    item.group.add(bar);
+    item.stirBarMesh = bar;
+  } else if (!mounted && item.stirBarMesh) {
+    item.group.remove(item.stirBarMesh);
+    item.stirBarMesh.geometry?.dispose?.();
+    item.stirBarMesh.material?.dispose?.();
+    item.stirBarMesh = null;
+  }
+}
+
+function syncStirrer3DVisuals(stirrer) {
+  const refs = stirrer?.group?.userData?.stirrerRefs;
+  if (!refs) return;
+  const on = !!stirrer.stirrerState?.on;
+  if (refs.ledMat) {
+    refs.ledMat.color.setHex(on ? 0x4ade80 : 0x475569);
+    if (refs.ledMat.emissive) refs.ledMat.emissive.setHex(on ? 0x22c55e : 0x000000);
+  }
+}
+
+function syncStirrerControlRoomUI() {
+  const stirrer = getPrimaryStirrer();
+  const state = stirrer?.stirrerState || { on: false, rpm: STIRRER_RPM_DEFAULT };
+  const statusEl = $("#stirrer-status");
+  if (statusEl) {
+    statusEl.textContent = stirrer
+      ? (state.on ? `STIRRING · ${state.rpm} RPM` : `STANDBY · ${state.rpm} RPM`)
+      : "No stirrer on bench";
+    statusEl.classList.toggle("is-lit", !!state.on);
+  }
+  const toggleBtn = $("#stirrer-power-toggle");
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("is-lit", !!state.on);
+    toggleBtn.setAttribute("aria-pressed", String(!!state.on));
+    const label = $("#stirrer-power-label");
+    if (label) label.textContent = state.on ? "STOP STIRRING" : "START STIRRING";
+  }
+  const unitEl = $("#stirrer-selected-unit");
+  if (unitEl) unitEl.textContent = stirrer ? `${stirrer.id} · ${stirrer.preset.label}` : "No stirrer on bench";
+  const slider = $("#stirrer-rpm-slider");
+  if (slider && Number(slider.value) !== state.rpm) slider.value = String(state.rpm);
+  const valEl = $("#stirrer-rpm-val");
+  if (valEl) valEl.textContent = `${state.rpm} RPM`;
+  const vesselEl = $("#stirrer-vessel-tag");
+  if (vesselEl) {
+    const vessel = stirrer ? getVesselMountedOnStirrer(stirrer.id) : null;
+    vesselEl.textContent = vessel
+      ? `Vessel: ${getApparatusDisplayName(vessel)} (${vessel.id})`
+      : "No vessel on the plate — drag a vessel onto it";
+  }
+  if (stirrer) syncStirrer3DVisuals(stirrer);
+}
+
 function updateApparatusLiquid(item) {
   if (!item.liquid) return;
   const { preset, group, liquid } = item;
@@ -4550,7 +4925,15 @@ function updateApparatusLiquid(item) {
     oldGroup.traverse(c => { if (c.geometry) c.geometry.dispose(); });
   }
 
-  const { group: newLiqGroup, material } = createLiquidMesh(preset, liquid.volumeMl, liquid.color, liquid.material);
+  // v2.14.7 — the main body is built from the main volume only; the top
+  // layer (if any) renders as its own lathe on top of it.
+  if (oldGroup?.userData?.layerMaterial && oldGroup.userData.layerMaterial !== liquid.material) {
+    oldGroup.userData.layerMaterial.dispose?.();
+  }
+  const layerVol = liquid.layers?.volumeMl ?? 0;
+  const mainVol = Math.max(0, liquid.volumeMl - layerVol);
+  const layerArg = liquid.layers ? { colorHex: liquid.layers.color.getHex(), volumeMl: layerVol } : null;
+  const { group: newLiqGroup, material } = createLiquidMesh(preset, mainVol, liquid.color, liquid.material, layerArg);
   group.add(newLiqGroup);
   liquid.meshGroup = newLiqGroup;
   liquid.material = material;
@@ -6936,12 +7319,80 @@ function create3DGasCylinderGroup(preset, gasSpecId, id) {
   return group;
 }
 
+// ── v2.14.7 — Magnetic Stirrer 3D model: a flat steel plate on a low
+// body. plateTopY is where a mounted vessel sits. The stir bar itself
+// lives on the vessel (syncStirBarForVessel), not on the plate.
+function create3DStirrerGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Magnetic Stirrer ${id} · ${preset.label}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = "stirrer";
+  group.userData.capacityMl = preset.capacityMl;
+
+  const rBase = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const bodyH = Math.max(0.4, preset.heightMm * SCALE_FACTOR * 0.85);
+  const plateTopY = bodyH + 0.06;
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.75 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(rBase, rBase * 1.06, bodyH, 48), bodyMat);
+  body.position.y = bodyH / 2;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  body.userData.beakerId = id;
+  group.add(body);
+
+  const plateMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.9 });
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(rBase * 0.96, rBase * 0.96, 0.06, 48), plateMat);
+  plate.position.y = bodyH + 0.03;
+  plate.userData.beakerId = id;
+  group.add(plate);
+
+  // Front knob + status LED (LED colour follows on/off in syncStirrer3DVisuals).
+  const knob = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.09, 0.09, 0.07, 24),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 })
+  );
+  knob.rotation.x = Math.PI / 2;
+  knob.position.set(0, bodyH * 0.45, rBase * 1.02);
+  knob.userData.beakerId = id;
+  group.add(knob);
+
+  const ledMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.3, metalness: 0.2, emissive: 0x000000 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), ledMat);
+  led.position.set(rBase * 0.55, bodyH * 0.45, rBase * 0.98);
+  led.userData.beakerId = id;
+  group.add(led);
+
+  const ringMat = new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.scale.set(rBase * 1.15, rBase * 1.15, 1);
+  ring.position.y = 0.006;
+  ring.visible = false;
+  ring.renderOrder = 1;
+  ring.userData.beakerId = id;
+  ring.userData.isHighlightRing = true;
+  group.add(ring);
+
+  group.userData.stirrerRefs = { plateTopY, ledMat };
+  group.traverse(child => {
+    if (child.isMesh) {
+      child.userData.beakerId = id;
+      child.frustumCulled = false;
+    }
+  });
+  return group;
+}
+
 function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 0, initialColor = CHEMICAL_BLUE, gasSpecId = null) {
   if (preset.type === "burner") {
     return create3DBurnerGroup(preset, id);
   }
   if (preset.type === "scale") {
     return create3DScaleGroup(preset, id);
+  }
+  if (preset.type === "stirrer") {
+    return create3DStirrerGroup(preset, id);
   }
   if (preset.type === "gaschamber") {
     return create3DGasChamberGroup(preset, id);
@@ -7816,6 +8267,11 @@ function generateNextId(type) {
     scaleSeq++;
     return id;
   }
+  if (type === "stirrer") {
+    const id = `ST${String(stirrerSeq).padStart(3, "0")}`;
+    stirrerSeq++;
+    return id;
+  }
   if (type === "gascylinder") {
     const id = `CYL${String(cylinderSeq).padStart(3, "0")}`;
     cylinderSeq++;
@@ -8165,11 +8621,14 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     : null;
   const snapBurner = snapStation?.kind === "burner" ? snapStation.item : null;
   const snapScale = snapStation?.kind === "scale" ? snapStation.item : null;
+  const snapStirrer = snapStation?.kind === "stirrer" ? snapStation.item : null;
 
   if (snapBurner) {
     targetPos = { x: snapBurner.position.x, z: snapBurner.position.z };
   } else if (snapScale) {
     targetPos = getScalePanWorldXZ(snapScale);
+  } else if (snapStirrer) {
+    targetPos = { x: snapStirrer.position.x, z: snapStirrer.position.z };
   } else if (!targetPos || !checkClearance(targetPos, rEff, allActive)) {
     targetPos = findOpenSpot(allActive, rEff);
   }
@@ -8178,7 +8637,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   const initialColor = options.liquidColor ?? (type === "flask" ? CHEMICAL_PINK : (type === "roundflask" ? 0xa855f7 : (type === "testtube" ? 0x06b6d4 : CHEMICAL_BLUE)));
 
   const group = create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl, initialColor, options.gasSpecId || (preset.type === "gascylinder" ? activeCylinderGasId : null));
-  const crownY = snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? 0;
+  const crownY = snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? snapStirrer?.stirrerState?.plateTopY ?? 0;
   group.position.set(targetPos.x, crownY, targetPos.z);
   group.userData.beakerId = id;
   scene.add(group);
@@ -8193,6 +8652,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     baseY: crownY,
     mountedOnBurnerId: snapBurner ? snapBurner.id : null,
     mountedOnScaleId: snapScale ? snapScale.id : null,
+    mountedOnStirrerId: snapStirrer ? snapStirrer.id : null,
     group,
     deleted: false,
     burnerState: preset.type === "burner"
@@ -8220,14 +8680,23 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           panOffsetZ: group.userData?.scaleRefs?.panOffsetZ ?? -0.22
         }
       : null,
-    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "gaschamber" || preset.type === "gascylinder")
+    stirrerState: preset.type === "stirrer"
+      ? {
+          on: false,
+          rpm: STIRRER_RPM_DEFAULT,
+          plateTopY: group.userData?.stirrerRefs?.plateTopY ?? 0.56
+        }
+      : null,
+    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "stirrer" || preset.type === "gaschamber" || preset.type === "gascylinder")
       ? null
       : {
           volumeMl: initialLiquidMl,
           color: new THREE.Color(initialColor),
           temperatureC: options.temperatureC ?? 21.5,
           meshGroup: null,
-          material: null
+          material: null,
+          layers: null, // v2.14.7 — top layer { color, volumeMl } (null = uniform)
+          mixedness: 1 // v2.14.7 — 0–1, 1 = uniform, no layer
         },
     cylinderState: preset.type === "gascylinder"
       ? {
@@ -8265,6 +8734,9 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     syncBurner3DVisuals(record, simTimeSec);
   } else if (preset.type === "scale") {
     syncScale3DVisuals(record, true);
+  } else if (preset.type === "stirrer") {
+    syncStirrer3DVisuals(record);
+    syncStirrerControlRoomUI();
   } else if (preset.type === "gaschamber") {
     syncGasChamberVisuals(record, performance.now() / 1000);
     syncVesselThermalBadge(record, true);
@@ -8284,7 +8756,10 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     showToast(`${getApparatusDisplayName(record)} placed on Electric Burner for heating`);
   } else if (snapScale) {
     showToast(`${getApparatusDisplayName(record)} placed on Digital Balance ${snapScale.id} for weighing`);
+  } else if (snapStirrer) {
+    showToast(`${getApparatusDisplayName(record)} placed on Magnetic Stirrer ${snapStirrer.id} — stir bar inside`);
   }
+  syncStirBarForVessel(record);
 
   if (options.frame === true) {
     autoFrameScene({ animate: !prefersReducedMotion });
@@ -8295,6 +8770,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
 }
 
 function selectApparatus(id, { focus = true, render = true } = {}) {
+  stopShaking(true); // a shake belongs to the previously selected vessel
   const syncToolRings = (selId) => {
     if (pipette3DGroup) {
       const ring = pipette3DGroup.children.find(c => c.userData.isHighlightRing);
@@ -8530,6 +9006,15 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
       mounted.group.position.y = 0;
     }
   }
+  if (item.type === "stirrer") {
+    const mounted = getVesselMountedOnStirrer(id);
+    if (mounted) {
+      mounted.mountedOnStirrerId = null;
+      mounted.baseY = 0;
+      mounted.group.position.y = 0;
+      syncStirBarForVessel(mounted);
+    }
+  }
 
   if (thermometerMountedContainerId === id) {
     thermometerMountedContainerId = null;
@@ -8600,6 +9085,15 @@ function returnApparatusToStorage(id) {
       mounted.group.position.y = 0;
     }
   }
+  if (item.type === "stirrer") {
+    const mounted = getVesselMountedOnStirrer(id);
+    if (mounted) {
+      mounted.mountedOnStirrerId = null;
+      mounted.baseY = 0;
+      mounted.group.position.y = 0;
+      syncStirBarForVessel(mounted);
+    }
+  }
 
   if (thermometerMountedContainerId === id) {
     thermometerMountedContainerId = null;
@@ -8654,8 +9148,10 @@ function restoreFromRecycleBin(id) {
   }
 
   item.mountedOnBurnerId = null;
+  item.mountedOnStirrerId = null;
   item.baseY = 0;
   item.shattered = false;
+  syncStirBarForVessel(item);
   item.thermalStressWarned = false;
   item.wasBurnerHeated = false;
   if (item.liquid) {
@@ -8827,21 +9323,56 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
 
   const sourceTemp = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
 
+  // v2.14.7 — the dropper dips from the TOP: it takes the top layer first,
+  // then the main body. The picked colour is the weighted mix of both parts.
+  let remainingToDraw = drawAmount;
+  let pickR = 0, pickG = 0, pickB = 0;
+  if (item.liquid.layers && (item.liquid.layers.volumeMl ?? 0) > 0) {
+    const fromLayer = Math.min(remainingToDraw, item.liquid.layers.volumeMl);
+    pickR += item.liquid.layers.color.r * fromLayer;
+    pickG += item.liquid.layers.color.g * fromLayer;
+    pickB += item.liquid.layers.color.b * fromLayer;
+    const newLayerVol = item.liquid.layers.volumeMl - fromLayer;
+    if (newLayerVol <= 0.005) {
+      item.liquid.layers = null;
+      item.liquid.mixedness = 1;
+    } else {
+      // v2.14.7 — store unrounded (see mergeLiquidLayer): rounding the
+      // stored layer volume could re-create the same value forever.
+      item.liquid.layers.volumeMl = Math.max(0, newLayerVol);
+    }
+    remainingToDraw -= fromLayer;
+  }
+  if (remainingToDraw > 0) {
+    pickR += item.liquid.color.r * remainingToDraw;
+    pickG += item.liquid.color.g * remainingToDraw;
+    pickB += item.liquid.color.b * remainingToDraw;
+  }
+  const pickedColor = new THREE.Color(pickR / drawAmount, pickG / drawAmount, pickB / drawAmount);
+
   // Color & thermal blending if pipette already had liquid
   if (pipetteVolumeMl === 0) {
-    pipetteLiquidColor.copy(item.liquid.color);
+    pipetteLiquidColor.copy(pickedColor);
     pipetteTemperatureC = sourceTemp;
   } else {
     const totalV = pipetteVolumeMl + drawAmount;
-    const r = (pipetteLiquidColor.r * pipetteVolumeMl + item.liquid.color.r * drawAmount) / totalV;
-    const g = (pipetteLiquidColor.g * pipetteVolumeMl + item.liquid.color.g * drawAmount) / totalV;
-    const b = (pipetteLiquidColor.b * pipetteVolumeMl + item.liquid.color.b * drawAmount) / totalV;
+    const r = (pipetteLiquidColor.r * pipetteVolumeMl + pickedColor.r * drawAmount) / totalV;
+    const g = (pipetteLiquidColor.g * pipetteVolumeMl + pickedColor.g * drawAmount) / totalV;
+    const b = (pipetteLiquidColor.b * pipetteVolumeMl + pickedColor.b * drawAmount) / totalV;
     pipetteLiquidColor.setRGB(r, g, b);
     pipetteTemperatureC = (pipetteTemperatureC * pipetteVolumeMl + sourceTemp * drawAmount) / totalV;
   }
 
   pipetteVolumeMl = roundVolumeMl(Math.min(pipetteMaxCapacityMl, pipetteVolumeMl + drawAmount));
   item.liquid.volumeMl = roundVolumeMl(Math.max(0, item.liquid.volumeMl - drawAmount));
+  if (item.liquid.layers) {
+    if (item.liquid.volumeMl <= 0) {
+      item.liquid.layers = null;
+      item.liquid.mixedness = 1;
+    } else {
+      item.liquid.mixedness = Math.max(0, Math.min(1, 1 - item.liquid.layers.volumeMl / item.liquid.volumeMl));
+    }
+  }
 
   updateApparatusLiquid(item);
   syncVesselThermalBadge(item);
@@ -8904,13 +9435,16 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
     if (oldV === 0) {
       item.liquid.color.copy(dropletColor);
       item.liquid.temperatureC = dropletTempC;
+      item.liquid.layers = null;
+      item.liquid.mixedness = 1;
     } else if (actualAdded > 0) {
-      const r = (item.liquid.color.r * oldV + dropletColor.r * actualAdded) / newV;
-      const g = (item.liquid.color.g * oldV + dropletColor.g * actualAdded) / newV;
-      const b = (item.liquid.color.b * oldV + dropletColor.b * actualAdded) / newV;
-      item.liquid.color.setRGB(r, g, b);
+      // v2.14.7 — temperature still blends instantly (one temperatureC),
+      // but COLOUR does not: the incoming liquid sits as a visible top
+      // layer until it is shaken, stirred, or boiled into the main body.
       const oldT = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
       item.liquid.temperatureC = (oldT * oldV + dropletTempC * actualAdded) / newV;
+      item.liquid.volumeMl = newV;
+      pushLiquidLayer(item, dropletColor, actualAdded);
 
       // ── Thermal Shock Check: sudden ΔT > shockDeltaC shatters vessel ──
       const tLimShock = GLASS_THERMAL_LIMITS[item.type];
@@ -9824,6 +10358,26 @@ function updateDetailsCard(preset, show = true) {
     return;
   }
 
+  if (preset.type === "stirrer") {
+    $("#details-title").textContent = `${preset.label} Magnetic Stirrer`;
+    $("#details-capacity").textContent = "200–1200 RPM · Not a heater";
+    $("#details-diameter-label").textContent = "Plate Ø";
+    $("#details-diameter").textContent = `≈ ${preset.diameterMm} mm`;
+    $("#details-height").textContent = `≈ ${preset.heightMm} mm (flat plate)`;
+    $("#details-graduation").textContent = "White stir bar spins inside vessel";
+    $("#details-standard").textContent = preset.standard || "DIN 12880";
+    $("#details-tag").textContent = "STIR";
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapS = $("#details-thermal-wrap");
+    if (thermalWrapS) thermalWrapS.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
   if (preset.type === "dropper") {
     const doseStr = selectedTransferDoseMl === "all" ? "All" : formatVolume(selectedTransferDoseMl);
     $("#details-title").textContent = "Calibrated Volumetric Dropper";
@@ -10259,6 +10813,18 @@ function updateApparatusActionDock(type) {
         <option value="2500">2500 W (245×190 mm 10L–15L Reactor)</option>
       `;
     }
+  } else if (type === "stirrer") {
+    if (tagElem) tagElem.textContent = "MAGNETIC STIRRER SELECTED";
+    if (subElem) subElem.textContent = "DIN 12880 · Stir plate — NOT a heater";
+    if (labelElem) labelElem.textContent = "Stir Plate Size:";
+    if (primaryLabel) primaryLabel.textContent = "Add Stirrer to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="180">180 mm Plate (Compact)</option>
+        <option value="220" selected>220 mm Plate (Standard Lab Ref)</option>
+        <option value="260">260 mm Plate (Large)</option>
+      `;
+    }
   } else if (type === "labspec") {
     if (tagElem) tagElem.textContent = "ISO & DIN CHEMICAL LAB STANDARDS";
     if (subElem) subElem.textContent = "Borosilicate 3.3 · DIN 12331 · ISO 1773";
@@ -10294,6 +10860,7 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-thermometer")?.classList.toggle("is-active", type === "thermometer");
   $("#card-gassyringe")?.classList.toggle("is-active", type === "gassyringe");
   $("#card-labspec")?.classList.toggle("is-active", type === "labspec");
+  $("#card-stirrer")?.classList.toggle("is-active", type === "stirrer");
 
   updateApparatusActionDock(type);
 
@@ -10312,17 +10879,16 @@ function setApparatusType(type, resetCapacity = true) {
   } else {
     if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe") selectApparatus(null);
 
-    const activeCap = type === "flask"
-      ? ($("#flask-capacity-select")?.value || 250)
-      : (type === "roundflask"
-        ? ($("#roundflask-capacity-select")?.value || 250)
-        : (type === "gaschamber"
-          ? ($("#gaschamber-capacity-select")?.value || 250)
-          : (type === "testtube"
-            ? ($("#testtube-capacity-select")?.value || 25)
-            : (type === "gascylinder"
-              ? activeCylinderSizeMl
-              : (isBurner ? 1200 : ($("#beaker-capacity-select")?.value || 250))))));
+    // v2.14.7 — flat if/else (the old nested ternary hid a paren-count trap).
+    let activeCap;
+    if (type === "flask") activeCap = ($("#flask-capacity-select")?.value || 250);
+    else if (type === "roundflask") activeCap = ($("#roundflask-capacity-select")?.value || 250);
+    else if (type === "gaschamber") activeCap = ($("#gaschamber-capacity-select")?.value || 250);
+    else if (type === "testtube") activeCap = ($("#testtube-capacity-select")?.value || 25);
+    else if (type === "gascylinder") activeCap = activeCylinderSizeMl;
+    else if (isBurner) activeCap = 1200;
+    else if (type === "stirrer") activeCap = 220;
+    else activeCap = ($("#beaker-capacity-select")?.value || 250);
 
     const capSelect = $("#capacity-select");
     if (capSelect) capSelect.value = String(activeCap);
@@ -10475,6 +11041,8 @@ function updateUI() {
   syncBurnerControlRoomUI();
   syncGasChamberControlRoomUI();
   syncScaleControlRoomUI();
+  syncStirrerControlRoomUI();
+  syncShakeDockUI();
   syncGasSupplyUI(); // v2.14.6 — cylinder remaining + hose status
   for (const it of activeApparatusMap.values()) {
     if (it.type === "scale" && !it.deleted) syncScale3DVisuals(it);
@@ -11342,6 +11910,13 @@ function updatePointerInteractions(evt) {
           const occupant = getVesselMountedOnScale(it.id);
           if (!occupant || occupant.id === item.id) continue;
         }
+        if (isVessel && it.type === "stirrer") {
+          const occupant = getVesselMountedOnStirrer(it.id);
+          if (!occupant || occupant.id === item.id) continue;
+        }
+        if (item.type === "stirrer" && it.mountedOnStirrerId === item.id) {
+          continue; // Vessel riding on this stirrer moves with it
+        }
         if (item.type === "burner" && it.mountedOnBurnerId === item.id) {
           continue; // Vessel riding on this burner moves with it
         }
@@ -11349,8 +11924,10 @@ function updatePointerInteractions(evt) {
       }
 
       const carriedOnBurner = item.type === "burner" ? getVesselMountedOnBurner(item.id) : null;
-      const dragRadius = carriedOnBurner
-        ? Math.max(item.radiusWorld, carriedOnBurner.radiusWorld)
+      const carriedOnStirrer = item.type === "stirrer" ? getVesselMountedOnStirrer(item.id) : null;
+      const carriedAny = carriedOnBurner || carriedOnStirrer;
+      const dragRadius = carriedAny
+        ? Math.max(item.radiusWorld, carriedAny.radiusWorld)
         : item.radiusWorld;
       const collisionResult = solveSlidingCollision(item.position, targetPos, dragRadius, obstacles);
 
@@ -11378,7 +11955,8 @@ function updatePointerInteractions(evt) {
         if (isVessel) {
           let hoveredBurner = findAvailableBurnerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
           let hoveredScale = findAvailableScaleAt(item.position.x, item.position.z, item.id, item.radiusWorld);
-          if (!hoveredBurner || !hoveredScale) {
+          let hoveredStirrer = findAvailableStirrerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
+          if (!hoveredBurner || !hoveredScale || !hoveredStirrer) {
             const aimPt = raycastPlaneIntersection(evt, _benchPlane);
             if (aimPt) {
               if (!hoveredBurner) {
@@ -11396,29 +11974,47 @@ function updatePointerInteractions(evt) {
                   if (centreDist <= aimScale.radiusWorld + item.radiusWorld) hoveredScale = aimScale;
                 }
               }
+              if (!hoveredStirrer) {
+                const aimStirrer = findAvailableStirrerAt(aimPt.x, aimPt.z, item.id, item.radiusWorld);
+                if (aimStirrer) {
+                  const centreDist = Math.hypot(item.position.x - aimStirrer.position.x, item.position.z - aimStirrer.position.z);
+                  if (centreDist <= aimStirrer.radiusWorld + item.radiusWorld) hoveredStirrer = aimStirrer;
+                }
+              }
             }
           }
           if (hoveredBurner && hoveredBurner.burnerState) {
             item.mountedOnBurnerId = hoveredBurner.id;
             item.mountedOnScaleId = null;
+            item.mountedOnStirrerId = null;
             item.baseY = hoveredBurner.burnerState.crownWorldY;
+          } else if (hoveredStirrer && hoveredStirrer.stirrerState) {
+            item.mountedOnStirrerId = hoveredStirrer.id;
+            item.mountedOnBurnerId = null;
+            item.mountedOnScaleId = null;
+            item.baseY = hoveredStirrer.stirrerState.plateTopY;
           } else if (hoveredScale) {
             item.mountedOnScaleId = hoveredScale.id;
             item.mountedOnBurnerId = null;
+            item.mountedOnStirrerId = null;
             item.baseY = hoveredScale.scaleState?.panWorldY ?? 0;
           } else {
             item.mountedOnBurnerId = null;
             item.mountedOnScaleId = null;
+            item.mountedOnStirrerId = null;
             item.baseY = 0;
           }
+          syncStirBarForVessel(item);
         }
 
         const curBaseY = getVesselBaseY(item);
         item.group.position.set(collisionResult.x, curBaseY, collisionResult.z);
         activeDragSession.moved = true;
 
-        // If dragging an Electric Burner, carry any vessel resting on top of it (and its tools)
-        const carriedVessel = item.type === "burner" ? getVesselMountedOnBurner(item.id) : null;
+        // If dragging an Electric Burner / Magnetic Stirrer, carry any vessel resting on top of it (and its tools)
+        const carriedVessel = item.type === "burner"
+          ? getVesselMountedOnBurner(item.id)
+          : (item.type === "stirrer" ? getVesselMountedOnStirrer(item.id) : null);
         if (carriedVessel) {
           carriedVessel.position.x = collisionResult.x;
           carriedVessel.position.z = collisionResult.z;
@@ -12005,6 +12601,32 @@ function onPointerUp(evt) {
         }
       }
     }
+    // v2.14.7 — same drop-time footprint snap for the Magnetic Stirrer plate.
+    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId && !draggedItem.mountedOnStirrerId) {
+      let seatStirrer = findAvailableStirrerAt(draggedItem.position.x, draggedItem.position.z, draggedItem.id, draggedItem.radiusWorld);
+      if (!seatStirrer) {
+        for (const st of getActiveStirrers()) {
+          if (getVesselMountedOnStirrer(st.id)) continue;
+          const d = Math.hypot(draggedItem.position.x - st.position.x, draggedItem.position.z - st.position.z);
+          if (d <= st.radiusWorld + draggedItem.radiusWorld * 0.55) { seatStirrer = st; break; }
+        }
+      }
+      if (seatStirrer) {
+        draggedItem.mountedOnStirrerId = seatStirrer.id;
+        draggedItem.mountedOnBurnerId = null;
+        draggedItem.mountedOnScaleId = null;
+        draggedItem.baseY = seatStirrer.stirrerState?.plateTopY ?? 0;
+        syncStirBarForVessel(draggedItem);
+      } else {
+        for (const st of getActiveStirrers()) {
+          const surfaceGap = Math.max(0, Math.hypot(draggedItem.position.x - st.position.x, draggedItem.position.z - st.position.z) - (st.radiusWorld + draggedItem.radiusWorld));
+          if (surfaceGap <= 1.65) {
+            showToast(`⚠️ ${getApparatusDisplayName(draggedItem)} is NEXT TO the stirrer, not ON it — drag it onto the plate centre to stir it.`);
+            break;
+          }
+        }
+      }
+    }
     if (activeDragSession.moved) {
       playLabImpactSound(
         (draggedItem.type === "burner" || draggedItem.mountedOnBurnerId) ? "metal_metal" : "glass_metal"
@@ -12039,6 +12661,20 @@ function onPointerUp(evt) {
         syncScaleControlRoomUI(true);
         if (activeDragSession.moved) {
           showToast(`${getApparatusDisplayName(draggedItem)} set on Digital Balance ${targetScale.id}`);
+        }
+      }
+    }
+    if (draggedItem.mountedOnStirrerId) {
+      const targetStirrer = activeApparatusMap.get(draggedItem.mountedOnStirrerId);
+      if (targetStirrer && !targetStirrer.deleted) {
+        draggedItem.position.x = targetStirrer.position.x;
+        draggedItem.position.z = targetStirrer.position.z;
+        const baseY = getVesselBaseY(draggedItem);
+        draggedItem.group.position.set(targetStirrer.position.x, baseY, targetStirrer.position.z);
+        syncStirBarForVessel(draggedItem);
+        syncStirrerControlRoomUI();
+        if (activeDragSession.moved) {
+          showToast(`${getApparatusDisplayName(draggedItem)} set on Magnetic Stirrer ${targetStirrer.id}`);
         }
       }
     }
@@ -12216,17 +12852,23 @@ function bindEventListeners() {
   const toggleHeatingDetails = (which) => {
     const burnerDetails = $("#burner-details");
     const balanceDetails = $("#balance-details");
+    const stirrerDetails = $("#stirrer-details");
     const burnerCard = $("#card-burner");
     const balanceCard = $("#card-balance");
+    const stirrerCard = $("#card-stirrer");
     const showBurner = which === "burner" && !!burnerDetails?.hidden;
     const showBalance = which === "balance" && !!balanceDetails?.hidden;
+    const showStirrer = which === "stirrer" && !!stirrerDetails?.hidden;
     if (burnerDetails) burnerDetails.hidden = !showBurner;
     if (balanceDetails) balanceDetails.hidden = !showBalance;
+    if (stirrerDetails) stirrerDetails.hidden = !showStirrer;
     burnerCard?.classList.toggle("is-active", showBurner);
     balanceCard?.classList.toggle("is-active", showBalance);
+    stirrerCard?.classList.toggle("is-active", showStirrer);
   };
   on($("#card-burner"), "click", () => toggleHeatingDetails("burner"));
   on($("#card-balance"), "click", () => toggleHeatingDetails("balance"));
+  on($("#card-stirrer"), "click", () => toggleHeatingDetails("stirrer"));
 
   // v2.14.2 — Heating & Weighing cards work like the measuring cards:
   // double-click adds to the bench (or focuses it if already there),
@@ -12250,6 +12892,15 @@ function bindEventListeners() {
       showToast(existing ? `Focused Digital Balance ${scale.id} on bench` : `Digital Balance (${scale.id}) added to bench`);
     }
   });
+  on($("#card-stirrer"), "dblclick", () => {
+    setApparatusType("stirrer");
+    const existing = getPrimaryStirrer();
+    const stirrer = existing || addApparatus("stirrer", 220);
+    if (stirrer) {
+      selectApparatus(stirrer.id, { focus: true });
+      showToast(existing ? `Focused Magnetic Stirrer ${stirrer.id} on bench` : `Magnetic Stirrer (${stirrer.id}) added to bench`);
+    }
+  });
   on($("#card-burner"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
     startDockDrag(evt, "burner", 1200);
@@ -12257,6 +12908,10 @@ function bindEventListeners() {
   on($("#card-balance"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
     startDockDrag(evt, "scale", 2200);
+  });
+  on($("#card-stirrer"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "stirrer", 220);
   });
   on($("#measuring-dropdown-toggle"), "click", () => {
     const grid = $(".measuring-grid");
@@ -13003,6 +13658,37 @@ function bindEventListeners() {
   // Direct Pick & Drop Action Buttons in Dock
   on($("#dock-pick-btn"), "click", executeDirectPick);
   on($("#dock-drop-btn"), "click", executeDirectDrop);
+  // v2.14.7 — Hand Shake: hold the button (or hold S) to shake the selected vessel.
+  on($("#shake-btn"), "pointerdown", evt => { evt.preventDefault(); startShaking(); });
+  on($("#shake-btn"), "pointerup", () => stopShaking());
+  on($("#shake-btn"), "pointerleave", () => stopShaking());
+  on($("#shake-btn"), "pointercancel", () => stopShaking());
+  // v2.14.7 — Magnetic Stirrer controls (Heating & Weighing page).
+  on($("#stirrer-power-toggle"), "click", () => {
+    const stirrer = getPrimaryStirrer();
+    if (!stirrer) { showToast("Add a Magnetic Stirrer to the bench first"); return; }
+    stirrer.stirrerState.on = !stirrer.stirrerState.on;
+    syncStirrerControlRoomUI();
+    showToast(stirrer.stirrerState.on
+      ? `Magnetic Stirrer ${stirrer.id} stirring at ${stirrer.stirrerState.rpm} RPM`
+      : `Magnetic Stirrer ${stirrer.id} stopped`);
+  });
+  on($("#stirrer-rpm-slider"), "input", evt => {
+    const stirrer = getPrimaryStirrer();
+    const rpm = Math.min(STIRRER_RPM_MAX, Math.max(STIRRER_RPM_MIN, Number(evt.target.value) || STIRRER_RPM_DEFAULT));
+    if (stirrer) stirrer.stirrerState.rpm = rpm;
+    const valEl = $("#stirrer-rpm-val");
+    if (valEl) valEl.textContent = `${rpm} RPM`;
+    syncStirrerControlRoomUI();
+  });
+  document.querySelectorAll("[data-stirrer-rpm]").forEach(btn => {
+    on(btn, "click", () => {
+      const stirrer = getPrimaryStirrer();
+      const rpm = Number(btn.dataset.stirrerRpm) || STIRRER_RPM_DEFAULT;
+      if (stirrer) stirrer.stirrerState.rpm = rpm;
+      syncStirrerControlRoomUI();
+    });
+  });
 
   // Dose Presets Pills (1 mL .. 1000 mL, 5 L, All)
   document.querySelectorAll(".dose-pill").forEach(pill => {
@@ -13084,6 +13770,14 @@ function bindEventListeners() {
           toastRotationTurn(activeApparatusMap.get(targetId), Math.PI / 12);
         }
       }
+      return;
+    }
+
+    // v2.14.7 — 'S' / 's' hotkey: hold to hand-shake the selected vessel.
+    if (evt.key === "s" || evt.key === "S" || evt.code === "KeyS") {
+      if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) return;
+      evt.preventDefault();
+      if (!evt.repeat) startShaking();
       return;
     }
 
@@ -13232,6 +13926,9 @@ function bindEventListeners() {
     if (evt.key === "r" || evt.key === "R" || evt.code === "KeyR") {
       isRKeyDown = false;
     }
+    if (evt.key === "s" || evt.key === "S" || evt.code === "KeyS") {
+      stopShaking();
+    }
     if (evt.key === "Shift") {
       isShiftKeyDown = false;
     }
@@ -13241,6 +13938,7 @@ function bindEventListeners() {
     isRKeyDown = false;
     isShiftKeyDown = false;
     isMouseRotatingId = null;
+    stopShaking();
   });
 
   on($("#capacity-select"), "change", evt => {
@@ -13998,6 +14696,18 @@ function renderLoop() {
         vessel.boilRateGPerSec = evapG > 0.0005 ? evapG / Math.max(simDt, 0.001) : 0;
         if (evapG > 0.0005) {
           vessel.liquid.volumeMl = Math.max(0, vessel.liquid.volumeMl - evapG / 0.998);
+          // v2.14.7 — steam leaves from the top, so boil-off eats the top
+          // layer first (keeps the layer volume <= total volume).
+          if (vessel.liquid.layers) {
+            const fromLayer = Math.min(vessel.liquid.layers.volumeMl, evapG / 0.998);
+            vessel.liquid.layers.volumeMl = Math.max(0, vessel.liquid.layers.volumeMl - fromLayer);
+            if (vessel.liquid.layers.volumeMl <= 0.005 || vessel.liquid.volumeMl <= 0) {
+              vessel.liquid.layers = null;
+              vessel.liquid.mixedness = 1;
+            } else {
+              vessel.liquid.mixedness = Math.max(0, Math.min(1, 1 - vessel.liquid.layers.volumeMl / vessel.liquid.volumeMl));
+            }
+          }
           updateApparatusLiquid(vessel);
           anyThermalChanged = true;
         }
@@ -14061,6 +14771,10 @@ function renderLoop() {
       }
     }
 
+    // v2.14.7 — boiling is convection: a boiling vessel mixes itself, slowly.
+    if (!isGasChamber && vessel.isBoiling && vessel.liquid?.layers) {
+      mergeLiquidLayer(vessel, Math.min(1, simDt * MIX_BOIL_RATE), { announce: true });
+    }
     if (isGasChamber) {
       // Gas particles drift in LAB time (v2.6): at 10× they zip, paused they freeze.
       syncGasChamberVisuals(vessel, simTimeSec);
@@ -14189,6 +14903,7 @@ function renderLoop() {
 
   updateDroplets();
   updateGlassShards(); // v2.11 — 10 s shard lifetime, fade 8→10 s
+  tickMixing(dt); // v2.14.7 — hand shake + magnetic stirrer (real time)
   renderer?.render(scene, camera);
 }
 

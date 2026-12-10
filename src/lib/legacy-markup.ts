@@ -189,7 +189,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.14.6.1 · 2026-12-10</span>
+              <span class="version-text">v2.14.7 · 2026-12-10</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -470,6 +470,18 @@ export const legacyMarkup = `<main class="app-shell">
                   </details>
                 </div>
                 </div>
+              </div>
+
+              <!-- v2.14.7 — Hand Shake / Swirl (visible only when a vessel with liquid is selected) -->
+              <div class="transfer-dose-section" id="shake-dock" hidden>
+                <div class="transfer-dose-label-row">
+                  <span class="dose-subheading">Hand Shake / Swirl</span>
+                  <span class="dose-capacity-hint">Physical mixing · colour only</span>
+                </div>
+                <div class="dock-transfer-actions">
+                  <button class="dock-action-btn pick-btn" id="shake-btn" type="button" title="Hold to shake the selected vessel — layers mix into one uniform colour">Shake (hold S)</button>
+                </div>
+                <div class="dock-dropper-hint" id="shake-mix-line">Uniform colour</div>
               </div>
 
               <!-- Primary and Secondary Actions -->
@@ -772,6 +784,21 @@ export const legacyMarkup = `<main class="app-shell">
                 <strong class="card-title">Digital Balance</strong>
               </div>
             </article>
+
+            <article class="measuring-card" id="card-stirrer" data-type="stirrer" tabindex="0" role="button" aria-label="Magnetic Stirrer">
+              <div class="card-header-row">
+                <div class="card-type-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6"/>
+                    <path d="M12 7.5v9M7.5 12h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-standard-badge" id="badge-stirrer">200–1200 RPM</span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Magnetic Stirrer</strong>
+              </div>
+            </article>
           </div>
 
           <!-- Burner details (opens below the cards) -->
@@ -1010,6 +1037,37 @@ export const legacyMarkup = `<main class="app-shell">
                   <code id="bal-formula-line-2">W = m·g = 0.0000 N · N = 0</code>
                 </div>
               </div>
+            </div>
+          </div>
+          <!-- v2.14.7 — Magnetic Stirrer details (opens below the cards) -->
+          <div id="stirrer-details" hidden>
+            <div class="thermo-studio-section burner-control-studio" id="stirrer-controls-studio">
+              <div class="burner-header-controls">
+                <span class="burner-status-pill" id="stirrer-status">No stirrer on bench</span>
+                <span class="burner-unit-tag" id="stirrer-selected-unit">No stirrer on bench</span>
+              </div>
+              <div class="burner-power-row">
+                <button class="burner-rocker-btn" id="stirrer-power-toggle" type="button" aria-pressed="false">
+                  <span class="burner-led" id="stirrer-power-led" aria-hidden="true"></span>
+                  <span id="stirrer-power-label">START STIRRING</span>
+                </button>
+              </div>
+              <div class="burner-slider-group">
+                <div class="burner-slider-row">
+                  <div class="burner-slider-label">
+                    <span>Speed</span>
+                    <strong id="stirrer-rpm-val">600 RPM</strong>
+                  </div>
+                  <input type="range" id="stirrer-rpm-slider" class="burner-range-input" min="200" max="1200" step="50" value="600" aria-label="Stirrer speed in RPM" />
+                </div>
+                <div class="burner-preset-row">
+                  <button class="burner-preset-btn" data-stirrer-rpm="200" type="button">200</button>
+                  <button class="burner-preset-btn" data-stirrer-rpm="600" type="button">600</button>
+                  <button class="burner-preset-btn" data-stirrer-rpm="1200" type="button">1200</button>
+                </div>
+              </div>
+              <div class="dock-dropper-hint" id="stirrer-vessel-tag">No vessel on the plate — drag a vessel onto it</div>
+              <div class="dock-dropper-hint">Not a heater — stirs only, no heat. A white stir bar spins inside the vessel. Hands-free: layers mix while you do other things. Needed for titration later.</div>
             </div>
           </div>
       </div>
