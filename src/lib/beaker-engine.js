@@ -7837,7 +7837,8 @@ function toggleGasSyringeTool(forceState) {
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPlacementActive) togglePlacementMode(false);
-    if (!previousActive && !gasSyringeMountedContainerId) {
+    // v2.14.8 — re-hold an already-active, unmounted tool (see dropper).
+    if (!gasSyringeMountedContainerId) {
       isGasSyringeHeld = true;
     }
     syncOrbitInteractionLock();
@@ -9245,7 +9246,13 @@ function togglePipetteTool(forceState) {
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.6 — one tool in hand: activating the dropper parks the syringe.
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
-    if (!previousActive && !pipetteMountedContainerId) {
+    // v2.14.8 — symmetric one-tool-in-hand: activating the dropper also
+    // parks the thermometer, or it steals the scene click (thermometer first).
+    if (isThermometerToolActive) toggleThermometerTool(false);
+    // v2.14.8 — re-hold an already-active, unmounted tool: a card click is a
+    // recovery path after a put-down. The mounted guard stays — a mounted
+    // tool is picked up by clicking it in the scene (fixed by the 5 px rule).
+    if (!pipetteMountedContainerId) {
       isPipetteHeld = true;
     }
     syncOrbitInteractionLock();
@@ -9730,7 +9737,11 @@ function toggleThermometerTool(forceState) {
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.6 — one tool in hand: activating the thermometer parks the syringe.
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
-    if (!previousActive && !thermometerMountedContainerId) {
+    // v2.14.8 — symmetric one-tool-in-hand: activating the thermometer also
+    // parks the dropper, or the dropper steals the scene click back.
+    if (isPipetteToolActive) togglePipetteTool(false);
+    // v2.14.8 — re-hold an already-active, unmounted tool (see dropper).
+    if (!thermometerMountedContainerId) {
       isThermometerHeld = true;
     }
     syncOrbitInteractionLock();
@@ -10865,13 +10876,15 @@ function setApparatusType(type, resetCapacity = true) {
   updateApparatusActionDock(type);
 
   if (isThermometer) {
-    if (!isThermometerToolActive) toggleThermometerTool(true);
+    // v2.14.8 — always re-hold: the card click is the recovery path after a
+    // put-down (toggle re-holds an already-active, unmounted tool).
+    toggleThermometerTool(true);
     selectApparatus("thermometer", { focus: false, render: false });
   } else if (isDropper) {
-    if (!isPipetteToolActive) togglePipetteTool(true);
+    togglePipetteTool(true);
     selectApparatus("dropper", { focus: false, render: false });
   } else if (isGasSyringe) {
-    if (!isGasSyringeToolActive) toggleGasSyringeTool(true);
+    toggleGasSyringeTool(true);
     selectApparatus("gassyringe", { focus: false, render: false });
     updateDetailsCard({ type: "gassyringe" }, !$("#capacity-details")?.hidden);
   } else if (isLabSpec) {
@@ -11489,13 +11502,13 @@ function onPointerDown(evt) {
   // --- B. LEFT-CLICK ACTIONS (evt.button === 0) ---
   if (evt.button !== 0) return;
 
-  // v2.14.6 — while the diffusion hose is armed, left clicks go to the
-  // chamber valves only (even a wrong click is consumed, so it never also
-  // selects or drags the chamber underneath).
+  // v2.14.8 — while the diffusion hose is armed, only clicks on a gas
+  // chamber go to the valves; beaker/bench clicks fall through to normal
+  // tool handling, so an armed hose can no longer swallow pick/drop.
   updateRaycasterFromPointer(evt);
   if (isHoseArming) {
     const hoseHit = findApparatusUnderPointer(evt);
-    if (handleHoseValveClick(hoseHit)) return;
+    if (hoseHit && hoseHit.record.type === "gaschamber" && handleHoseValveClick(hoseHit)) return;
   }
 
   // 1. Direct 3D Click & Drag on RESTING Thermometer (whether on bench or in beaker)
@@ -12193,8 +12206,12 @@ function updatePointerInteractions(evt) {
         }
       }
     }
-    if (activeDragSession && activeDragSession.toolType === "dropper") {
-      activeDragSession.moved = true;
+    // v2.14.8 — a click is a pickup, not a drag: only mark the session moved
+    // once the pointer really travels (mirror the dock drag's 5 px rule).
+    if (activeDragSession && activeDragSession.toolType === "dropper" && activeDragSession.startX !== undefined) {
+      if (Math.hypot(evt.clientX - activeDragSession.startX, evt.clientY - activeDragSession.startY) > 5) {
+        activeDragSession.moved = true;
+      }
     }
     return;
   }
@@ -12245,8 +12262,11 @@ function updatePointerInteractions(evt) {
         }
       }
     }
-    if (activeDragSession && activeDragSession.toolType === "gassyringe") {
-      activeDragSession.moved = true;
+    // v2.14.8 — a click is a pickup, not a drag (see §3, 5 px rule).
+    if (activeDragSession && activeDragSession.toolType === "gassyringe" && activeDragSession.startX !== undefined) {
+      if (Math.hypot(evt.clientX - activeDragSession.startX, evt.clientY - activeDragSession.startY) > 5) {
+        activeDragSession.moved = true;
+      }
     }
     return;
   }
@@ -12331,8 +12351,11 @@ function updatePointerInteractions(evt) {
         }
       }
     }
-    if (activeDragSession && activeDragSession.toolType === "thermometer") {
-      activeDragSession.moved = true;
+    // v2.14.8 — a click is a pickup, not a drag (see §3, 5 px rule).
+    if (activeDragSession && activeDragSession.toolType === "thermometer" && activeDragSession.startX !== undefined) {
+      if (Math.hypot(evt.clientX - activeDragSession.startX, evt.clientY - activeDragSession.startY) > 5) {
+        activeDragSession.moved = true;
+      }
     }
     return;
   }
