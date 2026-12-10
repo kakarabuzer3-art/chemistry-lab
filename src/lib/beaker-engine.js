@@ -538,7 +538,6 @@ let isMouseRotatingId = null;
 let currentRotVelocity = 0;
 let lastRotatedTargetId = null;
 let lastSelectedApparatusId = null; // last vessel clicked/selected — R re-selects it after a deselect (v2.6.2)
-let labDustMotes = null; // v2.7 dust motes (Full HD backdrop) — drifts in renderLoop
 let rotateTurnQueue = 0; // radians queued by rotate-button clicks, eased through in the render loop
 let rotateTurnTargetId = null;
 let lastRotShadowMs = 0; // throttles shadow-map refreshes while rotating
@@ -11994,15 +11993,17 @@ float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.05) * 0.16 * bFade;
 float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.25) * 0.32 * bFade;
 vec3 gCol = mix(vec3(0.20, 0.38, 0.46), vec3(0.30, 0.55, 0.62), step(gMinor, gMajor));
 diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
-// v2.11 — fade the bench BASE colour to the horizon (#124a66, linear
-// 0.006/0.070/0.133) from r=26 to r=115, so the 240×240 plane has no hard
-// straight edge at ±120 when zoomed out. The grid already faded by r=26;
-// the base colour never did, which left the visible seam.
-// v2.11.1 — fade target darkened to vec3(0.002, 0.022, 0.036): the bench
-// is LIT (irradiance ~2.7–3.7×) while the dome is UNLIT, so the linear
-// horizon colour rendered ~3× too bright and the edge stayed visible.
+// v2.11 — a distance fade from r=26 to r=115, so the 240×240 plane has no
+// hard straight edge at ±120 when zoomed out. The grid already faded by
+// r=26; the base colour never did, which left the visible seam.
+// v2.14.4 — fade target is the bench base colour 0x1c2330 (linear
+// vec3(0.0116, 0.0168, 0.0296)), so the whole ground reads as the bench
+// instead of dissolving to near-black. (v2.11.1 had darkened it to
+// vec3(0.002, 0.022, 0.036) to match the unlit dome; that is what made
+// the ground dissolve.) Tradeoff: the plane edge at ±120 may show at max
+// zoom-out — verify live.
 float bEdge = smoothstep(26.0, 115.0, bDist);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.002, 0.022, 0.036), bEdge);`);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
   benchMesh.rotation.x = -Math.PI / 2;
@@ -12010,44 +12011,6 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.002, 0.022, 0.036), bEdge);`);
   benchMesh.renderOrder = -2;
   benchMesh.receiveShadow = true;
   scene.add(benchMesh);
-
-  // v2.7 — Full HD backdrop depth: floating dust motes + a soft teal glow
-  // pooling under the bench centre. Both are cheap (one Points cloud, one
-  // gradient plane) and never touch the chemistry sim.
-  const dustCount = 260;
-  const dustPos = new Float32Array(dustCount * 3);
-  for (let i = 0; i < dustCount; i++) {
-    dustPos[i * 3] = (Math.random() - 0.5) * 36;
-    dustPos[i * 3 + 1] = 0.3 + Math.random() * 9;
-    dustPos[i * 3 + 2] = (Math.random() - 0.5) * 36;
-  }
-  const dustGeo = new THREE.BufferGeometry();
-  dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
-  labDustMotes = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-    color: 0x7dd3fc, size: 0.08, transparent: true, opacity: 0.6,
-    blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
-  }));
-  labDustMotes.name = "LabDustMotes";
-  scene.add(labDustMotes);
-
-  const glowCanvas = document.createElement("canvas");
-  glowCanvas.width = 256;
-  glowCanvas.height = 256;
-  const gc = glowCanvas.getContext("2d");
-  const grad = gc.createRadialGradient(128, 128, 0, 128, 128, 128);
-  grad.addColorStop(0, "rgba(56,189,248,0.85)");
-  grad.addColorStop(0.35, "rgba(45,140,190,0.3)");
-  grad.addColorStop(1, "rgba(45,140,190,0)");
-  gc.fillStyle = grad;
-  gc.fillRect(0, 0, 256, 256);
-  const benchGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(10, 10),
-    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(glowCanvas), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
-  );
-  benchGlow.rotation.x = -Math.PI / 2;
-  benchGlow.position.y = 0.004;
-  benchGlow.renderOrder = -1;
-  scene.add(benchGlow);
 
   try {
     const pmremGen = new THREE.PMREMGenerator(renderer);
@@ -12314,10 +12277,9 @@ function initTimeMachineUI() {
   dial.addEventListener("pointercancel", () => { dialDrag = false; });
   // Compact by default (v2.6.1): the widget lives as a small chip in the
   // bottom-left corner, beside the Recycle Bin, and takes almost no space
-  // until you open it. The open state is remembered, so it stays the way
-  // you left it.
+  // until you open it. v2.14.4 — always closed at boot: the saved open
+  // state is no longer restored, so the timer opens as a chip every time.
   let tmOpen = false;
-  try { tmOpen = localStorage.getItem("lab_tm_open") === "1"; } catch {}
   if (!tmOpen) {
     el.classList.add("is-collapsed");
     timeMachineChipEl.hidden = false;
@@ -12343,10 +12305,6 @@ function renderLoop() {
   simTimeSec += simDt;
 
   controls?.update();
-
-  // v2.7 — dust motes drift slowly on the REAL clock, so Time Machine STOP
-  // never freezes the ambience.
-  if (labDustMotes) labDustMotes.rotation.y += dt * 0.012;
 
   // Smooth Ground Clearance Guard (never call lookAt here so OrbitControls zoom/orbit never jams!)
   if (controls && camera) {
