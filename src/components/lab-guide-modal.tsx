@@ -104,6 +104,12 @@ export default function LabGuideModal() {
                     <strong>Pipette Dropper:</strong> Left-click a vessel to <em>Pick</em> exact mL; right-click a target vessel to <em>Drop</em>.
                   </li>
                   <li>
+                    <strong>Gas Syringe:</strong> Left-click a chamber to <em>Draw</em> exact mol; right-click a chamber to <em>Inject</em>. A mixed chamber gives only its dominant gas.
+                  </li>
+                  <li>
+                    <strong>Diffusion Hose:</strong> Click a chamber&apos;s brass valve wheel, then a second valve — gas flows high pressure → low until equal.
+                  </li>
+                  <li>
                     <strong>Heating:</strong> Drag a vessel onto an active Lab Burner tripod grate or place it nearby for radiant heating.
                   </li>
                 </ul>
@@ -122,7 +128,10 @@ export default function LabGuideModal() {
                     <strong>Round-Bottom Flasks (DIN 12347 / ISO 1773):</strong> 0.5 mL to 15 L spherical boiling flasks with stabilizing bench collars and spherical meniscus fill.
                   </li>
                   <li>
-                    <strong>Gas &amp; Ionization Chamber (DIN 12463):</strong> 50 mL to 5 L sealed fused-quartz cell — it starts empty; gases are moved in by transfer. Once filled it tracks melting/boiling points, phase (Solid/Liquid/Gas/Plasma), Ideal Gas pressure, RMS velocity, and released electrons (e⁻).
+                    <strong>Gas &amp; Ionization Chamber (DIN 12463):</strong> 50 mL to 5 L sealed fused-quartz cell — it starts empty; gases are moved in by gas cylinder, gas syringe, or diffusion hose. Once filled it tracks melting/boiling points, phase (Solid/Liquid/Gas/Plasma), Ideal Gas pressure, RMS velocity, and released electrons (e⁻).
+                  </li>
+                  <li>
+                    <strong>Gas Cylinders (ISO 9809):</strong> one separate cylinder per gas — H₂, O₂, Cl₂, N₂ — in 5 L / 10 L at 150 bar. Click a cylinder, then click a chamber to fill it with one 1× charge (~1 atm).
                   </li>
                   <li>
                     <strong>Test Tubes (ISO 4142):</strong> 5 mL to 250 mL round-bottom borosilicate tubes with brushed pedestal collars.
@@ -137,7 +146,7 @@ export default function LabGuideModal() {
                 <h3>3. Thermal Limits &amp; Flame Spectroscopy</h3>
                 <ul>
                   <li>
-                    <strong>Borosilicate 3.3 &amp; Fused-Quartz Safety Limits:</strong> Overheat shatter at <code>1150 °C</code> (Quartz Gas Chamber), <code>505 °C</code> (Beaker), <code>500 °C</code> (Round Flask), <code>485 °C</code> (Conical Flask), and <code>455 °C</code> (Test Tube); thermal shock shatter on sudden <code>ΔT &gt; 160 °C</code>.
+                    <strong>Borosilicate 3.3 &amp; Fused-Quartz Safety Limits:</strong> Overheat shatter at <code>1150 °C</code> (Quartz Gas Chamber), <code>505 °C</code> (Beaker), <code>500 °C</code> (Round Flask), <code>485 °C</code> (Conical Flask), and <code>455 °C</code> (Test Tube); thermal shock shatter on sudden <code>ΔT &gt; 160 °C</code>. Gas cylinders are never heated — keep them off the burner and out of direct flame.
                   </li>
                   <li>
                     <strong>ITS-90 Thermometer Studio:</strong> 4 interchangeable metallurgy probes (Cryo Pt1000, Standard Pt1000, Type B Pt-Rh, and W-Re Optical Pyrometer) spanning <code>-273.15 °C</code> to <code>3650 °C</code>.
