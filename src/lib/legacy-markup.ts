@@ -189,7 +189,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.14.9 · 2026-12-10</span>
+              <span class="version-text">v2.14.10 · 2026-12-10</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -493,6 +493,9 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="action-dock-sub-buttons">
                   <button class="action-btn-secondary" id="thermo-settings-launch-btn" type="button" title="Open Thermometer Settings Studio in Control Room" hidden>
                     <span>⚙ Studio Settings</span>
+                  </button>
+                  <button class="action-btn-secondary" id="cylinder-fill-dock-btn" type="button" title="Fill the selected chamber with one 1× charge (~1 atm)" hidden>
+                    <span>Fill Chamber · 1×</span>
                   </button>
                   <button class="action-btn-secondary" id="apparatus-specs-toggle-btn" type="button" title="View Lab Standards and Specifications">
                     <span>ℹ Standards</span>
@@ -1183,7 +1186,7 @@ export const legacyMarkup = `<main class="app-shell">
             </div>
             <div class="burner-thermal-readout" id="cylinder-remaining">No Hydrogen cylinder on the bench yet</div>
             <button class="dock-action-btn pick-btn" id="cylinder-fill-btn" type="button" title="Fill the selected chamber with one 1x charge (~1 atm)">Fill Chamber · 1× Charge</button>
-            <div class="dock-dropper-hint">One 1× charge adds ~1 atm to any chamber. The cylinder is finite — when it is empty, delete it and add a new one.</div>
+            <div class="dock-dropper-hint">Needs a Gas Chamber on the bench — add one from Equipment first. One 1× charge adds ~1 atm to any chamber. The cylinder is finite — when it is empty, delete it and add a new one.</div>
           </div>
 
           <!-- Diffusion hose: valve to valve -->

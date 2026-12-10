@@ -360,6 +360,7 @@ function removeGasFromChamber(chamber, specId, moles) {
 // the single type "gascylinder" carries it (like activeApparatusType).
 let activeCylinderGasId = "gas:hydrogen";
 let activeCylinderSizeMl = 10000; // 5 L / 10 L, from the Gas Supply size buttons
+let isCylinderArmed = false; // v2.14.10 — a cylinder is armed for scene-click fill (follows the selected type, cleared by right-click)
 
 // Diffusion hose: ONE link at a time in v1. The tube mesh follows the two
 // valve wheels every frame, so dragging a linked chamber drags the hose.
@@ -4681,6 +4682,8 @@ const MIX_BOIL_RATE = 0.20; // layer fraction merged per second while boiling
 let isShaking = false;
 let shakeTargetId = null;
 let shakePhase = 0;
+let shakeWiggleUntilMs = 0; // v2.14.10 — uniform-vessel "nothing to mix" wiggle end time
+let wiggleTargetId = null; // v2.14.10 — vessel currently doing the no-layer wiggle
 
 function getShakeRatePerSec(item) {
   const v = Math.max(1, item?.liquid?.volumeMl ?? 250);
@@ -4766,16 +4769,40 @@ function mergeLiquidLayer(item, fraction, opts = {}) {
   return false;
 }
 
+// v2.14.10 — forgiving shake target: the selected vessel → the last
+// vessel touched (same reselect pattern the R key uses) → the first bench
+// vessel that has a layer → the first vessel with liquid. The dropper
+// flow never selects a vessel, so requiring a selection hid the button.
+function resolveShakeTarget() {
+  const isLiquidVessel = (it) => !!(it && !it.deleted && it.liquid && (it.liquid.volumeMl ?? 0) > 0);
+  const sel = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+  if (isLiquidVessel(sel)) return sel;
+  const last = lastSelectedApparatusId ? activeApparatusMap.get(lastSelectedApparatusId) : null;
+  if (isLiquidVessel(last)) return last;
+  for (const it of activeApparatusMap.values()) {
+    if (isLiquidVessel(it) && it.liquid.layers) return it;
+  }
+  for (const it of activeApparatusMap.values()) {
+    if (isLiquidVessel(it)) return it;
+  }
+  return null;
+}
+
 function startShaking() {
-  const item = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
-  if (!item || !item.liquid || (item.liquid.volumeMl ?? 0) <= 0) {
+  const item = resolveShakeTarget();
+  if (!item) {
     showToast("Select a vessel with liquid first, then hold Shake (S)");
     return;
   }
   if (!item.liquid.layers) {
-    showToast("Already uniform — drop a different colour in to mix");
+    // v2.14.10 — visible "nothing to mix": a short wiggle + a toast that
+    // names the missing step, instead of a silent no-op.
+    wiggleTargetId = item.id;
+    shakeWiggleUntilMs = performance.now() + 900;
+    showToast("Already uniform — drop a different colour into the vessel first, then hold Shake");
     return;
   }
+  if (wiggleTargetId === item.id) wiggleTargetId = null;
   shakeTargetId = item.id;
   isShaking = true;
 }
@@ -4797,8 +4824,8 @@ function stopShaking(silent = false) {
 function syncShakeDockUI() {
   const row = $("#shake-dock");
   if (!row) return;
-  const item = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
-  const show = !!(item && item.liquid && (item.liquid.volumeMl ?? 0) > 0 && !item.deleted);
+  const item = resolveShakeTarget();
+  const show = !!item;
   row.hidden = !show;
   if (!show) return;
   const line = $("#shake-mix-line");
@@ -4828,6 +4855,24 @@ function tickMixing(dt) {
         mg.position.y = 0.02 + Math.abs(Math.sin(shakePhase)) * 0.03;
       }
       mergeLiquidLayer(item, getShakeRatePerSec(item) * dt, { announce: true });
+    }
+  }
+  // v2.14.10 — uniform-vessel wiggle: a short visible "I heard you,
+  // nothing to mix" tilt, then restore the vessel upright.
+  if (wiggleTargetId) {
+    const wItem = activeApparatusMap.get(wiggleTargetId);
+    if (!wItem || wItem.deleted || !wItem.group) {
+      wiggleTargetId = null;
+    } else if (performance.now() < shakeWiggleUntilMs) {
+      const remain = (shakeWiggleUntilMs - performance.now()) / 900;
+      const amp = 0.05 * Math.max(0, remain);
+      const t = performance.now() / 90;
+      wItem.group.rotation.z = Math.sin(t) * amp;
+      wItem.group.rotation.x = Math.cos(t * 0.9) * amp * 0.7;
+    } else {
+      wItem.group.rotation.x = 0;
+      wItem.group.rotation.z = 0;
+      wiggleTargetId = null;
     }
   }
   for (const st of getActiveStirrers()) {
@@ -8748,6 +8793,10 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     // v2.14.6 — thermally inert: no liquid, no gasState, no thermal badge.
     // The thermal loop skips it and it can never mount on a burner/balance.
     syncGasSupplyUI();
+    // v2.14.10 — name the next step: the Guide's scene-click flow now
+    // works, and the Fill button is on the Gas Supply page.
+    const cylSpec = getGasChamberSpecById(record.cylinderState?.specId);
+    showToast(`${cylSpec?.name || "Gas"} Cylinder (${preset.capacityMl / 1000} L) added — click it, then click a chamber to fill (or use Fill Chamber on the Gas Supply page).`);
   } else {
     updateApparatusLiquid(record);
     syncVesselThermalBadge(record, true);
@@ -9492,6 +9541,10 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
     pipetteBulbMesh.scale.set(0.82, 1.08, 0.82);
     setTimeout(() => { if (pipetteBulbMesh) pipetteBulbMesh.scale.set(1, 1, 1); }, 140);
   }
+
+  // v2.14.10 — the vessel just filled becomes the shake target: the drop
+  // flow leads naturally into shake (no camera steal).
+  selectApparatus(item.id, { focus: false });
   return true;
 }
 
@@ -10602,6 +10655,14 @@ function updateApparatusActionDock(type) {
     thermoSettingsBtn.hidden = (type !== "thermometer");
   }
 
+  // v2.14.10 — Fill button lives next to the cylinder in the action dock,
+  // so the fill is reachable from the bench selection, not only from the
+  // Gas Supply page.
+  const cylinderFillDockBtn = $("#cylinder-fill-dock-btn");
+  if (cylinderFillDockBtn) {
+    cylinderFillDockBtn.hidden = (type !== "gascylinder");
+  }
+
   const dropperExactDock = $("#dropper-exact-dock");
   if (dropperExactDock) {
     // v2.14.9 — keep Pick/Drop visible while the dropper holds liquid,
@@ -10869,6 +10930,10 @@ function updateApparatusActionDock(type) {
 
 function setApparatusType(type, resetCapacity = true) {
   activeApparatusType = type;
+  // v2.14.10 — cylinder arming follows the selected type: clicking a
+  // cylinder (card or scene) arms scene-click fill; any other selection
+  // disarms it.
+  isCylinderArmed = (type === "gascylinder");
   const isDropper = type === "dropper";
   const isThermometer = type === "thermometer";
   const isGasSyringe = type === "gassyringe";
@@ -11360,6 +11425,10 @@ function onPointerDown(evt) {
       return;
     }
 
+    // v2.14.10 — right-click also disarms a cylinder fill (mirror the hose).
+    // The click itself still runs its normal right-click action below.
+    isCylinderArmed = false;
+
     // 1. Thermometer Right-Click: Drop/Place on Bench or Mount inside Container
     if (isThermometerToolActive && isThermometerHeld) {
       const hit = findApparatusUnderPointer(evt);
@@ -11524,6 +11593,21 @@ function onPointerDown(evt) {
   if (isHoseArming) {
     const hoseHit = findApparatusUnderPointer(evt);
     if (hoseHit && hoseHit.record.type === "gaschamber" && handleHoseValveClick(hoseHit)) return;
+  }
+
+  // v2.14.10 — scene-click cylinder fill (the Lab Guide's promised flow):
+  // click a cylinder (arms its gas), then click a chamber to fill it with
+  // one 1× charge. The cylinder stays armed so repeated chamber clicks
+  // stack charges; any non-chamber click disarms via normal selection.
+  // Held tools win over the armed cylinder: a held dropper/thermometer/
+  // syringe click is that tool's click, not a fill.
+  if (isCylinderArmed && !isPipetteHeld && !isThermometerHeld && !isGasSyringeHeld) {
+    const cylHit = findApparatusUnderPointer(evt);
+    if (cylHit && cylHit.record.type === "gaschamber") {
+      const cylinder = getPrimaryCylinderForGas(activeCylinderGasId);
+      fillChamberFromCylinder(cylHit.record, cylinder);
+      return;
+    }
   }
 
   // 1. Direct 3D Click & Drag on RESTING Thermometer (whether on bench or in beaker)
@@ -13502,6 +13586,12 @@ function bindEventListeners() {
     showActiveApparatusSpecs();
   });
 
+  // v2.14.10 — Fill Chamber from the cylinder's action dock (same fill as
+  // the Gas Supply page button, reachable from the bench selection).
+  on($("#cylinder-fill-dock-btn"), "click", () => {
+    fillSelectedChamberFromActiveCylinder();
+  });
+
   on($("#apparatus-capacity-select"), "change", evt => {
     const val = evt.target.value;
     if (activeApparatusType === "beaker") {
@@ -13697,7 +13787,13 @@ function bindEventListeners() {
   on($("#dock-pick-btn"), "click", executeDirectPick);
   on($("#dock-drop-btn"), "click", executeDirectDrop);
   // v2.14.7 — Hand Shake: hold the button (or hold S) to shake the selected vessel.
-  on($("#shake-btn"), "pointerdown", evt => { evt.preventDefault(); startShaking(); });
+  // v2.14.10 — pointer capture on the Shake button: a small drift off the
+  // small button must not kill the hold via pointerleave.
+  on($("#shake-btn"), "pointerdown", evt => {
+    evt.preventDefault();
+    try { $("#shake-btn")?.setPointerCapture(evt.pointerId); } catch {}
+    startShaking();
+  });
   on($("#shake-btn"), "pointerup", () => stopShaking());
   on($("#shake-btn"), "pointerleave", () => stopShaking());
   on($("#shake-btn"), "pointercancel", () => stopShaking());
@@ -13815,7 +13911,16 @@ function bindEventListeners() {
     if (evt.key === "s" || evt.key === "S" || evt.code === "KeyS") {
       if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) return;
       evt.preventDefault();
-      if (!evt.repeat) startShaking();
+      if (!evt.repeat) {
+        // v2.14.10 — reselect fallback, mirroring the R key: a dropper flow
+        // leaves no vessel (or a tool) selected, so plain S taps used to
+        // do nothing but toast.
+        const selItem = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+        if ((!selectedApparatusId || !selItem?.liquid) && lastSelectedApparatusId && activeApparatusMap.has(lastSelectedApparatusId)) {
+          selectApparatus(lastSelectedApparatusId, { focus: false, render: false });
+        }
+        startShaking();
+      }
       return;
     }
 
