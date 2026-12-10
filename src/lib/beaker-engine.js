@@ -7663,7 +7663,10 @@ function initPipette3DModel() {
 
 function updatePipetteLiquidVisuals() {
   if (!pipetteInternalLiquidMesh) return;
-  const ratio = Math.max(0, Math.min(1.0, pipetteVolumeMl / pipetteMaxCapacityMl));
+  // v2.14.9 — under the "all" dose the barrel is a 15 L barrel, so a normal
+  // pick rendered as a 1–2 px sliver. The barrel shows what you hold.
+  const denom = selectedTransferDoseMl === "all" ? Math.max(pipetteVolumeMl, 1) : pipetteMaxCapacityMl;
+  const ratio = Math.max(0, Math.min(1.0, pipetteVolumeMl / denom));
   const fullColumnH = 1.24;
   const curH = Math.max(0.001, fullColumnH * ratio);
 
@@ -9423,44 +9426,51 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
 
   const dropletColor = pipetteLiquidColor.clone();
   const dropletTempC = pipetteTemperatureC;
-  item.liquid.pendingIncomingMl = roundVolumeMl(pendingMl + dropAmount);
+
+  // v2.14.9 — the transfer applies SYNCHRONOUSLY here. The old code only
+  // moved the liquid inside the droplet's onHit, so a paused Time Machine
+  // (timeScale 0) left the droplet hanging mid-air forever and the liquid
+  // was lost in neither vessel. The droplet is now a visual only.
+  // (pendingIncomingMl is no longer used: the volume is already in the
+  // vessel, so reserving it again would double-count the space.)
+  const oldV = item.liquid.volumeMl;
+  const newV = roundVolumeMl(Math.min(item.capacityMl, oldV + dropAmount));
+  const actualAdded = roundVolumeMl(Math.max(0, newV - oldV));
+
+  if (oldV === 0) {
+    item.liquid.color.copy(dropletColor);
+    item.liquid.temperatureC = dropletTempC;
+    item.liquid.layers = null;
+    item.liquid.mixedness = 1;
+  } else if (actualAdded > 0) {
+    // v2.14.7 — temperature still blends instantly (one temperatureC),
+    // but COLOUR does not: the incoming liquid sits as a visible top
+    // layer until it is shaken, stirred, or boiled into the main body.
+    const oldT = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+    item.liquid.temperatureC = (oldT * oldV + dropletTempC * actualAdded) / newV;
+    item.liquid.volumeMl = newV;
+    pushLiquidLayer(item, dropletColor, actualAdded);
+
+    // ── Thermal Shock Check: sudden ΔT > shockDeltaC shatters vessel ──
+    const tLimShock = GLASS_THERMAL_LIMITS[item.type];
+    if (tLimShock && Math.abs(dropletTempC - oldT) > tLimShock.shockDeltaC) {
+      setTimeout(() => shatterVessel(item, "shock", Math.abs(dropletTempC - oldT)), 350); // slight delay for droplet animation
+    }
+  }
+
+  item.liquid.volumeMl = newV;
+  updateApparatusLiquid(item);
+  syncVesselThermalBadge(item);
 
   const baseY = getVesselBaseY(item);
   const hW = item.preset.heightMm * SCALE_FACTOR;
   const tipPos = new THREE.Vector3(item.position.x, baseY + hW * 0.72, item.position.z);
-  const projectedFill = Math.min(1, (item.liquid.volumeMl + pendingMl + dropAmount) / item.capacityMl);
+  const projectedFill = Math.min(1, item.liquid.volumeMl / item.capacityMl);
   const targetSurfaceY = baseY + (hW * 0.08) + (projectedFill * hW * 0.68);
 
-  // Spawn animated falling droplet
+  // Falling droplet is a visual only — the liquid is already in the vessel.
   spawnDroplet(tipPos, targetSurfaceY, dropletColor.getHex(), () => {
-    item.liquid.pendingIncomingMl = roundVolumeMl(Math.max(0, (item.liquid.pendingIncomingMl || 0) - dropAmount));
     if (item.deleted) return;
-    const oldV = item.liquid.volumeMl;
-    const newV = roundVolumeMl(Math.min(item.capacityMl, oldV + dropAmount));
-    const actualAdded = roundVolumeMl(Math.max(0, newV - oldV));
-
-    if (oldV === 0) {
-      item.liquid.color.copy(dropletColor);
-      item.liquid.temperatureC = dropletTempC;
-      item.liquid.layers = null;
-      item.liquid.mixedness = 1;
-    } else if (actualAdded > 0) {
-      // v2.14.7 — temperature still blends instantly (one temperatureC),
-      // but COLOUR does not: the incoming liquid sits as a visible top
-      // layer until it is shaken, stirred, or boiled into the main body.
-      const oldT = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
-      item.liquid.temperatureC = (oldT * oldV + dropletTempC * actualAdded) / newV;
-      item.liquid.volumeMl = newV;
-      pushLiquidLayer(item, dropletColor, actualAdded);
-
-      // ── Thermal Shock Check: sudden ΔT > shockDeltaC shatters vessel ──
-      const tLimShock = GLASS_THERMAL_LIMITS[item.type];
-      if (tLimShock && Math.abs(dropletTempC - oldT) > tLimShock.shockDeltaC) {
-        setTimeout(() => shatterVessel(item, "shock", Math.abs(dropletTempC - oldT)), 350); // slight delay for droplet animation
-      }
-    }
-
-    item.liquid.volumeMl = newV;
     updateApparatusLiquid(item);
     syncVesselThermalBadge(item);
     updateUI();
@@ -9514,16 +9524,18 @@ function executeDirectDrop() {
   const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.liquid)
     ? activeApparatusMap.get(selectedApparatusId)
     : null;
-  let target = hovered;
-  if (!target) {
-    if (selected && (selected.id !== lastAspiratedFromId || vessels.length === 1)) {
-      target = selected;
-    } else {
-      target = vessels.find(v => v.id !== lastAspiratedFromId && (v.capacityMl - (v.liquid.volumeMl + (v.liquid.pendingIncomingMl || 0))) > 0)
-        || vessels.find(v => v.id !== lastAspiratedFromId)
-        || selected
-        || vessels[0];
-    }
+  // v2.14.9 — selected-first. The hovered vessel is stale after a pick
+  // (still the source beaker), so it must never beat an explicit selection.
+  let target = null;
+  if (selected && (selected.id !== lastAspiratedFromId || vessels.length === 1)) {
+    target = selected;
+  } else if (hovered && (hovered.id !== lastAspiratedFromId || vessels.length === 1)) {
+    target = hovered;
+  } else {
+    target = vessels.find(v => v.id !== lastAspiratedFromId && (v.capacityMl - (v.liquid.volumeMl + (v.liquid.pendingIncomingMl || 0))) > 0)
+      || vessels.find(v => v.id !== lastAspiratedFromId)
+      || selected
+      || vessels[0];
   }
 
   if (!isPipetteToolActive) togglePipetteTool(true);
@@ -10592,7 +10604,9 @@ function updateApparatusActionDock(type) {
 
   const dropperExactDock = $("#dropper-exact-dock");
   if (dropperExactDock) {
-    dropperExactDock.hidden = (type !== "dropper");
+    // v2.14.9 — keep Pick/Drop visible while the dropper holds liquid,
+    // even when the user has selected the destination vessel instead.
+    dropperExactDock.hidden = (type !== "dropper" && pipetteVolumeMl <= 0);
   }
 
   const gasSyringeExactDock = $("#gassyringe-exact-dock");
@@ -11057,6 +11071,7 @@ function updateUI() {
   syncStirrerControlRoomUI();
   syncShakeDockUI();
   syncGasSupplyUI(); // v2.14.6 — cylinder remaining + hose status
+  updateApparatusActionDock(activeApparatusType); // v2.14.9 — dock follows held dropper volume, not only type changes
   for (const it of activeApparatusMap.values()) {
     if (it.type === "scale" && !it.deleted) syncScale3DVisuals(it);
   }
