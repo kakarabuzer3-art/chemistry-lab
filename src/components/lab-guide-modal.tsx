@@ -122,7 +122,7 @@ export default function LabGuideModal() {
                     <strong>Round-Bottom Flasks (DIN 12347 / ISO 1773):</strong> 0.5 mL to 15 L spherical boiling flasks with stabilizing bench collars and spherical meniscus fill.
                   </li>
                   <li>
-                    <strong>Gas &amp; Ionization Chamber (DIN 12463):</strong> 50 mL to 5 L sealed fused-quartz cell for testing 16 lab gases &amp; 118 elements on a burner — tracking melting/boiling points, phase (Solid/Liquid/Gas/Plasma), Ideal Gas pressure, RMS velocity, and released electrons (e⁻).
+                    <strong>Gas &amp; Ionization Chamber (DIN 12463):</strong> 50 mL to 5 L sealed fused-quartz cell — it starts empty; gases are moved in by transfer. Once filled it tracks melting/boiling points, phase (Solid/Liquid/Gas/Plasma), Ideal Gas pressure, RMS velocity, and released electrons (e⁻).
                   </li>
                   <li>
                     <strong>Test Tubes (ISO 4142):</strong> 5 mL to 250 mL round-bottom borosilicate tubes with brushed pedestal collars.
