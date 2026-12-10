@@ -159,6 +159,20 @@ const BURNER_PRESETS = Object.freeze([
   { type: "burner", capacityMl: 2500, label: "2500 W", diameterMm: 245, heightMm: 190, graduationMl: 0, standard: "DIN EN 61010 / 10L–15L Reactor" }
 ]);
 
+// v2.14.6 — Compressed Gas Cylinders (ISO 9809): one separate cylinder per
+// gas (H₂ / O₂ / Cl₂ / N₂). Sizes 5 L / 10 L water capacity only — a real
+// 50 L cylinder is ~1.4 m tall and is chained to the floor in a real lab,
+// never stood on the bench. capacityMl is the water capacity; the gas
+// reservoir is sizeL × 150 bar (see cylinderState in addApparatus).
+const GASCYLINDER_PRESETS = Object.freeze([
+  { type: "gascylinder", capacityMl: 5000, label: "5 L", diameterMm: 120, heightMm: 500, graduationMl: 0, standard: "ISO 9809 / Gas Cylinder" },
+  { type: "gascylinder", capacityMl: 10000, label: "10 L", diameterMm: 140, heightMm: 700, graduationMl: 0, standard: "ISO 9809 / Gas Cylinder (Ref)" }
+]);
+
+// The four gases a cylinder can supply — the same four from the v2.14.5
+// mashwara. A cylinder holds ONE gas; there is no gas selector anywhere.
+const GAS_CYLINDER_GASES = Object.freeze(["gas:hydrogen", "gas:oxygen", "gas:chlorine", "gas:nitrogen"]);
+
 const BURNER_THERMAL_MODEL = Object.freeze({
   ambientC: 21.5,
   waterCp: 4.18,
@@ -218,6 +232,7 @@ let testtubeSeq = 1;
 let gaschamberSeq = 1;
 let burnerSeq = 1;
 let scaleSeq = 1;
+let cylinderSeq = 1; // v2.14.6 — CYL### ids for gas cylinders
 
 const defaultGasChamberSettings = {
   specId: "gas:nitrogen",
@@ -258,6 +273,434 @@ function syncGasComponentAliases(gs) {
   gs.specId = first.specId;
   gs.moles = first.moles;
   gs.fillMult = first.fillMult;
+}
+
+// ── v2.14.6 — SHARED GAS WRITE PATH ────────────────────────────────────────
+// One helper for every gas write (cylinder fill, syringe inject, hose flow),
+// so the merge, pressure WARN, reaction check and UI sync can never drift
+// apart between features. The old species-change handler did this inline;
+// it was deleted in v2.14.5, and the features below must not re-invent it.
+const GAS_PRESSURE_WARN_ATM = 4; // existing relief-vent threshold (thermal loop)
+const GAS_SYRINGE_MAX_MOL = 0.010; // one full 1× charge of a 250 mL chamber
+
+function formatMoles(moles) {
+  return `${(Number(moles) || 0).toFixed(3)} mol`;
+}
+
+// Add gas to a chamber: merge by specId, refuse a 5th species, WARN (never
+// refuse) above 4 atm, fire reactions explicitly, refresh visuals + dock.
+// The explicit checkGasMixtureReactions call is required: the thermal
+// loop's reaction call sits inside the temp-change gate, so an inject into
+// an already-hot steady chamber would never react without it.
+function addGasToChamber(chamber, specId, moles, { warnOnPressure = true, quiet = false } = {}) {
+  const gs = chamber?.gasState;
+  if (!gs || !specId || !(Number(moles) > 0)) return false;
+  if (!ALL_GAS_CHAMBER_SPECS.some((s) => s.id === specId)) return false;
+  const comps = ensureGasComponents(gs, chamber?.preset?.capacityMl);
+  let slot = comps.find((c) => c.specId === specId);
+  if (!slot) {
+    if (comps.length >= GAS_CHAMBER_MAX_COMPONENTS) {
+      if (!quiet) showToast("Chamber already holds 4 gases — inject into another chamber.");
+      return false;
+    }
+    slot = { specId, moles: 0, fillMult: 1 };
+    gs.components.push(slot);
+  }
+  slot.moles = (Number(slot.moles) || 0) + Number(moles);
+  ensureGasComponents(gs, chamber?.preset?.capacityMl);
+  syncGasComponentAliases(gs);
+  if (warnOnPressure && !quiet) {
+    const pressAtm = getGasMixtureTelemetry(chamber)?.totalPressureAtm;
+    if (pressAtm != null && pressAtm > GAS_PRESSURE_WARN_ATM) {
+      showToast(`⚠️ ${getApparatusDisplayName(chamber)} pressure above 4 atm after fill — relief valve will vent!`, 4200);
+    }
+  }
+  checkGasMixtureReactions(chamber);
+  syncGasChamberVisuals(chamber, performance.now() / 1000);
+  syncVesselThermalBadge(chamber, true);
+  syncGasChamberControlRoomUI(true);
+  return true;
+}
+
+// Remove gas from a chamber: returns the moles actually taken (0 if none).
+// The syringe's draw uses this; the hose flow uses it per species.
+function removeGasFromChamber(chamber, specId, moles) {
+  const gs = chamber?.gasState;
+  if (!gs || !specId || !(Number(moles) > 0)) return 0;
+  const comps = ensureGasComponents(gs, chamber?.preset?.capacityMl);
+  const slot = comps.find((c) => c.specId === specId);
+  if (!slot) return 0;
+  const taken = Math.min(Number(moles), Number(slot.moles) || 0);
+  if (taken <= 0) return 0;
+  slot.moles = Math.max(0, (Number(slot.moles) || 0) - taken);
+  ensureGasComponents(gs, chamber?.preset?.capacityMl);
+  syncGasComponentAliases(gs);
+  syncGasChamberVisuals(chamber, performance.now() / 1000);
+  syncVesselThermalBadge(chamber, true);
+  syncGasChamberControlRoomUI(true);
+  return taken;
+}
+
+// ── v2.14.6 — GAS SUPPLY STATE (cylinders + hose) ──────────────────────────
+// One cylinder per gas: the four cylinder cards set activeCylinderGasId, and
+// the single type "gascylinder" carries it (like activeApparatusType).
+let activeCylinderGasId = "gas:hydrogen";
+let activeCylinderSizeMl = 10000; // 5 L / 10 L, from the Gas Supply size buttons
+
+// Diffusion hose: ONE link at a time in v1. The tube mesh follows the two
+// valve wheels every frame, so dragging a linked chamber drags the hose.
+let gasLink = null; // { aId, bId, tubeGroup, tubeMesh, dots[], curve, flowAcc, lastPosA, lastPosB, status }
+let isHoseArming = false; // hose mode: next two valve-wheel clicks form the link
+let hoseFirstId = null; // first chamber latched while arming
+
+// ── v2.14.6 — GAS CYLINDER FILL ────────────────────────────────────────────
+// Selected cylinder of that gas first, else the first one on the bench.
+function getPrimaryCylinderForGas(specId) {
+  if (selectedApparatusId) {
+    const sel = activeApparatusMap.get(selectedApparatusId);
+    if (sel && !sel.deleted && sel.type === "gascylinder" && sel.cylinderState?.specId === specId) return sel;
+  }
+  for (const it of activeApparatusMap.values()) {
+    if (!it.deleted && it.type === "gascylinder" && it.cylinderState?.specId === specId) return it;
+  }
+  return null;
+}
+
+// Fill one 1× charge (~+1 atm in any chamber size) from a cylinder.
+// Returns true when gas moved.
+function fillChamberFromCylinder(chamber, cylinder) {
+  if (!chamber?.gasState) return false;
+  if (!cylinder?.cylinderState) {
+    showToast("Select a gas cylinder first — click a cylinder card, then a chamber.");
+    return false;
+  }
+  const specId = cylinder.cylinderState.specId;
+  const amount = gasComponentMoles(chamber.preset.capacityMl, 1);
+  if ((Number(cylinder.cylinderState.molesRemaining) || 0) < amount) {
+    const spec = getGasChamberSpecById(specId);
+    showToast(`${spec.name} cylinder is empty — add a new one.`);
+    return false;
+  }
+  if (!addGasToChamber(chamber, specId, amount, { warnOnPressure: true })) return false;
+  cylinder.cylinderState.molesRemaining = Math.max(0, (Number(cylinder.cylinderState.molesRemaining) || 0) - amount);
+  const spec = getGasChamberSpecById(specId);
+  const pressAtm = getGasMixtureTelemetry(chamber)?.totalPressureAtm;
+  showToast(`Filled ${chamber.id} with ${formatMoles(amount)} ${spec.symbol} → ${pressAtm != null ? pressAtm.toFixed(2) : "?"} atm`);
+  syncGasSupplyUI();
+  updateUI();
+  return true;
+}
+
+// Fill the selected/primary chamber from the primary cylinder of the
+// currently selected gas (the Gas Supply "Fill selected chamber" button).
+function fillSelectedChamberFromActiveCylinder() {
+  const cylinder = getPrimaryCylinderForGas(activeCylinderGasId);
+  if (!cylinder) {
+    const spec = getGasChamberSpecById(activeCylinderGasId);
+    showToast(`No ${spec.name} cylinder on the bench — double-click its card to add one.`);
+    return;
+  }
+  const chamber = getSelectedOrPrimaryGasChamber();
+  if (!chamber) {
+    showToast("Add a Gas Chamber to the bench first.");
+    return;
+  }
+  fillChamberFromCylinder(chamber, cylinder);
+}
+
+// Keep the Gas Supply page live: selected cylinder gas, size, remaining
+// supply of the primary cylinder of that gas, and the hose status line.
+function syncGasSupplyUI() {
+  const section = $("#gascylinder-control-dock");
+  if (section) {
+    const spec = getGasChamberSpecById(activeCylinderGasId);
+    const nameEl = $("#cylinder-gas-text");
+    if (nameEl) nameEl.textContent = `${spec.symbol} · ${spec.name}`;
+    const dotEl = $("#cylinder-gas-dot");
+    if (dotEl) dotEl.style.background = spec.outerHex;
+    const sizeSel = $("#cylinder-size-select");
+    if (sizeSel) sizeSel.value = String(activeCylinderSizeMl);
+    const cyl = getPrimaryCylinderForGas(activeCylinderGasId);
+    const remEl = $("#cylinder-remaining");
+    if (remEl) {
+      remEl.textContent = cyl
+        ? `${cyl.id} · ${formatMoles(cyl.cylinderState.molesRemaining)} left · ${cyl.cylinderState.pressureBar} bar`
+        : `No ${spec.name} cylinder on the bench yet`;
+    }
+    const fillBtn = $("#cylinder-fill-btn");
+    if (fillBtn) fillBtn.disabled = !cyl || (Number(cyl.cylinderState.molesRemaining) || 0) <= 0;
+  }
+  const hoseStatus = $("#hose-status");
+  if (hoseStatus) {
+    if (gasLink) {
+      hoseStatus.textContent = gasLink.status || "Hose connected.";
+    } else if (isHoseArming) {
+      hoseStatus.textContent = hoseFirstId
+        ? `Hose connected to ${hoseFirstId} — click a second valve.`
+        : "Hose ready — click a chamber's brass valve wheel, then a second one.";
+    } else {
+      hoseStatus.textContent = "No hose connected.";
+    }
+  }
+  const armBtn = $("#hose-arm-btn");
+  if (armBtn) {
+    armBtn.classList.toggle("is-active", isHoseArming);
+    armBtn.setAttribute("aria-pressed", String(isHoseArming));
+  }
+  const discBtn = $("#hose-disconnect-btn");
+  if (discBtn) discBtn.disabled = !gasLink;
+}
+
+// ── v2.14.6 — DIFFUSION HOSE (valve-to-valve, partial-pressure flow) ───────
+const HOSE_FLOW_K_MOL_PER_S_PER_ATM = 0.001; // dn = k × Δp × simDt per species
+
+function getValveWheelWorldPos(item) {
+  const refs = item?.group?.userData?.gasChamberRefs;
+  if (!refs?.valveWheel) return null;
+  const pos = new THREE.Vector3();
+  refs.valveWheel.getWorldPosition(pos);
+  return pos;
+}
+
+function buildHoseCurve(posA, posB) {
+  const mid = posA.clone().lerp(posB, 0.5);
+  mid.y = Math.max(0.12, Math.min(posA.y, posB.y) - 0.3); // sag, stays above the bench
+  return new THREE.CatmullRomCurve3([posA.clone(), mid, posB.clone()]);
+}
+
+// Rebuild the tube only when a valve actually moved (drag) — 24 segments.
+function rebuildHoseTube() {
+  if (!gasLink) return;
+  const a = activeApparatusMap.get(gasLink.aId);
+  const b = activeApparatusMap.get(gasLink.bId);
+  if (!a || !b) { breakGasLink(); return; }
+  const posA = getValveWheelWorldPos(a);
+  const posB = getValveWheelWorldPos(b);
+  if (!posA || !posB) { breakGasLink(); return; }
+  if (gasLink.lastPosA && gasLink.lastPosB
+    && posA.distanceToSquared(gasLink.lastPosA) < 1e-6
+    && posB.distanceToSquared(gasLink.lastPosB) < 1e-6) return;
+  gasLink.lastPosA = posA.clone();
+  gasLink.lastPosB = posB.clone();
+  gasLink.curve = buildHoseCurve(posA, posB);
+  const geo = new THREE.TubeGeometry(gasLink.curve, 24, 0.02, 6, false);
+  gasLink.tubeMesh.geometry.dispose();
+  gasLink.tubeMesh.geometry = geo;
+}
+
+function createGasLink(aId, bId) {
+  const a = activeApparatusMap.get(aId);
+  const b = activeApparatusMap.get(bId);
+  if (!a || !b) return false;
+  const posA = getValveWheelWorldPos(a);
+  const posB = getValveWheelWorldPos(b);
+  if (!posA || !posB) return false;
+  const curve = buildHoseCurve(posA, posB);
+  const tubeMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, metalness: 0.05, transparent: true, opacity: 0.9 });
+  const tubeMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.02, 6, false), tubeMat);
+  const dotsGroup = new THREE.Group();
+  const dots = [];
+  for (let i = 0; i < 6; i++) {
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.028, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.95 })
+    );
+    dotsGroup.add(dot);
+    dots.push(dot);
+  }
+  const tubeGroup = new THREE.Group();
+  tubeGroup.name = "DiffusionHose";
+  tubeGroup.add(tubeMesh);
+  tubeGroup.add(dotsGroup);
+  scene.add(tubeGroup);
+  gasLink = {
+    aId, bId, tubeGroup, tubeMesh, dotsGroup, dots, curve,
+    flowAcc: 0, dotPhase: 0, flowRefusedToastShown: false,
+    lastPosA: posA.clone(), lastPosB: posB.clone(),
+    status: "Hose connected — flowing."
+  };
+  showToast(`Hose connected: ${aId} ⇄ ${bId} — gas flows high pressure → low.`);
+  syncGasSupplyUI();
+  return true;
+}
+
+function breakGasLink(reason) {
+  if (!gasLink) return;
+  if (gasLink.tubeGroup) scene.remove(gasLink.tubeGroup);
+  if (gasLink.tubeMesh) {
+    gasLink.tubeMesh.geometry?.dispose();
+    gasLink.tubeMesh.material?.dispose();
+  }
+  gasLink.dots?.forEach((d) => { d.geometry?.dispose(); d.material?.dispose(); });
+  gasLink = null;
+  if (reason) showToast(reason);
+  syncGasSupplyUI();
+}
+
+// One diffusion step: each species moves down its own partial-pressure
+// gradient (Dalton). Called with accumulated lab time (~0.2 s steps) so the
+// dock-sync pace matches — per-frame DOM updates would be wasteful.
+function stepGasLinkFlow(dtLab) {
+  if (!gasLink) return;
+  const a = activeApparatusMap.get(gasLink.aId);
+  const b = activeApparatusMap.get(gasLink.bId);
+  if (!a || !b || !a.gasState || !b.gasState) { breakGasLink("Hose disconnected — a chamber is gone."); return; }
+  const telA = getGasMixtureTelemetry(a);
+  const telB = getGasMixtureTelemetry(b);
+  if (!telA || !telB) return;
+  const tempK = ((a.gasState.temperatureC ?? 21.5) + (b.gasState.temperatureC ?? 21.5)) / 2 + 273.15;
+  const minVolL = Math.min(a.preset.capacityMl, b.preset.capacityMl) / 1000;
+  const R = 0.082057366;
+  const specIds = new Set([...telA.components.map((c) => c.specId), ...telB.components.map((c) => c.specId)]);
+  let movedAny = false;
+  let maxDeltaP = 0;
+  let flowSpecId = null;
+  let flowRate = 0;
+  for (const specId of specIds) {
+    const cA = telA.components.find((c) => c.specId === specId);
+    const cB = telB.components.find((c) => c.specId === specId);
+    const pA = cA?.partialPressureAtm ?? 0;
+    const pB = cB?.partialPressureAtm ?? 0;
+    const deltaP = pA - pB;
+    if (Math.abs(deltaP) < 0.005) continue;
+    maxDeltaP = Math.max(maxDeltaP, Math.abs(deltaP));
+    const from = deltaP > 0 ? a : b;
+    const to = deltaP > 0 ? b : a;
+    const sourceMoles = (deltaP > 0 ? cA : cB)?.moles ?? 0;
+    // Clamps: never more than half the source's moles, never more than half
+    // the pressure gap expressed in moles of the smaller chamber — the flow
+    // approaches equality but never overshoots or oscillates.
+    const dnGap = 0.5 * Math.abs(deltaP) * minVolL / (R * tempK);
+    const dn = Math.min(HOSE_FLOW_K_MOL_PER_S_PER_ATM * Math.abs(deltaP) * dtLab, 0.5 * sourceMoles, dnGap);
+    if (!(dn > 0.00001)) continue;
+    const taken = removeGasFromChamber(from, specId, dn);
+    if (taken <= 0) continue;
+    if (!addGasToChamber(to, specId, taken, { warnOnPressure: false, quiet: true })) {
+      // Receiving side already holds 4 different gases: put it back.
+      addGasToChamber(from, specId, taken, { warnOnPressure: false, quiet: true });
+      if (!gasLink.flowRefusedToastShown) {
+        gasLink.flowRefusedToastShown = true;
+        showToast("A gas cannot flow — the other chamber already holds 4 gases.");
+      }
+      continue;
+    }
+    movedAny = true;
+    if (Math.abs(deltaP) > flowRate) { flowRate = Math.abs(deltaP); flowSpecId = specId; }
+  }
+  const pressA = getGasMixtureTelemetry(a)?.totalPressureAtm ?? 0;
+  const pressB = getGasMixtureTelemetry(b)?.totalPressureAtm ?? 0;
+  if (!movedAny && maxDeltaP < 0.01) {
+    // Honest limit, stated in the UI: flow stops at equal partials — A can
+    // NEVER fully empty into B.
+    gasLink.status = `Equalised at ${((pressA + pressB) / 2).toFixed(2)} atm — ${a.id} kept its gas.`;
+  } else if (flowSpecId) {
+    const spec = getGasChamberSpecById(flowSpecId);
+    gasLink.status = `${a.id} ${pressA.toFixed(2)} atm ⇄ ${b.id} ${pressB.toFixed(2)} atm · Flowing ${spec.symbol} ${formatMoles(HOSE_FLOW_K_MOL_PER_S_PER_ATM * flowRate)}/s`;
+  } else {
+    gasLink.status = `${a.id} ${pressA.toFixed(2)} atm ⇄ ${b.id} ${pressB.toFixed(2)} atm · Flowing`;
+  }
+  syncGasSupplyUI();
+}
+
+// Per-frame hose visuals (lab time): tube follows dragged chambers, flow
+// dots ride the curve high → low, flow chemistry steps at 5 Hz lab pace.
+function updateGasLinkVisuals(simDt) {
+  if (!gasLink) return;
+  const a = activeApparatusMap.get(gasLink.aId);
+  const b = activeApparatusMap.get(gasLink.bId);
+  if (!a || !b) { breakGasLink(); return; }
+  rebuildHoseTube();
+  if (!gasLink || !gasLink.curve) return;
+  const telA = getGasMixtureTelemetry(a);
+  const telB = getGasMixtureTelemetry(b);
+  const pA = telA?.totalPressureAtm ?? 0;
+  const pB = telB?.totalPressureAtm ?? 0;
+  const totalDelta = Math.abs(pA - pB);
+  const dir = pA >= pB ? 1 : -1; // 1: A→B along the curve, -1: B→A
+  const speed = Math.min(0.25, totalDelta * 0.12); // curve fraction per second
+  gasLink.dotPhase = (gasLink.dotPhase || 0) + speed * simDt;
+  const flowSpec = telA?.dominant?.specId || telB?.dominant?.specId;
+  const dotColor = flowSpec ? (getGasChamberSpecById(flowSpec).outerHex || "#f8fafc") : "#f8fafc";
+  gasLink.dots.forEach((dot, i) => {
+    let t = (gasLink.dotPhase + i / gasLink.dots.length) % 1;
+    if (dir < 0) t = 1 - t;
+    const pt = gasLink.curve.getPointAt(Math.max(0, Math.min(1, t)));
+    dot.position.copy(pt);
+    dot.material.color.set(dotColor);
+    dot.visible = totalDelta >= 0.005;
+  });
+  gasLink.flowAcc = (gasLink.flowAcc || 0) + simDt;
+  if (gasLink.flowAcc >= 0.2) {
+    const acc = gasLink.flowAcc;
+    gasLink.flowAcc = 0;
+    stepGasLinkFlow(acc);
+  }
+}
+
+function armDiffusionHose() {
+  if (gasLink) {
+    showToast("Disconnect the current hose first.");
+    return;
+  }
+  isHoseArming = true;
+  hoseFirstId = null;
+  showToast("Hose ready — click a chamber's brass valve wheel, then a second one.");
+  syncGasSupplyUI();
+}
+
+function disarmDiffusionHose() {
+  isHoseArming = false;
+  if (hoseFirstId) {
+    const first = activeApparatusMap.get(hoseFirstId);
+    if (first) {
+      const ring = first.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = first.id === selectedApparatusId;
+        ring.material.color.setHex(COLOR_MINT);
+      }
+    }
+  }
+  hoseFirstId = null;
+  syncGasSupplyUI();
+}
+
+// Click handling while the hose is armed: latch valve A, then valve B.
+// Returns true when the click was consumed (even a wrong click, so it does
+// not also select or drag the chamber underneath).
+function handleHoseValveClick(hit) {
+  if (!isHoseArming) return false;
+  if (!hit || hit.record.type !== "gaschamber") {
+    showToast("Click the brass valve wheel on top of a chamber.");
+    return true;
+  }
+  if (hit.hitObject?.userData?.isValveWheel !== true) {
+    showToast("Click the brass valve wheel on top of the chamber.");
+    return true;
+  }
+  if (gasLink) {
+    showToast("Disconnect the current hose first.");
+    return true;
+  }
+  const chamber = hit.record;
+  if (!hoseFirstId) {
+    hoseFirstId = chamber.id;
+    const ring = chamber.group.children.find(c => c.userData.isHighlightRing);
+    if (ring) {
+      ring.visible = true;
+      ring.material.color.setHex(COLOR_HOVER);
+    }
+    showToast(`Hose connected to ${getApparatusDisplayName(chamber)} (${chamber.id}) — click a second valve.`);
+    syncGasSupplyUI();
+    return true;
+  }
+  if (hoseFirstId === chamber.id) {
+    showToast("Connect two different chambers.");
+    return true;
+  }
+  const firstId = hoseFirstId;
+  disarmDiffusionHose();
+  createGasLink(firstId, chamber.id);
+  return true;
 }
 
 function getGasMixtureTelemetry(chamber, tempCOverride = null) {
@@ -448,6 +891,24 @@ let pipetteTargetApparatus = null;     // Currently targeted glassware under pip
 let lastAspiratedFromId = null;        // Source container from which liquid was picked
 const activeDroplets = [];             // Falling droplet particles
 
+// --- GAS SYRINGE & GAS TRANSFER STATE (v2.14.6) ---
+// A SEPARATE tool from the liquid dropper — the dropper is an open glass
+// barrel (gas would escape) and its state is liquid-only (mL + colour).
+// The syringe is a sealed gas-tight barrel: one species at a time, in moles.
+let isGasSyringeToolActive = false;
+let isGasSyringeHeld = false;
+let gasSyringeFirstUseToastShown = false;
+let gasSyringeMountedContainerId = null; // ID of chamber when parked inside it, or null
+let gasSyringeBenchPos = new THREE.Vector3(0, 0, 0);
+let gasSyringeBenchRotZ = 0.12;
+let selectedSyringeDoseMol = 0.005; // Current dose: 0.001 / 0.002 / 0.005 / 0.010 mol, or "all"
+let syringeGas = { specId: null, moles: 0, tempC: BURNER_THERMAL_MODEL.ambientC };
+let gasSyringe3DGroup = null;
+let gasSyringeColumnMesh = null;
+let gasSyringePlungerMesh = null;
+let gasSyringeTargetApparatus = null; // Currently targeted chamber under the syringe
+let lastSyringeDrawFromId = null; // Source chamber the syringe last drew from
+
 // --- THERMOMETER & THERMAL MEASUREMENT STATE ---
 let isThermometerToolActive = false;
 let isThermometerHeld = false;              // true when actively carried by pointer, false when placed on ground/container
@@ -578,6 +1039,12 @@ function getApparatusDisplayName(item) {
   if (!item || !item.preset) return "Apparatus";
   if (item.type === "burner") return `${item.preset.label} Electric Burner`;
   if (item.type === "scale") return `${item.preset.label} Digital Balance`;
+  if (item.type === "gascylinder") {
+    // v2.14.6 — a cylinder MUST NOT fall through to the "Beaker" default
+    // below: it is steel, not glass, and its gas is its identity.
+    const spec = getGasChamberSpecById(item.cylinderState?.specId);
+    return `${spec.symbol} Gas Cylinder (${item.preset.label})`;
+  }
   if (item.type === "gaschamber") {
     // v2.14.5 — an empty chamber is named honestly instead of "(—)".
     if ((item.gasState?.components?.length ?? 0) === 0) return `${item.preset.label} Gas Chamber (Empty)`;
@@ -602,9 +1069,11 @@ function getPreset(type, capacity) {
         ? TESTTUBE_PRESETS
         : (type === "gaschamber"
           ? GASCHAMBER_PRESETS
-          : (type === "scale"
-            ? SCALE_PRESETS
-            : (type === "burner" ? BURNER_PRESETS : BEAKER_PRESETS)))));
+          : (type === "gascylinder"
+            ? GASCYLINDER_PRESETS
+            : (type === "scale"
+              ? SCALE_PRESETS
+              : (type === "burner" ? BURNER_PRESETS : BEAKER_PRESETS))))));
   return list.find(p => p.capacityMl === Number(capacity)) || list[0];
 }
 
@@ -4451,6 +4920,9 @@ function create3DGasChamberGroup(preset, id) {
   );
   valveWheel.rotation.x = Math.PI / 2;
   valveWheel.position.y = bodyTopY + topCapH + h * 0.095;
+  // v2.14.6 — the diffusion hose latches onto this wheel: the marker lets
+  // findApparatusUnderPointer tell a wheel click from a glass click.
+  valveWheel.userData.isValveWheel = true;
   group.add(valveWheel);
 
   // Mini side pressure gauge housing
@@ -6335,7 +6807,136 @@ function syncScaleControlRoomUI(force = false) {
 }
 
 // Assemble full 3D group for apparatus
-function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 0, initialColor = CHEMICAL_BLUE) {
+// v2.14.6 — Gas label texture: the gas symbol on a white band, curved to
+// the cylinder body (open cylinder segment, not a flat floating plane).
+function createGasLabelTexture(symbol) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "rgba(248,250,252,0.96)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 62px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(symbol, canvas.width / 2, canvas.height / 2 + 2);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// v2.14.6 — Compressed Gas Cylinder (ISO 9809): tall steel body in the gas's
+// display colour, white band + gas label, brass valve wheel on top, side
+// pressure-gauge dial. True scale (10 L ≈ 8.4 world units tall) — tall, but
+// real. Thermally inert by construction: no liquid, no gasState, so the
+// thermal loop skips it and it can never mount on a burner or balance.
+function create3DGasCylinderGroup(preset, gasSpecId, id) {
+  const spec = getGasChamberSpecById(gasSpecId);
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const baseH = Math.max(0.05, h * 0.02);
+  const bodyH = h * 0.86;
+  const shoulderH = h * 0.10;
+
+  const group = new THREE.Group();
+  group.name = `${spec.symbol} Gas Cylinder ${id} · ${preset.label}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = "gascylinder";
+  group.userData.capacityMl = preset.capacityMl;
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(spec.outerHex), roughness: 0.32, metalness: 0.55 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.88, roughness: 0.24 });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.72, roughness: 0.34 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.85, roughness: 0.25 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.1 });
+
+  // 1. Base ring
+  const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.06, r * 1.12, baseH, 48), darkMetalMat);
+  baseRing.position.y = baseH * 0.5;
+  baseRing.castShadow = true;
+  baseRing.receiveShadow = true;
+  group.add(baseRing);
+
+  // 2. Tall body
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, bodyH, 56), bodyMat);
+  body.position.y = baseH + bodyH * 0.5;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  // 3. Shoulder dome (flattened hemisphere) + steel neck
+  const shoulder = new THREE.Mesh(new THREE.SphereGeometry(r, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), bodyMat);
+  shoulder.scale.y = shoulderH / r;
+  shoulder.position.y = baseH + bodyH;
+  shoulder.castShadow = true;
+  group.add(shoulder);
+
+  const neckY = baseH + bodyH + shoulderH;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.22, r * 0.28, h * 0.03, 24), steelMat);
+  neck.position.y = neckY + h * 0.015;
+  group.add(neck);
+
+  // 4. Brass valve stem + wheel (same pattern as the chamber valve)
+  const valveStem = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.10, r * 0.12, h * 0.035, 20), brassMat);
+  valveStem.position.y = neckY + h * 0.03 + h * 0.017;
+  group.add(valveStem);
+
+  const valveWheel = new THREE.Mesh(new THREE.TorusGeometry(r * 0.20, Math.max(0.008, r * 0.03), 10, 24), brassMat);
+  valveWheel.rotation.x = Math.PI / 2;
+  valveWheel.position.y = neckY + h * 0.03 + h * 0.035 + r * 0.02;
+  valveWheel.userData.beakerId = id;
+  group.add(valveWheel);
+
+  // 5. Side pressure-gauge dial (front face, like the chamber gauge)
+  const gaugeDial = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.16, r * 0.16, r * 0.08, 24), darkMetalMat);
+  gaugeDial.rotation.x = Math.PI / 2;
+  gaugeDial.position.set(0, baseH + bodyH * 0.82, r * 1.02);
+  group.add(gaugeDial);
+  const gaugeFace = new THREE.Mesh(new THREE.CircleGeometry(r * 0.13, 24), whiteMat);
+  gaugeFace.position.set(0, baseH + bodyH * 0.82, r * 1.07);
+  group.add(gaugeFace);
+
+  // 6. White band + curved gas label around the upper body
+  const bandH = Math.min(0.55, bodyH * 0.12);
+  const bandMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.1, side: THREE.DoubleSide });
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.01, r * 1.01, bandH, 56, 1, true), bandMat);
+  band.position.y = baseH + bodyH * 0.62;
+  group.add(band);
+  const labelTex = createGasLabelTexture(spec.symbol);
+  if (labelTex) {
+    const labelMat = new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, side: THREE.DoubleSide });
+    const label = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.02, r * 1.02, bandH * 0.92, 24, 1, true, -0.55, 1.1), labelMat);
+    label.position.y = baseH + bodyH * 0.62;
+    group.add(label);
+  }
+
+  // 7. Floor highlight selection ring (same pattern as vessels)
+  const ringMat = new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false });
+  const selectionMesh = new THREE.Mesh(new THREE.RingGeometry(1, 1.14, 64), ringMat);
+  selectionMesh.rotation.x = -Math.PI / 2;
+  selectionMesh.scale.set(r * 1.22, r * 1.22, 1);
+  selectionMesh.position.y = 0.006;
+  selectionMesh.visible = false;
+  selectionMesh.renderOrder = 1;
+  selectionMesh.userData.isHighlightRing = true;
+  group.add(selectionMesh);
+
+  group.userData.cylinderRefs = { valveWheel };
+
+  group.traverse(child => {
+    if (child.isMesh) {
+      child.userData.beakerId = id;
+      child.frustumCulled = false;
+    }
+  });
+
+  return group;
+}
+
+function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 0, initialColor = CHEMICAL_BLUE, gasSpecId = null) {
   if (preset.type === "burner") {
     return create3DBurnerGroup(preset, id);
   }
@@ -6344,6 +6945,9 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
   }
   if (preset.type === "gaschamber") {
     return create3DGasChamberGroup(preset, id);
+  }
+  if (preset.type === "gascylinder") {
+    return create3DGasCylinderGroup(preset, gasSpecId, id);
   }
   const isFlask = preset.type === "flask";
   const isRoundFlask = preset.type === "roundflask";
@@ -6717,6 +7321,395 @@ function flushPipette() {
   showToast("🧪 Pipette flushed — empty", 2500);
 }
 
+// ── v2.14.6 — GAS SYRINGE (dropper twin, sealed, moles) ────────────────────
+// The dropper cannot hold gas (open barrel, liquid-only state), so the
+// syringe is a separate tool that twins the dropper's gestures exactly:
+// left-click Draw, right-click Inject, dose pills, dock buttons, 3D tool
+// in hand. One species at a time, in moles — never mL, never a blend.
+function setSyringeDose(dose, announce = false) {
+  if (dose === "all") {
+    selectedSyringeDoseMol = "all";
+  } else {
+    const num = Number(dose);
+    if (!Number.isFinite(num) || num <= 0) return;
+    selectedSyringeDoseMol = Math.min(GAS_SYRINGE_MAX_MOL, Math.max(0.001, num));
+  }
+  const doseStr = selectedSyringeDoseMol === "all" ? "All Gas" : formatMoles(selectedSyringeDoseMol);
+  const badge = $("#gassyringe-dock-badge");
+  if (badge) badge.textContent = `${doseStr} Dose`;
+  const valStr = String(selectedSyringeDoseMol);
+  const ensureOptionAndSelect = sel => {
+    if (!sel) return;
+    if (![...sel.options].some(o => o.value === valStr)) {
+      const opt = document.createElement("option");
+      opt.value = valStr;
+      opt.textContent = `${doseStr} (Exact)`;
+      sel.insertBefore(opt, sel.querySelector('option[value="all"]') || null);
+    }
+    sel.value = valStr;
+  };
+  ensureOptionAndSelect($("#gassyringe-dose-select"));
+  if (activeApparatusType === "gassyringe") {
+    ensureOptionAndSelect($("#apparatus-capacity-select"));
+  }
+  const drawVal = $("#dock-draw-val");
+  if (drawVal) drawVal.textContent = doseStr;
+  const injectVal = $("#dock-inject-val");
+  if (injectVal) injectVal.textContent = doseStr;
+  // NOTE: syringe pills use their own .syringe-dose-pill class — the
+  // dropper's setTransferDose loops .dose-pill, and the two must never
+  // light each other's pills (both have an "All" pill).
+  document.querySelectorAll(".syringe-dose-pill").forEach(pill => {
+    const d = pill.dataset.dose;
+    const isActive = (d === "all" && selectedSyringeDoseMol === "all") || (Number(d) === selectedSyringeDoseMol);
+    pill.classList.toggle("is-active", isActive);
+  });
+  if (announce) showToast(`Gas Syringe Exact Dose: ${doseStr}`);
+}
+
+function getActiveSyringeAmount(availableMoles, isDraw = true) {
+  if (selectedSyringeDoseMol === "all") {
+    return isDraw
+      ? Math.min(availableMoles, GAS_SYRINGE_MAX_MOL - syringeGas.moles)
+      : Math.min(syringeGas.moles, availableMoles);
+  }
+  return selectedSyringeDoseMol;
+}
+
+function toggleGasSyringeTool(forceState) {
+  const previousActive = isGasSyringeToolActive;
+  isGasSyringeToolActive = typeof forceState === "boolean" ? forceState : !isGasSyringeToolActive;
+
+  if (isGasSyringeToolActive) {
+    // v2.14.6 — ONE tool in hand: the dropper and thermometer must go, or
+    // the scene click handler (thermometer first) would steal the click.
+    if (isPipetteToolActive) togglePipetteTool(false);
+    if (isThermometerToolActive) toggleThermometerTool(false);
+    if (isPlacementActive) togglePlacementMode(false);
+    if (!previousActive && !gasSyringeMountedContainerId) {
+      isGasSyringeHeld = true;
+    }
+    syncOrbitInteractionLock();
+    if (!previousActive && !gasSyringeFirstUseToastShown) {
+      gasSyringeFirstUseToastShown = true;
+      showToast("Gas Syringe: Left-click a chamber to Draw · Right-click to Inject · Shift+Right-click to park inside", 4200);
+    }
+  } else {
+    isGasSyringeHeld = false;
+    gasSyringeMountedContainerId = null;
+    restoreApparatusHighlightRing(gasSyringeTargetApparatus);
+    gasSyringeTargetApparatus = null;
+    syncOrbitInteractionLock();
+  }
+
+  const card = $("#card-gassyringe");
+  card?.classList.toggle("is-active", isGasSyringeToolActive);
+  const badge = $("#badge-gassyringe");
+  if (badge) badge.textContent = isGasSyringeToolActive ? "ACTIVE" : "READY";
+  const cardStatus = $("#gassyringe-card-status");
+  if (cardStatus) {
+    cardStatus.textContent = isGasSyringeToolActive ? "ACTIVE" : "READY";
+    cardStatus.classList.toggle("is-active", isGasSyringeToolActive);
+  }
+  const sceneElem = $("#scene");
+  sceneElem?.classList.toggle("is-gassyringe", isGasSyringeToolActive);
+  if (gasSyringe3DGroup) {
+    gasSyringe3DGroup.visible = isGasSyringeToolActive;
+  }
+  const primaryLabel = $("#primary-btn-label");
+  if (primaryLabel && activeApparatusType === "gassyringe") {
+    primaryLabel.textContent = isGasSyringeToolActive ? "Gas Syringe Active in Lab" : "Use Gas Syringe Tool";
+  }
+  updateGasSyringeVisuals();
+}
+
+// Gas column inside the barrel: height follows the moles, colour follows
+// the gas. The plunger rides up as the syringe fills (pulled out = full).
+function updateGasSyringeVisuals() {
+  if (!gasSyringeColumnMesh) return;
+  const ratio = Math.max(0, Math.min(1, syringeGas.moles / GAS_SYRINGE_MAX_MOL));
+  const fullH = 1.42;
+  const curH = Math.max(0.001, fullH * ratio);
+  gasSyringeColumnMesh.scale.set(1, curH, 1);
+  gasSyringeColumnMesh.position.y = 0.22 + curH / 2;
+  const spec = syringeGas.specId ? getGasChamberSpecById(syringeGas.specId) : null;
+  gasSyringeColumnMesh.material.color.set(spec ? spec.innerHex : "#8b5cf6");
+  gasSyringeColumnMesh.visible = syringeGas.moles > 0;
+  if (gasSyringePlungerMesh) {
+    gasSyringePlungerMesh.position.y = 0.22 + 1.5 + 0.12 + ratio * 0.45;
+  }
+}
+
+function getMountedSyringeY(item) {
+  if (!item) return 0.25;
+  const hW = item.preset.heightMm * SCALE_FACTOR;
+  const curScale = gasSyringe3DGroup ? (gasSyringe3DGroup.scale.y || 0.62) : 0.62;
+  const tipLength = 0.22 * curScale;
+  return getVesselBaseY(item) + hW * 0.72 + tipLength;
+}
+
+// Mol graduation strip on the barrel front (ticks + "mol" labels).
+function createSyringeGraduationTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = "rgba(15,23,42,0.9)";
+  ctx.fillStyle = "rgba(15,23,42,0.9)";
+  ctx.lineWidth = 4;
+  ctx.font = "bold 30px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  // Barrel top (full, 0.010 mol) is the TOP of the strip; empty is bottom.
+  const marks = [
+    { frac: 0.06, label: "0.010" },
+    { frac: 0.50, label: "0.005" },
+    { frac: 0.78, label: "0.002" },
+    { frac: 0.90, label: "0.001" }
+  ];
+  for (const m of marks) {
+    const y = m.frac * canvas.height;
+    ctx.beginPath();
+    ctx.moveTo(8, y);
+    ctx.lineTo(52, y);
+    ctx.stroke();
+    ctx.fillText(m.label, 58, y);
+  }
+  ctx.font = "bold 26px system-ui, sans-serif";
+  ctx.fillText("mol", 8, 24);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// --- 3D GAS-TIGHT SYRINGE MODEL (v2.14.6: sealed barrel + plunger + Luer tip) ---
+// Origin at the tip base; the barrel extends UP from y = 0.22. Unlike the
+// dropper there is no open bulb and no open top — gas cannot escape.
+function initGasSyringe3DModel() {
+  gasSyringe3DGroup = new THREE.Group();
+  gasSyringe3DGroup.name = "GasTightSyringe";
+  gasSyringe3DGroup.userData.beakerId = "gassyringe";
+
+  const barrelLength = 1.5;
+  const barrelRadius = 0.085;
+  const tipLength = 0.22;
+
+  // 1. Sealed glass barrel (closed top cap — no open bulb).
+  const { glassMat } = createBorosilicateGlassMaterials(barrelRadius * 1.4);
+  const barrelGeo = new THREE.CylinderGeometry(barrelRadius, barrelRadius, barrelLength, 48, 1, true);
+  const barrelMesh = new THREE.Mesh(barrelGeo, glassMat);
+  barrelMesh.position.y = tipLength + barrelLength / 2;
+  barrelMesh.castShadow = true;
+  barrelMesh.userData.beakerId = "gassyringe";
+  gasSyringe3DGroup.add(barrelMesh);
+  const topCap = new THREE.Mesh(new THREE.CircleGeometry(barrelRadius, 48), glassMat);
+  topCap.rotation.x = -Math.PI / 2;
+  topCap.position.y = tipLength + barrelLength;
+  topCap.userData.beakerId = "gassyringe";
+  gasSyringe3DGroup.add(topCap);
+
+  // 2. Gas column inside the barrel (grows with moles, coloured by the gas).
+  const columnGeo = new THREE.CylinderGeometry(barrelRadius * 0.78, barrelRadius * 0.78, 1, 32);
+  const columnMat = new THREE.MeshBasicMaterial({ color: 0x8b5cf6, transparent: true, opacity: 0.85 });
+  gasSyringeColumnMesh = new THREE.Mesh(columnGeo, columnMat);
+  gasSyringeColumnMesh.visible = false;
+  gasSyringeColumnMesh.userData.beakerId = "gassyringe";
+  gasSyringe3DGroup.add(gasSyringeColumnMesh);
+
+  // 3. Plunger: steel rod + thumb pad, rides up as the syringe fills.
+  const plungerMat = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, metalness: 0.9, roughness: 0.22 });
+  gasSyringePlungerMesh = new THREE.Group();
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.7, 20), plungerMat);
+  rod.userData.beakerId = "gassyringe";
+  gasSyringePlungerMesh.add(rod);
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.03, 24), plungerMat);
+  pad.position.y = 0.36;
+  pad.userData.beakerId = "gassyringe";
+  gasSyringePlungerMesh.add(pad);
+  gasSyringePlungerMesh.position.y = tipLength + barrelLength + 0.12;
+  gasSyringe3DGroup.add(gasSyringePlungerMesh);
+
+  // 4. Luer tip (small cone pointing down) + collar.
+  const tipGeo = new THREE.ConeGeometry(0.032, tipLength, 24);
+  tipGeo.rotateX(Math.PI); // point down
+  const tipMesh = new THREE.Mesh(tipGeo, glassMat);
+  tipMesh.position.y = tipLength / 2;
+  tipMesh.castShadow = true;
+  tipMesh.userData.beakerId = "gassyringe";
+  gasSyringe3DGroup.add(tipMesh);
+  const collarMesh = new THREE.Mesh(new THREE.CylinderGeometry(barrelRadius * 1.25, barrelRadius * 1.2, 0.08, 48), plungerMat);
+  collarMesh.position.y = tipLength + 0.02;
+  collarMesh.userData.beakerId = "gassyringe";
+  gasSyringe3DGroup.add(collarMesh);
+
+  // 5. Mol graduation strip on the barrel front.
+  const gradTex = createSyringeGraduationTexture();
+  if (gradTex) {
+    const gradMat = new THREE.MeshBasicMaterial({ map: gradTex, transparent: true, depthWrite: false });
+    const gradMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.85), gradMat);
+    gradMesh.position.set(0, tipLength + barrelLength * 0.5, barrelRadius + 0.004);
+    gradMesh.userData.beakerId = "gassyringe";
+    gasSyringe3DGroup.add(gradMesh);
+  }
+
+  // 6. Highlight ring (shown when the syringe is the selected tool).
+  const ringMat = new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1, 1.14, 64), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.scale.set(0.42, 0.42, 1);
+  ring.position.y = 0.02;
+  ring.visible = false;
+  ring.renderOrder = 1;
+  ring.userData.isHighlightRing = true;
+  gasSyringe3DGroup.add(ring);
+
+  gasSyringe3DGroup.scale.setScalar(0.62);
+  gasSyringe3DGroup.visible = false;
+  scene.add(gasSyringe3DGroup);
+}
+
+// Draw exact moles from a chamber. v1 mixture rule: the syringe carries ONE
+// species — the dominant one. A second, different gas into a non-empty
+// syringe is REFUSED ("vent it first").
+function aspirateGasFromChamber(item, requestedMoles = null) {
+  if (!item || !item.gasState || item.type === "burner") return false;
+  const comps = ensureGasComponents(item.gasState, item.preset.capacityMl);
+  if (comps.length === 0) {
+    showToast(`${getApparatusDisplayName(item)} (${item.id}) is empty — no gas to draw`);
+    return false;
+  }
+  const spaceLeft = GAS_SYRINGE_MAX_MOL - syringeGas.moles;
+  if (spaceLeft <= 0.00001) {
+    showToast(`Syringe full (${formatMoles(GAS_SYRINGE_MAX_MOL)}) — right-click a chamber to Inject`);
+    return false;
+  }
+  const dominant = comps.reduce((a, b) => ((Number(b.moles) || 0) > (Number(a.moles) || 0) ? b : a), comps[0]);
+  if (syringeGas.moles > 0 && syringeGas.specId && syringeGas.specId !== dominant.specId) {
+    const heldSpec = getGasChamberSpecById(syringeGas.specId);
+    showToast(`Syringe holds ${heldSpec.symbol} — vent it first.`);
+    return false;
+  }
+  const targetAmount = requestedMoles != null
+    ? requestedMoles
+    : getActiveSyringeAmount(dominant.moles, true);
+  const drawAmount = Math.min(targetAmount, dominant.moles, spaceLeft);
+  if (!(drawAmount > 0.00001)) return false;
+  const taken = removeGasFromChamber(item, dominant.specId, drawAmount);
+  if (taken <= 0) return false;
+  const sourceTemp = item.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+  if (syringeGas.moles <= 0) {
+    syringeGas.specId = dominant.specId;
+    syringeGas.tempC = sourceTemp;
+  } else {
+    // Same gas only (see the refuse above): mole-weighted temperature.
+    syringeGas.tempC = (syringeGas.tempC * syringeGas.moles + sourceTemp * taken) / (syringeGas.moles + taken);
+  }
+  syringeGas.moles = Math.min(GAS_SYRINGE_MAX_MOL, syringeGas.moles + taken);
+  updateGasSyringeVisuals();
+  updateUI();
+  const spec = getGasChamberSpecById(dominant.specId);
+  if (taken < targetAmount && selectedSyringeDoseMol !== "all") {
+    showToast(`Drew ${formatMoles(taken)} ${spec.symbol} from ${item.id} (only ${formatMoles(taken)} available)`);
+  } else {
+    showToast(`Drew ${formatMoles(taken)} ${spec.symbol} from ${getApparatusDisplayName(item)} (${item.id})`);
+  }
+  return true;
+}
+
+// Inject exact moles into a chamber. The reaction check inside
+// addGasToChamber runs at the chamber's CURRENT temperature (before the
+// blend below), so H₂ into a ≥ 550 °C O₂ chamber fires on inject — the
+// mole-weighted blend afterwards only moves the badge temperature.
+function injectGasIntoChamber(item, requestedMoles = null) {
+  if (!item || !item.gasState || item.type === "burner") return false;
+  if (syringeGas.moles <= 0) {
+    showToast("Syringe is empty — left-click a chamber to Draw");
+    return false;
+  }
+  const targetAmount = requestedMoles != null
+    ? requestedMoles
+    : getActiveSyringeAmount(syringeGas.moles, false);
+  const injectAmount = Math.min(targetAmount, syringeGas.moles);
+  if (!(injectAmount > 0.00001)) return false;
+  const oldMoles = (item.gasState.components || []).reduce((s, c) => s + (Number(c.moles) || 0), 0);
+  const oldTemp = item.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+  const spec = getGasChamberSpecById(syringeGas.specId);
+  if (!addGasToChamber(item, syringeGas.specId, injectAmount, { warnOnPressure: true })) return false;
+  if (oldMoles <= 0.00001) {
+    item.gasState.temperatureC = syringeGas.tempC;
+  } else {
+    item.gasState.temperatureC = (oldTemp * oldMoles + syringeGas.tempC * injectAmount) / (oldMoles + injectAmount);
+  }
+  syringeGas.moles = Math.max(0, syringeGas.moles - injectAmount);
+  if (syringeGas.moles <= 0.00001) {
+    syringeGas.specId = null;
+    syringeGas.tempC = BURNER_THERMAL_MODEL.ambientC;
+  }
+  // Short glow pulse in the target chamber — gas is invisible in transit,
+  // so the flash is the visible "it arrived" cue (same timer as reactions).
+  item.gasState.reactionFlashUntil = performance.now() / 1000 + 0.6;
+  updateGasSyringeVisuals();
+  updateUI();
+  showToast(`Injected ${formatMoles(injectAmount)} ${spec.symbol} → ${getApparatusDisplayName(item)} (${item.id})`);
+  return true;
+}
+
+// Direct Draw & Inject Action Handlers (targets gas chambers only)
+function executeDirectDraw() {
+  const chambers = getAllActiveApparatus().filter(it => !it.deleted && it.gasState);
+  if (!chambers.length) {
+    showToast("Add a Gas Chamber to the bench first");
+    return;
+  }
+  const hovered = gasSyringeTargetApparatus?.gasState && !gasSyringeTargetApparatus.deleted ? gasSyringeTargetApparatus : null;
+  const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.gasState)
+    ? activeApparatusMap.get(selectedApparatusId)
+    : null;
+  const target = hovered || selected || chambers.find(v => (v.gasState.components?.length ?? 0) > 0) || chambers[0];
+
+  if (!isGasSyringeToolActive) toggleGasSyringeTool(true);
+  if (aspirateGasFromChamber(target)) {
+    lastSyringeDrawFromId = target.id;
+  }
+}
+
+function executeDirectInject() {
+  const chambers = getAllActiveApparatus().filter(it => !it.deleted && it.gasState);
+  if (!chambers.length) {
+    showToast("Add a destination Gas Chamber first");
+    return;
+  }
+  const hovered = gasSyringeTargetApparatus?.gasState && !gasSyringeTargetApparatus.deleted ? gasSyringeTargetApparatus : null;
+  const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.gasState)
+    ? activeApparatusMap.get(selectedApparatusId)
+    : null;
+  let target = hovered;
+  if (!target) {
+    if (selected && (selected.id !== lastSyringeDrawFromId || chambers.length === 1)) {
+      target = selected;
+    } else {
+      target = chambers.find(v => v.id !== lastSyringeDrawFromId) || selected || chambers[0];
+    }
+  }
+
+  if (!isGasSyringeToolActive) toggleGasSyringeTool(true);
+  injectGasIntoChamber(target);
+  if (syringeGas.moles <= 0) {
+    lastSyringeDrawFromId = null;
+  }
+}
+
+function ventGasSyringe() {
+  if (syringeGas.moles <= 0) { showToast("Syringe is already empty", 2000); return; }
+  syringeGas = { specId: null, moles: 0, tempC: BURNER_THERMAL_MODEL.ambientC };
+  lastSyringeDrawFromId = null;
+  updateGasSyringeVisuals();
+  updateUI();
+  showToast("💨 Syringe vented — empty", 2500);
+}
+
 // Animate a falling liquid droplet into container
 function spawnDroplet(fromPos, toY, colorHex, onHit) {
   const isMicroDrop = selectedTransferDoseMl !== "all" && Number(selectedTransferDoseMl) <= 0.1;
@@ -6823,6 +7816,11 @@ function generateNextId(type) {
     scaleSeq++;
     return id;
   }
+  if (type === "gascylinder") {
+    const id = `CYL${String(cylinderSeq).padStart(3, "0")}`;
+    cylinderSeq++;
+    return id;
+  }
   const id = `B${String(beakerSeq).padStart(3, "0")}`;
   beakerSeq++;
   return id;
@@ -6904,7 +7902,8 @@ function startDockDrag(evt, type = activeApparatusType, capacity = $("#capacity-
   if (evt.button !== 0) return;
   const isDropper = type === "dropper";
   const isThermometer = type === "thermometer";
-  const preset = (isDropper || isThermometer) ? null : getPreset(type, capacity);
+  const isGasSyringe = type === "gassyringe";
+  const preset = (isDropper || isThermometer || isGasSyringe) ? null : getPreset(type, capacity);
   const rEff = preset ? getApparatusWorldRadius(preset) : 0.42;
 
   dockDragSession = {
@@ -6914,7 +7913,8 @@ function startDockDrag(evt, type = activeApparatusType, capacity = $("#capacity-
     type,
     capacity,
     preset,
-    rEff
+    rEff,
+    gasSpecId: type === "gascylinder" ? activeCylinderGasId : null
   };
 }
 
@@ -6944,13 +7944,17 @@ function handleDockDragMove(evt) {
           ? "Dropper Tool"
           : (dockDragSession.type === "thermometer"
             ? "Lab Thermometer"
-            : (dockDragSession.type === "burner"
-              ? `${dockDragSession.capacity} W Electric Burner`
-              : (dockDragSession.type === "scale"
-                ? `${dockDragSession.capacity >= 1000 ? (dockDragSession.capacity / 1000) + " kg" : dockDragSession.capacity + " g"} Digital Balance`
-                : (dockDragSession.type === "gaschamber"
-                  ? `${dockDragSession.capacity} mL Gas Chamber`
-                  : `${dockDragSession.capacity} mL ${dockDragSession.type === "flask" ? "Flask" : (dockDragSession.type === "roundflask" ? "Round Flask" : (dockDragSession.type === "testtube" ? "Test Tube" : "Beaker"))}`))));
+            : (dockDragSession.type === "gassyringe"
+              ? "Gas Syringe Tool"
+              : (dockDragSession.type === "gascylinder"
+                ? `${(getGasChamberSpecById(dockDragSession.gasSpecId || activeCylinderGasId)?.symbol) || "Gas"} Cylinder · ${dockDragSession.capacity >= 1000 ? (dockDragSession.capacity / 1000) + " L" : dockDragSession.capacity + " mL"}`
+                : (dockDragSession.type === "burner"
+                  ? `${dockDragSession.capacity} W Electric Burner`
+                  : (dockDragSession.type === "scale"
+                    ? `${dockDragSession.capacity >= 1000 ? (dockDragSession.capacity / 1000) + " kg" : dockDragSession.capacity + " g"} Digital Balance`
+                    : (dockDragSession.type === "gaschamber"
+                      ? `${dockDragSession.capacity} mL Gas Chamber`
+                      : `${dockDragSession.capacity} mL ${dockDragSession.type === "flask" ? "Flask" : (dockDragSession.type === "roundflask" ? "Round Flask" : (dockDragSession.type === "testtube" ? "Test Tube" : "Beaker"))}`))))));
       }
     }
   }
@@ -7077,6 +8081,30 @@ function handleDockDragEnd(evt) {
             }
             showToast("Dropper placed on lab bench (Left-click to pick up)");
           }
+        } else if (dockDragSession.type === "gassyringe") {
+          toggleGasSyringeTool(true);
+          const hitApp = findApparatusUnderPointer(evt);
+          if (hitApp) {
+            isGasSyringeHeld = false;
+            gasSyringeMountedContainerId = hitApp.record.id;
+            gasSyringeTargetApparatus = hitApp.record;
+            if (gasSyringe3DGroup) {
+              gasSyringe3DGroup.position.set(hitApp.record.position.x, getMountedSyringeY(hitApp.record), hitApp.record.position.z);
+              gasSyringe3DGroup.rotation.z = 0.08;
+              gasSyringe3DGroup.visible = true;
+            }
+            showToast(`Gas Syringe placed in ${getApparatusDisplayName(hitApp.record)} (Left-click to pick up)`);
+          } else {
+            isGasSyringeHeld = false;
+            gasSyringeMountedContainerId = null;
+            if (gasSyringe3DGroup) {
+              gasSyringe3DGroup.position.set(hitPt.x, 0.06, hitPt.z);
+              gasSyringe3DGroup.rotation.z = 0.25;
+              gasSyringeBenchPos.copy(gasSyringe3DGroup.position);
+              gasSyringe3DGroup.visible = true;
+            }
+            showToast("Gas Syringe placed on lab bench (Left-click to pick up)");
+          }
         } else if (dockDragSession.type === "thermometer") {
           toggleThermometerTool(true);
           const hitApp = findApparatusUnderPointer(evt);
@@ -7110,7 +8138,8 @@ function handleDockDragEnd(evt) {
         } else {
           addApparatus(dockDragSession.type, dockDragSession.capacity, {
             position: { x: hitPt.x, z: hitPt.z },
-            frame: false
+            frame: false,
+            gasSpecId: dockDragSession.gasSpecId || undefined
           });
         }
       }
@@ -7148,7 +8177,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   const initialLiquidMl = options.liquidMl ?? 0;
   const initialColor = options.liquidColor ?? (type === "flask" ? CHEMICAL_PINK : (type === "roundflask" ? 0xa855f7 : (type === "testtube" ? 0x06b6d4 : CHEMICAL_BLUE)));
 
-  const group = create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl, initialColor);
+  const group = create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl, initialColor, options.gasSpecId || (preset.type === "gascylinder" ? activeCylinderGasId : null));
   const crownY = snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? 0;
   group.position.set(targetPos.x, crownY, targetPos.z);
   group.userData.beakerId = id;
@@ -7191,7 +8220,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           panOffsetZ: group.userData?.scaleRefs?.panOffsetZ ?? -0.22
         }
       : null,
-    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "gaschamber")
+    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "gaschamber" || preset.type === "gascylinder")
       ? null
       : {
           volumeMl: initialLiquidMl,
@@ -7200,6 +8229,17 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           meshGroup: null,
           material: null
         },
+    cylinderState: preset.type === "gascylinder"
+      ? {
+          // v2.14.6 — FINITE reservoir at real cylinder pressure (150 bar):
+          // moles = sizeL × 150 / 24.16. 5 L → 31.0 mol, 10 L → 62.1 mol.
+          // No refill UI in v1: replace = delete + re-add, like any apparatus.
+          specId: options.gasSpecId || activeCylinderGasId || "gas:nitrogen",
+          sizeL: (preset.capacityMl || 5000) / 1000,
+          pressureBar: 150,
+          molesRemaining: ((preset.capacityMl || 5000) / 1000) * 150 / 24.16
+        }
+      : null,
     gasState: preset.type === "gaschamber"
       ? {
           // v2.14.5 — a chamber is born EMPTY: no nitrogen, no moles, no
@@ -7228,6 +8268,10 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   } else if (preset.type === "gaschamber") {
     syncGasChamberVisuals(record, performance.now() / 1000);
     syncVesselThermalBadge(record, true);
+  } else if (preset.type === "gascylinder") {
+    // v2.14.6 — thermally inert: no liquid, no gasState, no thermal badge.
+    // The thermal loop skips it and it can never mount on a burner/balance.
+    syncGasSupplyUI();
   } else {
     updateApparatusLiquid(record);
     syncVesselThermalBadge(record, true);
@@ -7266,6 +8310,13 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
         if (selId === "thermometer") ring.material.color.setHex(0xf43f5e);
       }
     }
+    if (gasSyringe3DGroup) {
+      const ring = gasSyringe3DGroup.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = selId === "gassyringe";
+        if (selId === "gassyringe") ring.material.color.setHex(COLOR_MINT);
+      }
+    }
   };
 
   if (id === "thermometer") {
@@ -7286,6 +8337,17 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
       if (ring) ring.visible = false;
     }
     syncToolRings("dropper");
+    if (render) updateUI();
+    return;
+  }
+
+  if (id === "gassyringe") {
+    selectedApparatusId = "gassyringe";
+    for (const item of activeApparatusMap.values()) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) ring.visible = false;
+    }
+    syncToolRings("gassyringe");
     if (render) updateUI();
     return;
   }
@@ -7313,6 +8375,16 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
   if (selectedItem && selectedItem.type) {
     setApparatusType(selectedItem.type, false);
   }
+  // v2.14.6 — clicking a cylinder in the scene also selects ITS gas for the
+  // Gas Supply page (the four cards share one type, the gas is the identity).
+  if (selectedItem?.type === "gascylinder" && selectedItem.cylinderState?.specId) {
+    activeCylinderGasId = selectedItem.cylinderState.specId;
+    activeCylinderSizeMl = selectedItem.preset.capacityMl;
+    syncGasSupplyUI();
+    // The details card was drawn by setApparatusType above, before the gas
+    // sync — redraw it so it names THIS cylinder's gas, not the previous one.
+    updateDetailsCard(selectedItem.preset, !$("#capacity-details")?.hidden);
+  }
 
   if (selectedApparatusId && focus) {
     focusCameraOnApparatus(selectedItem);
@@ -7334,7 +8406,7 @@ function cancelCameraAnimation() {
 function syncOrbitInteractionLock() {
   if (!controls) return;
   controls.enabled = true;
-  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld;
+  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld;
   controls.enableRotate = !isPointerLocked;
   controls.enablePan = !isPointerLocked;
   // Always allow mouse-wheel zoom unless actively mid-drag on a 3D apparatus
@@ -7475,6 +8547,20 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
   if (pipetteTargetApparatus?.id === id) {
     pipetteTargetApparatus = null;
   }
+  // v2.14.6 — syringe parked in this vessel returns to the hand; a hose
+  // link to this chamber breaks (covers delete AND shatter: shatterVessel
+  // funnels through removeToRecycleBin).
+  if (gasSyringeMountedContainerId === id) {
+    gasSyringeMountedContainerId = null;
+    isGasSyringeHeld = true;
+    syncOrbitInteractionLock();
+  }
+  if (gasSyringeTargetApparatus?.id === id) {
+    gasSyringeTargetApparatus = null;
+  }
+  if (gasLink && (gasLink.aId === id || gasLink.bId === id)) {
+    breakGasLink("Hose disconnected — a chamber was removed.");
+  }
 
   scene.remove(item.group);
   item.deleted = true;
@@ -7528,6 +8614,17 @@ function returnApparatusToStorage(id) {
   }
   if (pipetteTargetApparatus?.id === id) {
     pipetteTargetApparatus = null;
+  }
+  // v2.14.6 — same syringe/hose cleanup as removeToRecycleBin.
+  if (gasSyringeMountedContainerId === id) {
+    gasSyringeMountedContainerId = null;
+    isGasSyringeHeld = true;
+  }
+  if (gasSyringeTargetApparatus?.id === id) {
+    gasSyringeTargetApparatus = null;
+  }
+  if (gasLink && (gasLink.aId === id || gasLink.bId === id)) {
+    breakGasLink("Hose disconnected — a chamber was removed.");
   }
 
   scene.remove(item.group);
@@ -7650,6 +8747,8 @@ function togglePipetteTool(forceState) {
 
   if (isPipetteToolActive) {
     if (isPlacementActive) togglePlacementMode(false);
+    // v2.14.6 — one tool in hand: activating the dropper parks the syringe.
+    if (isGasSyringeToolActive) toggleGasSyringeTool(false);
     if (!previousActive && !pipetteMountedContainerId) {
       isPipetteHeld = true;
     }
@@ -8095,6 +9194,8 @@ function toggleThermometerTool(forceState) {
 
   if (isThermometerToolActive) {
     if (isPlacementActive) togglePlacementMode(false);
+    // v2.14.6 — one tool in hand: activating the thermometer parks the syringe.
+    if (isGasSyringeToolActive) toggleGasSyringeTool(false);
     if (!previousActive && !thermometerMountedContainerId) {
       isThermometerHeld = true;
     }
@@ -8744,6 +9845,50 @@ function updateDetailsCard(preset, show = true) {
     return;
   }
 
+  if (preset.type === "gassyringe") {
+    const doseStr = selectedSyringeDoseMol === "all" ? "All" : formatMoles(selectedSyringeDoseMol);
+    $("#details-title").textContent = "250 mL Gas Syringe";
+    $("#details-capacity").textContent = `${formatMoles(GAS_SYRINGE_MAX_MOL)} Max Barrel`;
+    $("#details-diameter-label").textContent = "Draw / Inject Dose";
+    $("#details-diameter").textContent = doseStr;
+    $("#details-height").textContent = "Gas-tight sealed barrel";
+    $("#details-graduation").textContent = "±0.0001 mol";
+    $("#details-standard").textContent = "Hamilton-style · Luer tip";
+    $("#details-tag").textContent = "GAS";
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapG = $("#details-thermal-wrap");
+    if (thermalWrapG) thermalWrapG.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
+  if (preset.type === "gascylinder") {
+    // v2.14.6 — steel, not glass: NO thermal-limit line (the generic glass
+    // path below would show a burst point that does not exist for steel).
+    const spec = getGasChamberSpecById(activeCylinderGasId);
+    $("#details-title").textContent = `${spec.symbol} Gas Cylinder`;
+    $("#details-capacity").textContent = `${preset.label} · 150 bar`;
+    $("#details-diameter-label").textContent = "Outer Ø";
+    $("#details-diameter").textContent = `≈ ${preset.diameterMm} mm`;
+    $("#details-height").textContent = `≈ ${preset.heightMm} mm`;
+    $("#details-graduation").textContent = "Steel body · 150 bar";
+    $("#details-standard").textContent = preset.standard || "ISO 9809";
+    $("#details-tag").textContent = "GAS SUPPLY";
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapC = $("#details-thermal-wrap");
+    if (thermalWrapC) thermalWrapC.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
   if (preset.type === "labspec") {
     $("#details-title").textContent = preset.label || "Lab Standards Reference";
     $("#details-capacity").textContent = "0.5 mL – 15 L Apparatus";
@@ -8834,9 +9979,10 @@ function navigateToDockPage(page) {
   const measPage = $("#dock-page-measuring");
   const thermPage = $("#dock-page-thermometer");
   const heatingPage = $("#dock-page-heating");
+  const gasSupplyPage = $("#dock-page-gassupply");
   const title = $("#panel-main-title");
 
-  [catPage, measPage, thermPage, heatingPage].forEach(p => {
+  [catPage, measPage, thermPage, heatingPage, gasSupplyPage].forEach(p => {
     p?.classList.remove("is-active");
     if (p) p.hidden = true;
   });
@@ -8845,6 +9991,11 @@ function navigateToDockPage(page) {
     thermPage?.classList.add("is-active");
     if (thermPage) thermPage.hidden = false;
     if (title) title.textContent = "Thermometer";
+  } else if (page === "gassupply") {
+    gasSupplyPage?.classList.add("is-active");
+    if (gasSupplyPage) gasSupplyPage.hidden = false;
+    if (title) title.textContent = "Gas Supply";
+    syncGasSupplyUI();
   } else if (page === "measuring") {
     measPage?.classList.add("is-active");
     if (measPage) measPage.hidden = false;
@@ -8877,6 +10028,11 @@ function updateApparatusActionDock(type) {
   const dropperExactDock = $("#dropper-exact-dock");
   if (dropperExactDock) {
     dropperExactDock.hidden = (type !== "dropper");
+  }
+
+  const gasSyringeExactDock = $("#gassyringe-exact-dock");
+  if (gasSyringeExactDock) {
+    gasSyringeExactDock.hidden = (type !== "gassyringe");
   }
 
   const gasChamberDock = $("#gaschamber-control-dock");
@@ -9049,6 +10205,33 @@ function updateApparatusActionDock(type) {
       }
       selectElem.value = curStr;
     }
+  } else if (type === "gassyringe") {
+    if (tagElem) tagElem.textContent = "GAS SYRINGE";
+    if (subElem) subElem.textContent = "250 mL Gas Sampling Syringe · Exact mol";
+    if (labelElem) labelElem.textContent = "Exact Draw / Inject Dose:";
+    if (primaryLabel) primaryLabel.textContent = isGasSyringeToolActive ? "Gas Syringe Active in Lab" : "Use Gas Syringe Tool";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="0.001">0.001 mol (Fine)</option>
+        <option value="0.002">0.002 mol</option>
+        <option value="0.005" selected>0.005 mol (Standard)</option>
+        <option value="0.01">0.010 mol (Full)</option>
+        <option value="all">All Gas</option>
+      `;
+      selectElem.value = String(selectedSyringeDoseMol);
+    }
+  } else if (type === "gascylinder") {
+    if (tagElem) tagElem.textContent = "GAS CYLINDER SELECTED";
+    if (subElem) subElem.textContent = "ISO 9809 · 150 bar · One gas per cylinder";
+    if (labelElem) labelElem.textContent = "Cylinder Size:";
+    if (primaryLabel) primaryLabel.textContent = "Add Gas Cylinder to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="5000">5 L · 150 bar (31.0 mol)</option>
+        <option value="10000" selected>10 L · 150 bar (62.1 mol)</option>
+      `;
+      selectElem.value = String(activeCylinderSizeMl);
+    }
   } else if (type === "thermometer") {
     if (tagElem) tagElem.textContent = "SMART MODULAR THERMOMETER HUB";
     if (subElem) subElem.textContent = "ITS-90 Traceable · 118 Elements Multi-Range";
@@ -9097,6 +10280,7 @@ function setApparatusType(type, resetCapacity = true) {
   activeApparatusType = type;
   const isDropper = type === "dropper";
   const isThermometer = type === "thermometer";
+  const isGasSyringe = type === "gassyringe";
   const isLabSpec = type === "labspec";
   const isBurner = type === "burner";
 
@@ -9108,6 +10292,7 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-testtube")?.classList.toggle("is-active", type === "testtube");
   $("#card-dropper")?.classList.toggle("is-active", type === "dropper");
   $("#card-thermometer")?.classList.toggle("is-active", type === "thermometer");
+  $("#card-gassyringe")?.classList.toggle("is-active", type === "gassyringe");
   $("#card-labspec")?.classList.toggle("is-active", type === "labspec");
 
   updateApparatusActionDock(type);
@@ -9118,10 +10303,14 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isDropper) {
     if (!isPipetteToolActive) togglePipetteTool(true);
     selectApparatus("dropper", { focus: false, render: false });
+  } else if (isGasSyringe) {
+    if (!isGasSyringeToolActive) toggleGasSyringeTool(true);
+    selectApparatus("gassyringe", { focus: false, render: false });
+    updateDetailsCard({ type: "gassyringe" }, !$("#capacity-details")?.hidden);
   } else if (isLabSpec) {
     // lab spec standard card
   } else {
-    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer") selectApparatus(null);
+    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe") selectApparatus(null);
 
     const activeCap = type === "flask"
       ? ($("#flask-capacity-select")?.value || 250)
@@ -9131,7 +10320,9 @@ function setApparatusType(type, resetCapacity = true) {
           ? ($("#gaschamber-capacity-select")?.value || 250)
           : (type === "testtube"
             ? ($("#testtube-capacity-select")?.value || 25)
-            : (isBurner ? 1200 : ($("#beaker-capacity-select")?.value || 250)))));
+            : (type === "gascylinder"
+              ? activeCylinderSizeMl
+              : (isBurner ? 1200 : ($("#beaker-capacity-select")?.value || 250))))));
 
     const capSelect = $("#capacity-select");
     if (capSelect) capSelect.value = String(activeCap);
@@ -9168,6 +10359,15 @@ function getApparatusSVGIcon(type) {
       <path d="M4 20l-1 1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
     </svg>`;
   }
+  if (type === "gassyringe") {
+    // v2.14.6 — sealed barrel + plunger + Luer tip (no bulb: gas-tight).
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M12 2.5v3M10 5.5h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      <rect x="9" y="5.5" width="6" height="13" rx="2" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M9 9.5h6M9 13h6M9 16.5h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+      <path d="M12 18.5v4.5M10.5 23h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>`;
+  }
   if (type === "flask") {
     return `<svg viewBox="0 0 24 28" aria-hidden="true">
       <path d="M9 3h6M10 3v6l-5.5 12c-.7 1.6.4 3.5 2.2 3.5h12.6c1.8 0 2.9-1.9 2.2-3.5L14 9V3"/>
@@ -9187,6 +10387,17 @@ function getApparatusSVGIcon(type) {
       <circle cx="10.2" cy="10.5" r="0.9" fill="currentColor"/>
       <circle cx="13.8" cy="15.5" r="0.9" fill="currentColor"/>
       <circle cx="11.5" cy="20.2" r="0.9" fill="currentColor"/>
+    </svg>`;
+  }
+  if (type === "gascylinder") {
+    // v2.14.6 — tall tank: valve wheel on top, body, base ring.
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M10 2.5h4M12 2.5V5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      <rect x="9.5" y="5" width="5" height="2.4" rx="0.8" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M8 7.4h8l0.9 1.6a1.6 1.6 0 0 1-1.4 2.4h-7a1.6 1.6 0 0 1-1.4-2.4l0.9-1.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <rect x="7" y="11.4" width="10" height="12" rx="2.4" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M7 15.5h10M7 19.5h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+      <path d="M6 25.5h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
     </svg>`;
   }
   if (type === "testtube") {
@@ -9264,6 +10475,7 @@ function updateUI() {
   syncBurnerControlRoomUI();
   syncGasChamberControlRoomUI();
   syncScaleControlRoomUI();
+  syncGasSupplyUI(); // v2.14.6 — cylinder remaining + hose status
   for (const it of activeApparatusMap.values()) {
     if (it.type === "scale" && !it.deleted) syncScale3DVisuals(it);
   }
@@ -9274,6 +10486,9 @@ function togglePlacementMode(forceState) {
 
   if (isPlacementActive && isPipetteToolActive) {
     togglePipetteTool(false);
+  }
+  if (isPlacementActive && isGasSyringeToolActive) {
+    toggleGasSyringeTool(false);
   }
   if (isPlacementActive && isThermometerHeld) {
     toggleThermometerTool(false);
@@ -9313,6 +10528,7 @@ function togglePlacementMode(forceState) {
 }
 
 function getActiveCapacityForType(type) {
+  if (type === "gascylinder") return activeCylinderSizeMl; // 5 L / 10 L, from the Gas Supply size buttons
   if (type === "burner") return 1200;
   if (type === "flask") return Number($("#flask-capacity-select")?.value || $("#capacity-select")?.value || 250);
   if (type === "roundflask") return Number($("#roundflask-capacity-select")?.value || $("#capacity-select")?.value || 250);
@@ -9541,6 +10757,13 @@ function onPointerDown(evt) {
     evt.preventDefault();
     evt.stopImmediatePropagation();
 
+    // v2.14.6 — right-click cancels hose arming before any tool action.
+    if (isHoseArming) {
+      disarmDiffusionHose();
+      showToast("Hose arming cancelled.");
+      return;
+    }
+
     // 1. Thermometer Right-Click: Drop/Place on Bench or Mount inside Container
     if (isThermometerToolActive && isThermometerHeld) {
       const hit = findApparatusUnderPointer(evt);
@@ -9648,11 +10871,64 @@ function onPointerDown(evt) {
       }
     }
 
+    // 3. Gas Syringe Right-Click: Shift = park in chamber, else Inject / place on bench
+    if (isGasSyringeToolActive && isGasSyringeHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit) {
+        const targetItem = hit.record;
+        if (evt.shiftKey) {
+          // Park inside the chamber on Shift + Right-Click
+          isGasSyringeHeld = false;
+          gasSyringeMountedContainerId = targetItem.id;
+          gasSyringeTargetApparatus = targetItem;
+          if (gasSyringe3DGroup) {
+            gasSyringe3DGroup.position.set(targetItem.position.x, getMountedSyringeY(targetItem), targetItem.position.z);
+            gasSyringe3DGroup.rotation.z = 0.08;
+            gasSyringe3DGroup.visible = true;
+          }
+          showToast(`Gas Syringe placed in ${getApparatusDisplayName(targetItem)} (Left-click to pick up)`);
+          syncOrbitInteractionLock();
+        } else {
+          // Standard Right-click = Inject exact moles (v2.12 dropper mapping)
+          injectGasIntoChamber(targetItem);
+        }
+        return;
+      } else {
+        // Place on bench ground plane
+        const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const hitPt = raycastPlaneIntersection(evt, floorPlane);
+        if (hitPt) {
+          isGasSyringeHeld = false;
+          gasSyringeMountedContainerId = null;
+          gasSyringeTargetApparatus = null;
+          if (gasSyringe3DGroup) {
+            gasSyringe3DGroup.position.set(hitPt.x, 0.06, hitPt.z);
+            gasSyringe3DGroup.rotation.z = 0.25;
+            gasSyringeBenchPos.copy(gasSyringe3DGroup.position);
+            gasSyringeBenchRotZ = 0.25;
+            gasSyringe3DGroup.visible = true;
+          }
+          showToast("Gas Syringe placed on lab bench (Left-click to pick up)");
+          syncOrbitInteractionLock();
+        }
+        return;
+      }
+    }
+
     return;
   }
 
   // --- B. LEFT-CLICK ACTIONS (evt.button === 0) ---
   if (evt.button !== 0) return;
+
+  // v2.14.6 — while the diffusion hose is armed, left clicks go to the
+  // chamber valves only (even a wrong click is consumed, so it never also
+  // selects or drags the chamber underneath).
+  updateRaycasterFromPointer(evt);
+  if (isHoseArming) {
+    const hoseHit = findApparatusUnderPointer(evt);
+    if (handleHoseValveClick(hoseHit)) return;
+  }
 
   // 1. Direct 3D Click & Drag on RESTING Thermometer (whether on bench or in beaker)
   updateRaycasterFromPointer(evt);
@@ -9717,6 +10993,40 @@ function onPointerDown(evt) {
         startY: evt.clientY,
         startItemX: pipette3DGroup.position.x,
         startItemZ: pipette3DGroup.position.z,
+        ...dragCap,
+        moved: false
+      };
+      try {
+        renderer.domElement.setPointerCapture(evt.pointerId);
+      } catch {}
+      $("#scene")?.classList.add("is-dragging");
+      return;
+    }
+  }
+
+  // 2b. Direct 3D Click & Drag on RESTING Gas Syringe (whether on bench or in a chamber)
+  if (isGasSyringeToolActive && !isGasSyringeHeld && gasSyringe3DGroup && gasSyringe3DGroup.visible) {
+    const syrHits = raycaster.intersectObject(gasSyringe3DGroup, true);
+    if (syrHits.length > 0) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isGasSyringeHeld = true;
+      gasSyringeMountedContainerId = null;
+      syncOrbitInteractionLock();
+      selectApparatus("gassyringe", { focus: false });
+      const dragCap = createDragPlaneCapture(
+        evt,
+        gasSyringe3DGroup.position.y,
+        gasSyringe3DGroup.position.x,
+        gasSyringe3DGroup.position.z
+      );
+      activeDragSession = {
+        toolType: "gassyringe",
+        pointerId: evt.pointerId,
+        startX: evt.clientX,
+        startY: evt.clientY,
+        startItemX: gasSyringe3DGroup.position.x,
+        startItemZ: gasSyringe3DGroup.position.z,
         ...dragCap,
         moved: false
       };
@@ -9805,6 +11115,43 @@ function onPointerDown(evt) {
         pipetteBenchRotZ = 0.25;
       }
       showToast("Dropper placed on lab bench");
+      syncOrbitInteractionLock();
+      return;
+    }
+    return;
+  }
+
+  // 3b. Gas Syringe in hand: Left-click = Draw exact moles from a chamber.
+  if (isGasSyringeToolActive && isGasSyringeHeld && !activeDragSession) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      if (hit.record.type !== "gaschamber" || !hit.record.gasState) {
+        showToast("Gas Syringe works with Gas Chambers only.");
+        return;
+      }
+      if (aspirateGasFromChamber(hit.record)) {
+        lastSyringeDrawFromId = hit.record.id;
+      }
+      return;
+    }
+
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPt = raycastPlaneIntersection(evt, plane);
+    if (hitPt) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isGasSyringeHeld = false;
+      gasSyringeMountedContainerId = null;
+      gasSyringeTargetApparatus = null;
+      if (gasSyringe3DGroup) {
+        gasSyringe3DGroup.position.set(hitPt.x, 0.06, hitPt.z);
+        gasSyringe3DGroup.rotation.z = 0.25;
+        gasSyringeBenchPos.copy(gasSyringe3DGroup.position);
+        gasSyringeBenchRotZ = 0.25;
+      }
+      showToast("Gas Syringe placed on lab bench");
       syncOrbitInteractionLock();
       return;
     }
@@ -10183,6 +11530,24 @@ function updatePointerInteractions(evt) {
     }
   }
 
+  // v2.14.6 — passive update for the resting gas syringe.
+  if (isGasSyringeToolActive && gasSyringe3DGroup && !isGasSyringeHeld) {
+    if (gasSyringeMountedContainerId) {
+      const targetItem = activeApparatusMap.get(gasSyringeMountedContainerId);
+      if (targetItem && !targetItem.deleted) {
+        gasSyringe3DGroup.position.set(targetItem.position.x, getMountedSyringeY(targetItem), targetItem.position.z);
+        gasSyringe3DGroup.rotation.z = 0;
+        gasSyringe3DGroup.visible = true;
+      } else {
+        gasSyringeMountedContainerId = null;
+      }
+    } else {
+      gasSyringe3DGroup.position.copy(gasSyringeBenchPos);
+      gasSyringe3DGroup.rotation.z = gasSyringeBenchRotZ;
+      gasSyringe3DGroup.visible = true;
+    }
+  }
+
   // 3. ACTIVE PIPETTE FOLLOW & HOVER DIP (When isPipetteHeld)
   if (isPipetteToolActive && pipette3DGroup && isPipetteHeld) {
     const hit = findApparatusUnderPointer(evt);
@@ -10233,6 +11598,58 @@ function updatePointerInteractions(evt) {
       }
     }
     if (activeDragSession && activeDragSession.toolType === "dropper") {
+      activeDragSession.moved = true;
+    }
+    return;
+  }
+
+  // 3b. ACTIVE GAS SYRINGE FOLLOW & HOVER DIP (When isGasSyringeHeld)
+  if (isGasSyringeToolActive && gasSyringe3DGroup && isGasSyringeHeld) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit && hit.record.type === "gaschamber") {
+      const targetItem = hit.record;
+      gasSyringeTargetApparatus = targetItem;
+      gasSyringe3DGroup.position.set(targetItem.position.x, getMountedSyringeY(targetItem), targetItem.position.z);
+      gasSyringe3DGroup.rotation.z = 0;
+      gasSyringe3DGroup.visible = true;
+      const ring = targetItem.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = true;
+        ring.material.color.setHex(syringeGas.moles > 0 ? COLOR_MINT : COLOR_HOVER);
+      }
+    } else {
+      if (gasSyringeTargetApparatus) {
+        const ring = gasSyringeTargetApparatus.group.children.find(c => c.userData.isHighlightRing);
+        if (ring) {
+          ring.visible = gasSyringeTargetApparatus.id === selectedApparatusId;
+          ring.material.color.setHex(COLOR_MINT);
+        }
+        gasSyringeTargetApparatus = null;
+      }
+      const hoverY = 0.06;
+      if (activeDragSession && activeDragSession.toolType === "gassyringe" && activeDragSession.startX !== undefined) {
+        const posXZ = resolveDragTargetXZ(
+          evt,
+          activeDragSession,
+          activeDragSession.startItemX,
+          activeDragSession.startItemZ
+        );
+        gasSyringe3DGroup.position.set(posXZ.x, hoverY, posXZ.z);
+        gasSyringe3DGroup.rotation.z = 0.05;
+        gasSyringe3DGroup.visible = true;
+      } else {
+        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -hoverY);
+        const hitPt = raycastPlaneIntersection(evt, plane);
+        if (hitPt) {
+          const targetX = Math.max(-45, Math.min(45, hitPt.x));
+          const targetZ = Math.max(-45, Math.min(45, hitPt.z));
+          gasSyringe3DGroup.position.set(targetX, hoverY, targetZ);
+          gasSyringe3DGroup.rotation.z = 0.05;
+          gasSyringe3DGroup.visible = true;
+        }
+      }
+    }
+    if (activeDragSession && activeDragSession.toolType === "gassyringe") {
       activeDragSession.moved = true;
     }
     return;
@@ -10471,6 +11888,43 @@ function onPointerUp(evt) {
         if (!isCancelOrBlur) {
           playLabImpactSound("tool_metal");
           showToast("Dropper placed on lab bench");
+        }
+      }
+    }
+    activeDragSession = null;
+    syncOrbitInteractionLock();
+    return;
+  }
+
+  // C. Gas Syringe Drag Session Finished
+  if (activeDragSession.toolType === "gassyringe") {
+    if (activeDragSession.moved) {
+      const hit = isCancelOrBlur ? null : findApparatusUnderPointer(evt);
+      if (hit && hit.record.type === "gaschamber") {
+        const target = hit.record;
+        isGasSyringeHeld = false;
+        gasSyringeMountedContainerId = target.id;
+        gasSyringeTargetApparatus = target;
+        if (gasSyringe3DGroup) {
+          gasSyringe3DGroup.position.set(target.position.x, getMountedSyringeY(target), target.position.z);
+          gasSyringe3DGroup.rotation.z = 0.08;
+        }
+        selectApparatus(target.id, { focus: false });
+        playLabImpactSound("tool_metal");
+        showToast(`Gas Syringe placed in ${getApparatusDisplayName(target)}`);
+      } else {
+        isGasSyringeHeld = false;
+        gasSyringeMountedContainerId = null;
+        gasSyringeTargetApparatus = null;
+        if (gasSyringe3DGroup) {
+          gasSyringe3DGroup.position.y = 0.06;
+          gasSyringe3DGroup.rotation.z = 0.25;
+          gasSyringeBenchPos.copy(gasSyringe3DGroup.position);
+          gasSyringeBenchRotZ = 0.25;
+        }
+        if (!isCancelOrBlur) {
+          playLabImpactSound("tool_metal");
+          showToast("Gas Syringe placed on lab bench");
         }
       }
     }
@@ -10744,10 +12198,16 @@ function bindEventListeners() {
   on($("#cat-card-heating"), "click", () => {
     navigateToDockPage("heating");
   });
+  on($("#cat-card-gassupply"), "click", () => {
+    navigateToDockPage("gassupply");
+  });
   on($("#measuring-back-btn"), "click", () => {
     navigateToDockPage("categories");
   });
   on($("#heating-back-btn"), "click", () => {
+    navigateToDockPage("categories");
+  });
+  on($("#gassupply-back-btn"), "click", () => {
     navigateToDockPage("categories");
   });
 
@@ -10986,6 +12446,61 @@ function bindEventListeners() {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
     startDockDrag(evt, "dropper", 5);
   });
+
+  // 4b. Measuring Equipment Cards: Gas Syringe (Click, DblClick, Drag, Dose)
+  on($("#card-gassyringe"), "click", () => {
+    setApparatusType("gassyringe");
+  });
+  on($("#card-gassyringe"), "dblclick", () => {
+    setApparatusType("gassyringe");
+    toggleGasSyringeTool(true);
+  });
+  on($("#card-gassyringe"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "gassyringe", 0.01);
+  });
+
+  // 4c. Gas Supply Cards: one cylinder per gas (Click = select gas, DblClick = add/focus, Drag = place)
+  const bindCylinderCard = (cardId, specId) => {
+    on($(cardId), "click", () => {
+      activeCylinderGasId = specId;
+      syncGasSupplyUI();
+      setApparatusType("gascylinder");
+    });
+    on($(cardId), "dblclick", () => {
+      activeCylinderGasId = specId;
+      syncGasSupplyUI();
+      const existing = getAllActiveApparatus().find(it => !it.deleted && it.type === "gascylinder" && it.cylinderState?.specId === specId);
+      if (existing) {
+        selectApparatus(existing.id, { focus: true });
+      } else {
+        addApparatus("gascylinder", activeCylinderSizeMl, { gasSpecId: specId });
+      }
+    });
+    on($(cardId), "pointerdown", evt => {
+      if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+      activeCylinderGasId = specId;
+      syncGasSupplyUI();
+      startDockDrag(evt, "gascylinder", activeCylinderSizeMl);
+    });
+  };
+  bindCylinderCard("#card-cylinder-h2", "gas:hydrogen");
+  bindCylinderCard("#card-cylinder-o2", "gas:oxygen");
+  bindCylinderCard("#card-cylinder-cl2", "gas:chlorine");
+  bindCylinderCard("#card-cylinder-n2", "gas:nitrogen");
+
+  // 4d. Gas Supply Controls: size, fill, diffusion hose
+  on($("#cylinder-size-select"), "change", evt => {
+    activeCylinderSizeMl = Number(evt.target.value) || 10000;
+    syncGasSupplyUI();
+    if (activeApparatusType === "gascylinder") {
+      const preset = getPreset("gascylinder", activeCylinderSizeMl);
+      updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+    }
+  });
+  on($("#cylinder-fill-btn"), "click", () => fillSelectedChamberFromActiveCylinder());
+  on($("#hose-arm-btn"), "click", () => armDiffusionHose());
+  on($("#hose-disconnect-btn"), "click", () => breakGasLink("Hose disconnected."));
 
   // 5. Measuring Equipment Cards: Smart Modular Thermometer Hub
   on($("#card-thermometer"), "click", () => {
@@ -11278,6 +12793,11 @@ function bindEventListeners() {
       addApparatus("testtube", cap);
     } else if (activeApparatusType === "dropper") {
       togglePipetteTool(!isPipetteToolActive);
+    } else if (activeApparatusType === "gassyringe") {
+      toggleGasSyringeTool(!isGasSyringeToolActive);
+    } else if (activeApparatusType === "gascylinder") {
+      const cap = $("#apparatus-capacity-select")?.value || activeCylinderSizeMl;
+      addApparatus("gascylinder", cap);
     } else if (activeApparatusType === "thermometer") {
       toggleThermometerTool(!isThermometerToolActive);
     } else if (activeApparatusType === "labspec") {
@@ -11329,6 +12849,13 @@ function bindEventListeners() {
       updateDetailsCard(preset, !$("#capacity-details")?.hidden);
     } else if (activeApparatusType === "dropper") {
       setTransferDose(val, true);
+    } else if (activeApparatusType === "gassyringe") {
+      setSyringeDose(val, true);
+    } else if (activeApparatusType === "gascylinder") {
+      activeCylinderSizeMl = Number(val) || 10000;
+      const preset = getPreset("gascylinder", activeCylinderSizeMl);
+      updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+      syncGasSupplyUI();
     } else if (activeApparatusType === "thermometer") {
       setSensorModule(val);
     }
@@ -11483,6 +13010,16 @@ function bindEventListeners() {
       setTransferDose(pill.dataset.dose, true);
     });
   });
+
+  // Gas Syringe Dose Pills (0.001 .. 0.010 mol, All) + Dock Draw / Inject / Vent
+  document.querySelectorAll(".syringe-dose-pill").forEach(pill => {
+    on(pill, "click", () => {
+      setSyringeDose(pill.dataset.dose, true);
+    });
+  });
+  on($("#dock-draw-btn"), "click", executeDirectDraw);
+  on($("#dock-inject-btn"), "click", executeDirectInject);
+  on($("#dock-vent-btn"), "click", () => ventGasSyringe());
 
   // Exact mL input applier for the Dock (#custom-dose-input)
   const applyExactDoseFromInput = inputEl => {
@@ -11987,6 +13524,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`)
   initPlacementReticle();
   initPipette3DModel();
   initThermometer3DModel();
+  initGasSyringe3DModel();
 }
 
 function initCameraAndControls(container) {
@@ -12425,26 +13963,6 @@ function renderLoop() {
         // ── Boiling-off moved to the v2.8 boil block below (outside the
         // temp-change gate — at the 100 °C pin the gate never opened, so the
         // level never fell while boiling).
-        // ── Pressure relief: a sealed chamber vents only above 4 atm, losing gas (mass).
-        // The Dalton total pressure decides; every gas vents proportionally.
-        if (isGasChamber) {
-          const mixTel = vessel.gasState?.lastMixtureTelemetry;
-          const pressAtm = mixTel?.totalPressureAtm ?? vessel.gasState?.lastTelemetry?.pressureAtm;
-          const totalMoles = mixTel?.totalMoles ?? vessel.gasState.moles ?? 0;
-          if (pressAtm != null && pressAtm > 4 && totalMoles > 0) {
-            ensureGasComponents(vessel.gasState, vessel.preset.capacityMl).forEach((c) => {
-              c.moles = Math.max(0, c.moles * (1 - simDt * 0.05));
-            });
-            syncGasComponentAliases(vessel.gasState);
-            if (!vessel.ventWarned) {
-              vessel.ventWarned = true;
-              showToast(`⚠️ ${getApparatusDisplayName(vessel)} pressure relief venting above 4 atm — gas escaping, mass falling!`, 4200);
-            }
-            anyThermalChanged = true;
-          } else if (pressAtm != null && pressAtm <= 3.5) {
-            vessel.ventWarned = false;
-          }
-        }
 
         syncVesselThermalBadge(vessel);
         if (thermometerMountedContainerId === vessel.id || thermometerTargetApparatus?.id === vessel.id) {
@@ -12518,6 +14036,31 @@ function renderLoop() {
       }
     }
 
+    // ── v2.14.6 — Pressure relief, moved OUT of the heating gate: it used
+    // to sit inside the temp-change gate inside the heating branch, so a
+    // COLD chamber pushed above 4 atm by a syringe or cylinder never
+    // vented and showed no warning until it was heated. Same threshold,
+    // same toast, same hysteresis — now it runs for every chamber every
+    // frame, so the inject/fill WARN toast promises a valve that works.
+    if (isGasChamber) {
+      const mixTel = vessel.gasState?.lastMixtureTelemetry;
+      const pressAtm = mixTel?.totalPressureAtm ?? vessel.gasState?.lastTelemetry?.pressureAtm;
+      const totalMoles = mixTel?.totalMoles ?? vessel.gasState.moles ?? 0;
+      if (pressAtm != null && pressAtm > GAS_PRESSURE_WARN_ATM && totalMoles > 0) {
+        ensureGasComponents(vessel.gasState, vessel.preset.capacityMl).forEach((c) => {
+          c.moles = Math.max(0, c.moles * (1 - simDt * 0.05));
+        });
+        syncGasComponentAliases(vessel.gasState);
+        if (!vessel.ventWarned) {
+          vessel.ventWarned = true;
+          showToast(`⚠️ ${getApparatusDisplayName(vessel)} pressure relief venting above 4 atm — gas escaping, mass falling!`, 4200);
+        }
+        anyThermalChanged = true;
+      } else if (pressAtm != null && pressAtm <= 3.5) {
+        vessel.ventWarned = false;
+      }
+    }
+
     if (isGasChamber) {
       // Gas particles drift in LAB time (v2.6): at 10× they zip, paused they freeze.
       syncGasChamberVisuals(vessel, simTimeSec);
@@ -12532,6 +14075,10 @@ function renderLoop() {
     syncGasChamberControlRoomUI();
     syncScaleControlRoomUI();
   }
+
+  // v2.14.6 — diffusion hose: tube follows dragged chambers, dots flow,
+  // chemistry steps at 5 Hz lab pace (inside updateGasLinkVisuals).
+  if (gasLink) updateGasLinkVisuals(simDt);
 
   // Real-time Thermometer Probe Thermal Exchange (Heats dynamically on active Burner, cools with environment when removed/off)
   const mountedProbeObj = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
