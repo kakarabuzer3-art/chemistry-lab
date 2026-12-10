@@ -189,7 +189,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.14.6 · 2026-12-10</span>
+              <span class="version-text">v2.14.6.1 · 2026-12-10</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -1012,6 +1012,7 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
             </div>
           </div>
+      </div>
 
         <!-- ========================================== -->
         <!-- VIEW PAGE 5: GAS SUPPLY (CYLINDERS + HOSE)  -->
@@ -1138,7 +1139,6 @@ export const legacyMarkup = `<main class="app-shell">
             <div class="dock-dropper-hint">Click a chamber's brass valve wheel, then a second one — gas flows high pressure → low until equal. A chamber can never fully empty into the other.</div>
           </div>
         </div>
-      </div>
 
         <!-- ========================================== -->
       <!-- Draggable Mouse Resizer Handle (Width expansion / resizing like VS Code & Figma) -->
