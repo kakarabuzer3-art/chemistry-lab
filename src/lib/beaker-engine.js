@@ -235,26 +235,26 @@ function gasComponentMoles(capacityMl, fillMult) {
 
 function ensureGasComponents(gs, capacityMl = 250) {
   if (!gs) return [];
-  if (!Array.isArray(gs.components) || gs.components.length === 0) {
-    gs.components = [{
-      specId: gs.specId || defaultGasChamberSettings.specId,
-      moles: gs.moles ?? gasComponentMoles(capacityMl, gs.fillMult ?? 1),
-      fillMult: gs.fillMult ?? 1
-    }];
-  }
+  // v2.14.5 — an empty chamber is a legal state: never re-invent nitrogen.
+  // A missing components array becomes [], and an emptied array stays empty.
+  if (!Array.isArray(gs.components)) gs.components = [];
   gs.components = gs.components
     .filter((c) => c && c.specId && (Number(c.moles) || 0) > 0.00001)
     .slice(0, GAS_CHAMBER_MAX_COMPONENTS);
-  if (gs.components.length === 0) {
-    gs.components = [{ specId: "gas:nitrogen", moles: gasComponentMoles(capacityMl, 1), fillMult: 1 }];
-  }
   syncGasComponentAliases(gs);
   return gs.components;
 }
 
 function syncGasComponentAliases(gs) {
   const first = Array.isArray(gs?.components) && gs.components[0];
-  if (!first) return;
+  if (!first) {
+    // v2.14.5 — no gas left: clear the stale aliases, or every display path
+    // that reads gs.specId would keep showing the old first gas (nitrogen).
+    gs.specId = null;
+    gs.moles = 0;
+    gs.fillMult = 1;
+    return;
+  }
   gs.specId = first.specId;
   gs.moles = first.moles;
   gs.fillMult = first.fillMult;
@@ -579,6 +579,8 @@ function getApparatusDisplayName(item) {
   if (item.type === "burner") return `${item.preset.label} Electric Burner`;
   if (item.type === "scale") return `${item.preset.label} Digital Balance`;
   if (item.type === "gaschamber") {
+    // v2.14.5 — an empty chamber is named honestly instead of "(—)".
+    if ((item.gasState?.components?.length ?? 0) === 0) return `${item.preset.label} Gas Chamber (Empty)`;
     const mix = getGasMixtureTelemetry(item);
     const label = mix ? mix.summary : getGasChamberSpecById(item.gasState?.specId).symbol;
     return `${item.preset.label} Gas Chamber (${label})`;
@@ -3102,8 +3104,11 @@ function renderBurnerOledCanvas(canvas, ctx, burnerItem, spec, vessel, powerW) {
     if (vessel.type === "gaschamber") {
       const mix = getGasMixtureTelemetry(vessel);
       const tel = mix?.dominant;
+      // v2.14.5 — an empty cell reads "Empty", not "—".
+      const gasSummary = (mix && (mix.components?.length ?? 0) > 0) ? (mix.summary || tel?.spec.symbol) : "Empty";
+      const gasPhase = (mix && (mix.components?.length ?? 0) > 0) ? (mix.phaseSummary || tel?.phase) : "—";
       ctx.fillText(
-        `${vessel.preset.label} Gas Cell · ${mix?.summary || tel?.spec.symbol} · ${mix?.phaseSummary || tel?.phase} · ${(mix?.totalPressureAtm ?? tel?.pressureAtm ?? 0).toFixed(1)} atm`,
+        `${vessel.preset.label} Gas Cell · ${gasSummary} · ${gasPhase} · ${(mix?.totalPressureAtm ?? tel?.pressureAtm ?? 0).toFixed(1)} atm`,
         164,
         648
       );
@@ -4093,7 +4098,11 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
   const unit = getActiveLabTempUnit();
   const isGasChamber = item.type === "gaschamber";
   const gasMix = isGasChamber ? getGasMixtureTelemetry(item) : null;
-  const gasTel = gasMix?.dominant || (isGasChamber
+  // v2.14.5 — explicit empty branch: an empty chamber has no dominant gas,
+  // and the fallback telemetry would otherwise show nitrogen (the default
+  // spec for a null id). Neutral grey, no gas symbol.
+  const isEmptyChamber = isGasChamber && (!gasMix || (gasMix.components?.length ?? 0) === 0);
+  const gasTel = isEmptyChamber ? null : (gasMix?.dominant || (isGasChamber
     ? computeGasChamberState({
         specId: item.gasState?.specId,
         volumeMl: item.preset.capacityMl,
@@ -4101,17 +4110,23 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
         moles: item.gasState?.moles,
         hvIonizerOn: item.gasState?.hvIonizerOn
       })
-    : null);
+    : null));
   const tempC = isGasChamber
-    ? gasTel.tempC
+    ? (gasTel?.tempC ?? item.gasState?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
     : (item.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
   const hasLiquid = isGasChamber ? true : (item.liquid?.volumeMl ?? 0) > 0.005;
   const zone = isGasChamber
-    ? {
-        label: `${gasMix?.summary || gasTel.spec.symbol} · ${gasMix?.phaseSummary || gasTel.phase} · ${(gasMix?.totalPressureAtm ?? gasTel.pressureAtm).toFixed(1)} atm`,
-        colorHex: gasMix?.anyPlasma ? "#e879f9" : (gasTel.phase === "SOLID" ? "#cbd5e1" : (gasTel.phase === "LIQUID" ? "#38bdf8" : gasTel.spec.innerHex)),
-        bgTint: gasMix?.anyPlasma ? "rgba(147, 51, 234, 0.36)" : "rgba(14, 116, 144, 0.34)"
-      }
+    ? (isEmptyChamber
+      ? {
+          label: "EMPTY · — · 0.0 atm",
+          colorHex: "#94a3b8",
+          bgTint: "rgba(148, 163, 184, 0.34)"
+        }
+      : {
+          label: `${gasMix?.summary || gasTel.spec.symbol} · ${gasMix?.phaseSummary || gasTel.phase} · ${(gasMix?.totalPressureAtm ?? gasTel.pressureAtm).toFixed(1)} atm`,
+          colorHex: gasMix?.anyPlasma ? "#e879f9" : (gasTel.phase === "SOLID" ? "#cbd5e1" : (gasTel.phase === "LIQUID" ? "#38bdf8" : gasTel.spec.innerHex)),
+          bgTint: gasMix?.anyPlasma ? "rgba(147, 51, 234, 0.36)" : "rgba(14, 116, 144, 0.34)"
+        })
     : getThermalZoneInfo(tempC, hasLiquid);
 
   // Subtle frosted sapphire-obsidian glass capsule blended smoothly over glassware
@@ -4158,7 +4173,7 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
 
   // Crisp luminous temperature digits
   const tempVal = formatBurnerTemp(tempC, unit, Math.abs(tempC) >= 200 ? 0 : 1, false);
-  const totalElectrons = isGasChamber ? (gasMix?.totalElectronsReleased ?? gasTel.electronsReleased) : 0;
+  const totalElectrons = isGasChamber ? (gasMix?.totalElectronsReleased ?? gasTel?.electronsReleased ?? 0) : 0;
   const heroLine = isGasChamber && totalElectrons > 1e6
     ? `${tempVal} · ${gasMix?.totalElectronsFormatted || gasTel.electronsFormatted}`
     : tempVal;
@@ -5460,33 +5475,7 @@ function getSelectedOrPrimaryGasChamber() {
   return null;
 }
 
-function gasChamberSpeciesOptionsHtml(selectedId) {
-  // Short labels on purpose: the full "B.P. · IE₁" text was clipped off at the right
-  // edge of the select box. Boiling point + ionization energy stay visible in the
-  // live telemetry card below the selector.
-  const gasOpts = GAS_CHAMBER_GASES.map(g => {
-    return `<option value="${g.id}"${g.id === selectedId ? " selected" : ""}>${g.symbol} · ${g.name}</option>`;
-  }).join("");
-  const elOpts = GAS_CHAMBER_ELEMENTS.map(el => {
-    return `<option value="${el.id}"${el.id === selectedId ? " selected" : ""}>${el.z}. ${el.name}</option>`;
-  }).join("");
-  return `<optgroup label="Laboratory Gases (${GAS_CHAMBER_GASES.length})">${gasOpts}</optgroup><optgroup label="Periodic Elements (Z=1..118)">${elOpts}</optgroup>`;
-}
-
-function populateGasChamberSpeciesSelect() {
-  const chamber = getSelectedOrPrimaryGasChamber();
-  const comps = ensureGasComponents(
-    chamber?.gasState || { specId: defaultGasChamberSettings.specId, fillMult: defaultGasChamberSettings.fillMult },
-    chamber?.preset?.capacityMl
-  );
-  for (let slot = 0; slot < GAS_CHAMBER_MAX_COMPONENTS; slot++) {
-    const sel = $(slot === 0 ? "#gaschamber-species-select" : `#gaschamber-species-select-${slot}`);
-    if (!sel) continue;
-    const selId = comps[slot]?.specId || defaultGasChamberSettings.specId;
-    sel.innerHTML = gasChamberSpeciesOptionsHtml(selId);
-    sel.value = selId;
-  }
-}
+// v2.14.5 — gas-selection helpers removed with the Gas field (chamber starts empty).
 
 let lastGasChamberUiSig = "";
 let lastGcTempC = null; // previous chamber temperature, for the heating/cooling electron behaviour line
@@ -5547,12 +5536,15 @@ function syncGasChamberControlRoomUI(force = false) {
   const dock = $("#gaschamber-control-dock");
   if (!dock) return;
   const chamber = getSelectedOrPrimaryGasChamber();
+  // v2.14.5 — no chamber on the bench means NO gas preview: the fallback is
+  // an honest empty state, never a fabricated nitrogen fill.
   const gs = chamber?.gasState || {
-    specId: defaultGasChamberSettings.specId,
-    fillMult: defaultGasChamberSettings.fillMult,
-    hvIonizerOn: defaultGasChamberSettings.hvIonizerOn,
+    specId: null,
+    fillMult: 1,
+    hvIonizerOn: false,
     temperatureC: BURNER_THERMAL_MODEL.ambientC,
-    moles: (250 / 1000) / 24.16 * defaultGasChamberSettings.fillMult,
+    moles: 0,
+    components: [],
     coldTargetC: null
   };
   const volMl = chamber?.preset?.capacityMl || Number($("#gaschamber-capacity-select")?.value || 250);
@@ -5565,37 +5557,23 @@ function syncGasChamberControlRoomUI(force = false) {
         tempC: gs.temperatureC,
         hvIonizerOn: !!gs.hvIonizerOn
       });
-  const tel = mix?.dominant || computeGasChamberState({
+  // v2.14.5 — an empty chamber has no dominant gas: never fall back to a
+  // nitrogen telemetry (getGasChamberSpecById(null) returns N₂).
+  const tel = comps.length === 0 ? null : (mix?.dominant || computeGasChamberState({
     specId: gs.specId,
     volumeMl: volMl,
     tempC: gs.temperatureC,
     moles: gs.moles,
     hvIonizerOn: gs.hvIonizerOn
-  });
+  }));
 
   const compSig = comps.map((c) => `${c.specId}:${(Number(c.moles) || 0).toFixed(4)}:${c.fillMult ?? 1}`).join(";");
-  const sig = `${chamber?.id || "preview"}|${volMl}|${compSig}|${gs.hvIonizerOn}|${tel.tempC.toFixed(1)}|${gs.coldTargetC ?? "off"}|${burnerTempUnit}`;
+  const sig = `${chamber?.id || "preview"}|${volMl}|${compSig}|${gs.hvIonizerOn}|${(tel?.tempC ?? gs.temperatureC).toFixed(1)}|${gs.coldTargetC ?? "off"}|${burnerTempUnit}`;
   if (!force && sig === lastGasChamberUiSig) return;
   lastGasChamberUiSig = sig;
 
-  // 4 gas slots (v2.3): species + amount per slot, remove per slot, add up to 4.
-  const specSel0 = $("#gaschamber-species-select");
-  if (specSel0 && specSel0.options.length <= 1) populateGasChamberSpeciesSelect();
-  for (let slot = 0; slot < GAS_CHAMBER_MAX_COMPONENTS; slot++) {
-    const row = $(`#gaschamber-slot-${slot}`);
-    if (row) row.hidden = slot >= comps.length;
-    const sel = $(slot === 0 ? "#gaschamber-species-select" : `#gaschamber-species-select-${slot}`);
-    if (sel && comps[slot] && sel.value !== comps[slot].specId) sel.value = comps[slot].specId;
-    const fillSel = $(slot === 0 ? "#gaschamber-fill-select" : `#gaschamber-fill-select-${slot}`);
-    if (fillSel && comps[slot]) fillSel.value = String(comps[slot].fillMult ?? 1);
-    const rmBtn = $(`#gaschamber-remove-${slot}`);
-    if (rmBtn) rmBtn.hidden = comps.length <= 1;
-  }
-  const addBtn = $("#gaschamber-add-btn");
-  if (addBtn) {
-    addBtn.hidden = comps.length >= GAS_CHAMBER_MAX_COMPONENTS;
-    addBtn.disabled = comps.length >= GAS_CHAMBER_MAX_COMPONENTS;
-  }
+  // v2.14.5 — the 4 gas slots (species + fill + remove) and the Add gas button
+  // were removed with the Gas field; nothing here syncs them any more.
 
   // Freeze buttons: 0 °C (ice) / −78 °C (dry ice) / −196 °C (liquid N₂) / off.
   document.querySelectorAll(".gaschamber-freeze-btn").forEach((btn) => {
@@ -5607,9 +5585,55 @@ function syncGasChamberControlRoomUI(force = false) {
 
   const ionBtn = $("#gaschamber-ionizer-btn");
   if (ionBtn) {
-    ionBtn.classList.toggle("is-active", !!gs.hvIonizerOn);
-    ionBtn.setAttribute("aria-pressed", String(!!gs.hvIonizerOn));
+    // v2.14.5 — no gas, no ionizer: disabled on an empty chamber (and with no
+    // chamber at all) so the empty cell never glows grey as if ionising.
+    const ionDisabled = !chamber || comps.length === 0;
+    ionBtn.classList.toggle("is-active", !!gs.hvIonizerOn && !ionDisabled);
+    ionBtn.setAttribute("aria-pressed", String(!!gs.hvIonizerOn && !ionDisabled));
+    ionBtn.disabled = ionDisabled;
+    ionBtn.title = ionDisabled ? "Chamber is empty — no gas to ionize" : "HV discharge";
     ionBtn.textContent = "⚡ Ionizer";
+  }
+
+  // v2.14.5 — EMPTY live card: honest zeros, no nitrogen anywhere.
+  if (comps.length === 0) {
+    const tempStr = formatBurnerTemp(gs.temperatureC ?? BURNER_THERMAL_MODEL.ambientC, burnerTempUnit, 1);
+    const emptyTitleEl = $("#gc-live-title");
+    if (emptyTitleEl) emptyTitleEl.textContent = `EMPTY (${tempStr})`;
+    const emptyPhasesEl = $("#gc-live-phases");
+    if (emptyPhasesEl) emptyPhasesEl.innerHTML = "";
+    const emptyPhaseEl = $("#gc-live-phase");
+    if (emptyPhaseEl) {
+      emptyPhaseEl.textContent = "—";
+      emptyPhaseEl.classList.remove("is-plasma", "is-liquid", "is-solid");
+    }
+    const emptyTotalEl = $("#gc-live-total");
+    if (emptyTotalEl) emptyTotalEl.textContent = "0 gases · 0.000 mol · 0.00 atm";
+    const emptyMpbpEl = $("#gc-live-mpbp");
+    if (emptyMpbpEl) emptyMpbpEl.textContent = "—";
+    const emptyPressEl = $("#gc-live-press");
+    if (emptyPressEl) emptyPressEl.textContent = "0.00 atm";
+    const emptyIeEl = $("#gc-live-ie");
+    if (emptyIeEl) emptyIeEl.textContent = "—";
+    const emptyElEl = $("#gc-live-electrons");
+    if (emptyElEl) emptyElEl.textContent = "0 e⁻";
+    const emptySpdEl = $("#gc-live-speed");
+    if (emptySpdEl) emptySpdEl.textContent = "—";
+    const emptyLamEl = $("#gc-live-lambda");
+    if (emptyLamEl) emptyLamEl.textContent = "—";
+    const emptyPartialsEl = $("#gc-live-partials");
+    if (emptyPartialsEl) emptyPartialsEl.textContent = "—";
+    const emptyColourTextEl = $("#gc-live-colour-text");
+    if (emptyColourTextEl) emptyColourTextEl.textContent = "—";
+    const emptyColourDotEl = $("#gc-live-colour-dot");
+    if (emptyColourDotEl) emptyColourDotEl.style.background = "#94a3b8";
+    const emptyStructEl = $("#gc-live-structure");
+    if (emptyStructEl) emptyStructEl.textContent = "—";
+    const emptyBehEl = $("#gc-live-behaviour");
+    if (emptyBehEl) emptyBehEl.textContent = "Empty";
+    const emptyNoteEl = $("#gc-live-note");
+    if (emptyNoteEl) emptyNoteEl.hidden = true;
+    return;
   }
 
   // Live card: 1 hero line (mixture + temperature), per-gas phase chips, then
@@ -7178,19 +7202,17 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
         },
     gasState: preset.type === "gaschamber"
       ? {
-          specId: options.gasSpecId || defaultGasChamberSettings.specId,
-          fillMult: options.fillMult ?? defaultGasChamberSettings.fillMult,
-          hvIonizerOn: options.hvIonizerOn ?? defaultGasChamberSettings.hvIonizerOn,
+          // v2.14.5 — a chamber is born EMPTY: no nitrogen, no moles, no
+          // ionizer. Gas arrives only by transfer (coming).
+          specId: null,
+          fillMult: 1,
+          hvIonizerOn: false,
           temperatureC: options.temperatureC ?? 21.5,
-          moles: ((preset.capacityMl / 1000) / 24.16) * (options.fillMult ?? defaultGasChamberSettings.fillMult),
+          moles: 0,
           // Multi-gas (v2.3): up to 4 gases stored in the chamber, each with its
           // own amount. coldTargetC is the Freeze target (null = no cooling);
           // reactionFlashUntil marks a reaction flash for the 3D glow.
-          components: [{
-            specId: options.gasSpecId || defaultGasChamberSettings.specId,
-            moles: ((preset.capacityMl / 1000) / 24.16) * (options.fillMult ?? defaultGasChamberSettings.fillMult),
-            fillMult: options.fillMult ?? defaultGasChamberSettings.fillMult
-          }],
+          components: [],
           coldTargetC: null,
           reactionFlashUntil: 0,
           lastTelemetry: null,
@@ -10884,78 +10906,10 @@ function bindEventListeners() {
     syncGasChamberControlRoomUI(true);
   }
 
-  for (let slot = 0; slot < GAS_CHAMBER_MAX_COMPONENTS; slot++) {
-    on($(slot === 0 ? "#gaschamber-species-select" : `#gaschamber-species-select-${slot}`), "change", evt => {
-      const specId = evt.target.value;
-      const target = getSelectedOrPrimaryGasChamber();
-      if (target && target.gasState) {
-        const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
-        if (!comps[slot]) return;
-        const dupIdx = comps.findIndex((c, i) => i !== slot && c.specId === specId);
-        if (dupIdx >= 0) {
-          comps[dupIdx].moles += comps[slot].moles;
-          comps.splice(slot, 1);
-          showToast("Already in chamber — amounts merged.");
-        } else {
-          comps[slot].specId = specId;
-          if (slot === 0) defaultGasChamberSettings.specId = specId;
-          const sp = getGasChamberSpecById(specId);
-          showToast(`Loaded: ${sp.name} (${sp.symbol})`);
-        }
-        refreshGasChamberAfterChange(target);
-        checkGasMixtureReactions(target);
-      } else if (slot === 0) {
-        defaultGasChamberSettings.specId = specId;
-        syncGasChamberControlRoomUI(true);
-      }
-    });
+  // v2.14.5 — gas-selection bindings removed with the Gas field: no species /
+  // fill selects, no per-gas remove buttons, no Add gas button. The chamber
+  // starts empty; gas will arrive by transfer (coming).
 
-    on($(slot === 0 ? "#gaschamber-fill-select" : `#gaschamber-fill-select-${slot}`), "change", evt => {
-      const mult = parseFloat(evt.target.value) || 1.0;
-      const target = getSelectedOrPrimaryGasChamber();
-      if (target && target.gasState) {
-        const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
-        if (!comps[slot]) return;
-        comps[slot].fillMult = mult;
-        comps[slot].moles = gasComponentMoles(target.preset.capacityMl, mult);
-        if (slot === 0) defaultGasChamberSettings.fillMult = mult;
-        refreshGasChamberAfterChange(target);
-        showToast(`Fill ${mult}×`);
-      }
-    });
-
-    on($(`#gaschamber-remove-${slot}`), "click", () => {
-      const target = getSelectedOrPrimaryGasChamber();
-      if (!target?.gasState) return;
-      const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
-      if (comps.length <= 1) return;
-      const removed = comps.splice(slot, 1)[0];
-      const sp = getGasChamberSpecById(removed?.specId);
-      refreshGasChamberAfterChange(target);
-      showToast(`Removed: ${sp?.name || "gas"}`);
-    });
-  }
-
-  on($("#gaschamber-add-btn"), "click", () => {
-    const target = getSelectedOrPrimaryGasChamber();
-    if (!target?.gasState) {
-      showToast("Add the Gas Chamber to the bench first — then add gases.");
-      return;
-    }
-    const comps = ensureGasComponents(target.gasState, target.preset.capacityMl);
-    if (comps.length >= GAS_CHAMBER_MAX_COMPONENTS) {
-      showToast("Chamber already holds 4 gases — remove one first.");
-      return;
-    }
-    comps.push({
-      specId: "gas:argon",
-      moles: gasComponentMoles(target.preset.capacityMl, 1),
-      fillMult: 1
-    });
-    populateGasChamberSpeciesSelect();
-    refreshGasChamberAfterChange(target);
-    showToast("Gas added — pick it above.");
-  });
 
   // Freeze (v2.3): gradual cooling to a cold target — ice 0 °C, dry ice −78 °C,
   // liquid nitrogen −196 °C. The thermal loop cools toward the target; "Off"
@@ -10976,6 +10930,16 @@ function bindEventListeners() {
 
   on($("#gaschamber-ionizer-btn"), "click", () => {
     const target = getSelectedOrPrimaryGasChamber();
+    // v2.14.5 — the Ionizer needs gas: an empty chamber (or no chamber) has
+    // nothing to ionize, so refuse with a toast instead of glowing grey.
+    if (!target?.gasState) {
+      showToast("Add the Gas Chamber to the bench first — then use the Ionizer.");
+      return;
+    }
+    if ((target.gasState.components?.length ?? 0) === 0) {
+      showToast("Chamber is empty — no gas to ionize.");
+      return;
+    }
     const cur = target?.gasState ? !!target.gasState.hvIonizerOn : !!defaultGasChamberSettings.hvIonizerOn;
     const next = !cur;
     defaultGasChamberSettings.hvIonizerOn = next;
@@ -10997,11 +10961,8 @@ function bindEventListeners() {
     defaultGasChamberSettings.fillMult = 1.0;
     const target = getSelectedOrPrimaryGasChamber();
     if (target && target.gasState) {
-      target.gasState.components = [{
-        specId: "gas:nitrogen",
-        moles: gasComponentMoles(target.preset.capacityMl, 1),
-        fillMult: 1.0
-      }];
+      // v2.14.5 — vent-only: STP resets temperature/cooling but NEVER refills
+      // gas. The chamber stays empty; the "Vent" wording now matches the action.
       target.gasState.coldTargetC = null;
       target.gasState.temperatureC = BURNER_THERMAL_MODEL.ambientC;
       target.wasBurnerHeated = false;
@@ -12843,7 +12804,6 @@ function initLabStage() {
 
     bindEventListeners();
     populateBurnerSpectraSelect("", defaultBurnerSettings.fuelSpecId);
-    populateGasChamberSpeciesSelect(defaultGasChamberSettings.specId);
     populateBalanceControls();
     syncScaleControlRoomUI(true);
     navigateToDockPage("categories");
