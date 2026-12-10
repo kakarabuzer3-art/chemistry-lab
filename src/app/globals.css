@@ -1857,6 +1857,68 @@ body.is-resizing-panel * {
   color: #fef08a;
 }
 
+/* v2.14.6 — Gas Syringe accent (teal: gas twin of the sky-blue dropper) */
+.card-type-icon.gassyringe-accent {
+  background: rgba(45, 212, 191, 0.14);
+  border-color: rgba(45, 212, 191, 0.38);
+  color: #2dd4bf;
+}
+
+.measuring-card.is-active .card-type-icon.gassyringe-accent {
+  background: rgba(45, 212, 191, 0.26);
+  border-color: rgba(45, 212, 191, 0.62);
+  color: #ccfbf1;
+}
+
+/* v2.14.6 — Gas cylinder accents, one colour per gas (CHAMBER_DISPLAY_HEX) */
+.card-type-icon.cyl-h2 {
+  background: rgba(248, 250, 252, 0.12);
+  border-color: rgba(248, 250, 252, 0.4);
+  color: #f1f5f9;
+}
+
+.measuring-card.is-active .card-type-icon.cyl-h2 {
+  background: rgba(248, 250, 252, 0.24);
+  border-color: rgba(248, 250, 252, 0.65);
+  color: #ffffff;
+}
+
+.card-type-icon.cyl-o2 {
+  background: rgba(2, 132, 199, 0.14);
+  border-color: rgba(2, 132, 199, 0.38);
+  color: #38bdf8;
+}
+
+.measuring-card.is-active .card-type-icon.cyl-o2 {
+  background: rgba(2, 132, 199, 0.26);
+  border-color: rgba(2, 132, 199, 0.62);
+  color: #bae6fd;
+}
+
+.card-type-icon.cyl-cl2 {
+  background: rgba(101, 163, 13, 0.14);
+  border-color: rgba(101, 163, 13, 0.4);
+  color: #a3e635;
+}
+
+.measuring-card.is-active .card-type-icon.cyl-cl2 {
+  background: rgba(101, 163, 13, 0.26);
+  border-color: rgba(101, 163, 13, 0.65);
+  color: #d9f99d;
+}
+
+.card-type-icon.cyl-n2 {
+  background: rgba(139, 92, 246, 0.14);
+  border-color: rgba(139, 92, 246, 0.4);
+  color: #a78bfa;
+}
+
+.measuring-card.is-active .card-type-icon.cyl-n2 {
+  background: rgba(139, 92, 246, 0.26);
+  border-color: rgba(139, 92, 246, 0.65);
+  color: #ede9fe;
+}
+
 .card-type-icon.spec-accent {
   background: rgba(212, 212, 216, 0.12);
   border-color: rgba(212, 212, 216, 0.3);
@@ -2578,6 +2640,54 @@ body.is-resizing-panel * {
 }
 
 .dose-pill-all.is-active {
+  background: linear-gradient(135deg, #10b981, #059669);
+  border-color: #34d399;
+  color: #ffffff;
+}
+
+/* v2.14.6 — Gas syringe dose pills: own class (the dropper's setTransferDose
+   loops .dose-pill, so the two pill sets must never share a class), same look
+   in teal instead of the dropper's blue. */
+.syringe-dose-pill {
+  cursor: pointer;
+  background: #181920;
+  border: 1px solid #2a2c37;
+  border-radius: 5px;
+  color: #e4e4e7;
+  font: 700 8px/1 ui-monospace, monospace;
+  padding: 4px 1px;
+  text-align: center;
+  transition: all .12s ease;
+}
+
+.syringe-dose-pill:hover {
+  background: #0d9488;
+  border-color: #2dd4bf;
+  color: #ffffff;
+  transform: translateY(-0.5px);
+}
+
+.syringe-dose-pill.is-active {
+  background: linear-gradient(135deg, #14b8a6, #0f766e);
+  border-color: #2dd4bf;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(20, 184, 166, 0.45);
+  font-weight: 850;
+}
+
+.syringe-dose-pill.dose-pill-all {
+  background: #181920;
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+.syringe-dose-pill.dose-pill-all:hover {
+  background: #059669;
+  border-color: #34d399;
+  color: #ffffff;
+}
+
+.syringe-dose-pill.dose-pill-all.is-active {
   background: linear-gradient(135deg, #10b981, #059669);
   border-color: #34d399;
   color: #ffffff;
@@ -3409,6 +3519,7 @@ body.is-resizing-panel * {
 .control-panel .burner-gas-chip,
 .control-panel .burner-bench-pill-btn,
 .control-panel .dose-pill,
+.control-panel .syringe-dose-pill,
 .control-panel .thermal-action-btn,
 .control-panel .custom-dose-btn,
 .control-panel .icon-button,
