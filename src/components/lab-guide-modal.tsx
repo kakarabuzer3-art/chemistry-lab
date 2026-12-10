@@ -137,7 +137,7 @@ export default function LabGuideModal() {
                     <strong>Gas &amp; Ionization Chamber (DIN 12463):</strong> 50 mL to 5 L sealed fused-quartz cell — it starts empty; gases are moved in by gas cylinder, gas syringe, or diffusion hose. Once filled it tracks melting/boiling points, phase (Solid/Liquid/Gas/Plasma), Ideal Gas pressure, RMS velocity, and released electrons (e⁻).
                   </li>
                   <li>
-                    <strong>Gas Cylinders (ISO 9809):</strong> one separate cylinder per gas — H₂, O₂, Cl₂, N₂ — in 5 L / 10 L at 150 bar. Click a cylinder, then click a chamber to fill it with one 1× charge (~1 atm).
+                    <strong>Gas Cylinders (ISO 9809):</strong> one separate cylinder per gas — H₂, O₂, Cl₂, N₂ — in 5 L / 10 L at 150 bar. Click a cylinder, then click a chamber to fill it with one 1× charge (~1 atm) — or use the Fill Chamber · 1× Charge button on the Gas Supply page.
                   </li>
                   <li>
                     <strong>Test Tubes (ISO 4142):</strong> 5 mL to 250 mL round-bottom borosilicate tubes with brushed pedestal collars.
