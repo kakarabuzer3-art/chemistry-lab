@@ -112,6 +112,9 @@ export default function LabGuideModal() {
                   <li>
                     <strong>Heating:</strong> Drag a vessel onto an active Lab Burner tripod grate or place it nearby for radiant heating.
                   </li>
+                  <li>
+                    <strong>Mixing (physical, colour only):</strong> Drop a different colour into a vessel and it sits as a visible top layer — it does <em>not</em> blend instantly. Select the vessel and hold <strong>Shake</strong> in the action dock (or hold <code>S</code>) to swirl it uniform: about 3–5 s for a 250 mL vessel, longer for bigger vessels. Or drag the vessel onto a <strong>Magnetic Stirrer</strong> (Heating &amp; Weighing) — a white stir bar spins inside at 200–1200 RPM and mixes hands-free. Boiling also mixes slowly on its own. Temperature is <em>not</em> layered — it blends instantly, so the thermometer reads one temperature throughout. Mixing never causes a chemical reaction.
+                  </li>
                 </ul>
               </section>
 
@@ -123,6 +126,9 @@ export default function LabGuideModal() {
                   </li>
                   <li>
                     <strong>Conical Flasks (DIN 12380 / ISO 1773):</strong> 0.5 mL to 15 L Erlenmeyer geometry for swirling and titration prep.
+                  </li>
+                  <li>
+                    <strong>Magnetic Stirrer (DIN 12880):</strong> 180–260 mm stir plates, 200–1200 RPM. It is <em>not</em> a heater — it only spins the stir bar inside the vessel. The flask must be stirred while titrant drips in, or the endpoint reads wrong.
                   </li>
                   <li>
                     <strong>Round-Bottom Flasks (DIN 12347 / ISO 1773):</strong> 0.5 mL to 15 L spherical boiling flasks with stabilizing bench collars and spherical meniscus fill.
