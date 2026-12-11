@@ -13179,14 +13179,14 @@ function initControlPanelResizer() {
 
   const onDblClick = (evt) => {
     evt.preventDefault();
-    panel.style.setProperty("--panel-width", "316px");
+    panel.style.setProperty("--panel-width", "296px");
     try {
       localStorage.removeItem("lab_control_panel_width");
     } catch {}
     if (typeof handleResize === "function") {
       handleResize();
     }
-    showToast("Control Room width reset to default (316px)");
+    showToast("Control Room width reset to default (296px)");
   };
 
   const signal = labAbortController?.signal;

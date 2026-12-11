@@ -202,7 +202,8 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
 .thermometer-telemetry-chassis.thermometer-floating-hud {
   z-index: 85;
   position: absolute;
-  top: 18px;
+  /* v2.14.19 — shifted down so the top-left Lab Guide pill never covers it. */
+  top: 56px;
   left: 22px;
   right: auto;
   transform: none;
@@ -1276,11 +1277,10 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   bottom: max(12px, env(safe-area-inset-bottom));
   right: max(12px, env(safe-area-inset-right));
   background: #0d0e13;
-  /* v2.9 — compact dock: 384 px was 28% of a 1366 px screen and the
-     inventory footer ate ~340 px of its height. Default 352 px, resizer
-     capped at 480 px (was 760 px = 55% of the screen). */
-  width: var(--panel-width, 352px);
-  min-width: 300px;
+/* v2.14.19 — small + simple dock: default 296 px (was 352 px), min 264 px.
+     Resizer max stays 480 px — the user can still widen by dragging. */
+  width: var(--panel-width, 296px);
+  min-width: 264px;
   max-width: min(480px, calc(100vw - 32px));
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.90), 0 0 1px rgba(245, 158, 11, 0.22);
   border: 1px solid rgba(245, 158, 11, 0.24);
@@ -1335,8 +1335,8 @@ body.is-resizing-panel * {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   justify-content: space-between;
   align-items: center;
-  min-height: 44px;
-  padding: 8px 12px;
+  min-height: 40px;
+  padding: 7px 10px;
   display: flex;
 }
 
@@ -1409,7 +1409,7 @@ body.is-resizing-panel * {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 10px 12px;
+  padding: 8px 10px;
   display: flex;
   overflow-y: auto;
 }
@@ -1450,8 +1450,8 @@ body.is-resizing-panel * {
 .category-cards-stack {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 
 /* Category Navigation Card (Matching Telemetry Console) */
@@ -1459,7 +1459,7 @@ body.is-resizing-panel * {
   background: #14151b;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
-  padding: 9px 11px;
+  padding: 7px 9px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1703,7 +1703,7 @@ body.is-resizing-panel * {
 .measuring-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
+  gap: 5px;
   margin-bottom: 8px;
 }
 
@@ -1711,12 +1711,12 @@ body.is-resizing-panel * {
   background: #14151b;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
-  padding: 9px 10px 8px;
+  padding: 7px 8px 6px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 6px;
-  min-height: 88px;
+  min-height: 64px;
   height: auto;
   box-sizing: border-box;
   transition: all .18s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1753,7 +1753,7 @@ body.is-resizing-panel * {
 }
 
 .measuring-card[data-type="testtube"] {
-  min-height: 74px;
+  min-height: 64px;
 }
 
 .measuring-card[data-type="testtube"].is-active {
@@ -1774,12 +1774,12 @@ body.is-resizing-panel * {
   justify-content: space-between;
   align-items: center;
   width: 100%;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .card-type-icon {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
   background: rgba(16, 185, 129, 0.12);
   border: 1px solid rgba(16, 185, 129, 0.3);
   border-radius: 8px;
@@ -2898,7 +2898,8 @@ body.is-resizing-panel * {
     max-height: min(65dvh, 520px);
   }
   .thermometer-telemetry-chassis.thermometer-floating-hud {
-    top: max(8px, env(safe-area-inset-top));
+    /* v2.14.19 — shifted down so the top-left Lab Guide pill never covers it. */
+    top: 52px;
     left: max(8px, env(safe-area-inset-left));
     right: auto;
     width: calc(100vw - 16px);
@@ -3613,20 +3614,17 @@ body.is-resizing-panel * {
 /* Lab Guide Pill & Standards Reference Modal */
 .lab-guide-trigger {
   position: fixed;
-  /* v2.11 — moved OUT of the top-left corner: the thermometer HUD
-     (top:18 left:22, 410 px wide) and the pipette HUD open there, and the
-     app-shell's isolation:isolate traps the HUDs' z-85 inside the shell,
-     so the body-level pill (z-25) painted over them. Bottom-right, just
-     left of the 352 px dock, is free on desktop. */
-  top: auto;
-  bottom: max(22px, env(safe-area-inset-bottom));
-  left: auto;
-  right: 374px;
+  /* v2.14.19 — trigger moved to top-left per Abuzer; the thermometer HUD
+     shifted down (top: 56px) so the two never overlap. */
+  top: 12px;
+  bottom: auto;
+  left: 12px;
+  right: auto;
   z-index: 25;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 13px;
+  padding: 7px 11px;
   border-radius: 11px;
   border: 1px solid rgba(245, 158, 11, 0.34);
   background: rgba(13, 14, 19, 0.88);
@@ -3740,9 +3738,9 @@ body.is-resizing-panel * {
 
 @media (width <= 760px) {
   .lab-guide-trigger {
-    top: auto;
-    bottom: max(14px, env(safe-area-inset-bottom));
-    left: max(152px, calc(env(safe-area-inset-left) + 148px));
+    top: 12px;
+    bottom: auto;
+    left: 12px;
     right: auto; /* v2.11 — cancel the desktop right:374px on mobile */
     padding: 6px 11px;
   }
@@ -4325,7 +4323,7 @@ body.is-resizing-panel * {
   background: rgba(13, 14, 19, 0.9);
   border: 1px solid rgba(252, 211, 77, 0.35);
   border-radius: 14px;
-  padding: 9px 11px 10px;
+  padding: 7px 9px 10px;
   color: #f8fafc;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(6px);

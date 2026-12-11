@@ -133,7 +133,6 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
               </div>
               <div class="cat-card-right">
-                <span class="cat-card-badge">Heat &amp; Weigh</span>
                 <span class="cat-card-arrow" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </span>
@@ -156,7 +155,6 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
               </div>
               <div class="cat-card-right">
-                <span class="cat-card-badge">Cylinders &amp; Hose</span>
                 <span class="cat-card-arrow" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </span>
@@ -189,7 +187,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.14.18 · 2026-12-11</span>
+              <span class="version-text">v2.14.19 · 2026-12-11</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -208,7 +206,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M5 3.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge" id="badge-beaker">DIN 12331</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Beaker</strong>
@@ -224,7 +221,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M8.5 14.5h7M7.5 18h9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge" id="badge-flask">ISO 1773</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Conical Flask</strong>
@@ -241,7 +237,6 @@ export const legacyMarkup = `<main class="app-shell">
                   </svg>
                 </div>
                 <span class="card-badges">
-                  <span class="card-standard-badge badge-ready" id="badge-dropper">READY</span>
                   <span class="card-standard-badge" id="pipette-dock-badge">1 mL Dose</span>
                 </span>
               </div>
@@ -261,7 +256,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M10 7h1.5M10 9h1.5M10 11h1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge badge-its90" id="badge-thermometer">ITS-90</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Thermometer</strong>
@@ -277,7 +271,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M9.5 9.5h3M9.5 13h2.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge badge-testtube" id="badge-testtube">ISO 4142</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Test Tube</strong>
@@ -293,7 +286,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M8.5 15.5h7M9.5 18h5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge badge-roundflask" id="badge-roundflask">DIN 12347</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Round Flask</strong>
@@ -311,7 +303,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge badge-gaschamber" id="badge-gaschamber">DIN 12463</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Gas Chamber</strong>
@@ -330,7 +321,6 @@ export const legacyMarkup = `<main class="app-shell">
                   </svg>
                 </div>
                 <span class="card-badges">
-                  <span class="card-standard-badge badge-ready" id="badge-gassyringe">READY</span>
                   <span class="card-standard-badge" id="gassyringe-dock-badge">0.005 mol Dose</span>
                 </span>
               </div>
@@ -399,7 +389,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="dock-action-btn drop-btn" id="dock-drop-btn" type="button" title="Drop the exact dose into the hovered / selected vessel (Right-click a vessel works too)"><span class="action-icon">⤒</span> Drop <strong id="dock-drop-val">1 mL</strong></button>
                 </div>
                 <button class="dock-action-btn flush-btn" id="dock-flush-btn" type="button" title="Flush / empty the dropper">Flush dropper</button>
-                <div class="dock-dropper-hint">Left-click a vessel to Pick · Right-click to Drop · Shift+Right-click to place inside · Hold [R] to rotate · Space = Pick</div>
+                <div class="dock-dropper-hint">Left-click: Pick · Right-click: Drop · Space: Pick</div>
               </div>
 
               <!-- Exact Gas Syringe Dose Controls (Visible when Gas Syringe is selected) -->
@@ -420,7 +410,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="dock-action-btn drop-btn" id="dock-inject-btn" type="button" title="Inject the exact dose into the hovered / selected chamber (Right-click a chamber works too)"><span class="action-icon">⤒</span> Inject <strong id="dock-inject-val">0.005 mol</strong></button>
                 </div>
                 <button class="dock-action-btn flush-btn" id="dock-vent-btn" type="button" title="Vent / empty the syringe">Vent syringe</button>
-                <div class="dock-dropper-hint">Left-click a chamber to Draw · Right-click to Inject · Shift+Right-click to park inside · A mixed chamber draws its dominant gas only</div>
+                <div class="dock-dropper-hint">Left-click: Draw · Right-click: Inject</div>
               </div>
 
               <!-- v2.14.5 — gas selection removed: the chamber starts empty.
@@ -481,7 +471,6 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="dock-transfer-actions">
                   <button class="dock-action-btn pick-btn" id="shake-btn" type="button" title="Hold to shake the selected vessel — layers mix into one uniform colour">Shake (hold S)</button>
                 </div>
-                <div class="dock-dropper-hint" id="shake-mix-line">Uniform colour</div>
               </div>
 
               <!-- Primary and Secondary Actions -->
@@ -583,7 +572,6 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">THERMOMETER STUDIO</span>
             </div>
             <div class="subpage-header-right">
-              <span class="category-count-pill badge-its90">ITS-90 CERTIFIED</span>
             </div>
           </div>
 
@@ -591,7 +579,6 @@ export const legacyMarkup = `<main class="app-shell">
           <div class="thermo-studio-section">
             <div class="studio-section-title">
               <span>INTERCHANGEABLE SENSOR PROBES</span>
-              <span class="studio-section-sub">A-to-Z Metallurgy</span>
             </div>
             <div class="probe-module-cards-grid" role="group" aria-label="Sensor Probe Modules">
               <!-- Mod A: Cryo -->
@@ -602,7 +589,6 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
                 <div class="probe-card-body">
                   <strong>Rhodium-Iron / Cryo Pt1000</strong>
-                  <small>316L Stainless Steel Vacuum Sheath · Kelvin Bridge</small>
                 </div>
               </button>
 
@@ -614,7 +600,6 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
                 <div class="probe-card-body">
                   <strong>Platinum RTD (Pt1000 Class 1/3B)</strong>
-                  <small>Inconel 600 / Hastelloy C-276 · 24-bit ADC ADS124S08</small>
                 </div>
               </button>
 
@@ -626,7 +611,6 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
                 <div class="probe-card-body">
                   <strong>Type B Thermocouple (Pt-Rh Alloy)</strong>
-                  <small>High-Purity Alumina (Al₂O₃) Ceramic Sheath · CJC</small>
                 </div>
               </button>
 
@@ -638,7 +622,6 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
                 <div class="probe-card-body">
                   <strong>Tungsten-Rhenium (W-Re) / Optical</strong>
-                  <small>Tungsten &amp; Molybdenum Sheaths · High-Speed Pyrometer</small>
                 </div>
               </button>
             </div>
@@ -648,7 +631,6 @@ export const legacyMarkup = `<main class="app-shell">
           <div class="thermo-studio-section">
             <div class="studio-section-title">
               <span>118 CHEMICAL ELEMENTS PHASE TRANSITIONS</span>
-              <span class="studio-section-sub">ITS-90 Fixed Points</span>
             </div>
             <div class="studio-field">
               <select class="action-dock-select" id="element-phase-select" aria-label="118 Elements Phase Transition Quick Jumps">
@@ -703,7 +685,6 @@ export const legacyMarkup = `<main class="app-shell">
           <div class="thermo-studio-section">
             <div class="studio-section-title">
               <span>RAPID THERMAL CONDITIONING</span>
-              <span class="studio-section-sub">Step Adjustments</span>
             </div>
             <div class="thermal-quick-grid">
               <button class="thermal-action-btn cool-btn" id="thermal-cool-large-btn" type="button" title="Cool (-50°C)">❄ -50°C</button>
@@ -765,7 +746,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M7 20.5h10M9 17.5h6M10.5 17.5v3M13.5 17.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge" id="badge-burner">1200 W</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Lab Burner</strong>
@@ -781,7 +761,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <rect x="7.5" y="14.2" width="9" height="3.2" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge badge-balance" id="badge-balance">OIML II</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Digital Balance</strong>
@@ -796,7 +775,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M12 7.5v9M7.5 12h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge" id="badge-stirrer">200–1200 RPM</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Magnetic Stirrer</strong>
@@ -934,7 +912,7 @@ export const legacyMarkup = `<main class="app-shell">
 
               <!-- ── Tier 4: Live Bench Telemetry Readout ── -->
               <div class="burner-thermal-readout" id="burner-target-readout">
-                Tap IGNITION: ON, select a gas, or drag any Beaker/Flask onto the 3D grate to heat.
+                Turn IGNITION ON, or drag a vessel onto the grate.
               </div>
             </div>
           </div>
@@ -969,12 +947,12 @@ export const legacyMarkup = `<main class="app-shell">
                 <button class="balance-key-btn" id="balance-unit-cycle-btn" type="button" title="Cycle Measurement Unit (A-Z)">UNIT ⟳</button>
                 <button class="balance-key-btn" id="balance-hold-btn" type="button" aria-pressed="false" title="Freeze / Hold Reading">HOLD</button>
               </div>
-              <div class="balance-3d-hint">3D buttons — Green TARE zeroes the vessel · Blue UNIT changes the unit · Amber HOLD freezes the reading · drag any vessel onto the pan</div>
+              <div class="balance-3d-hint">Drag a vessel onto the pan.</div>
 
               <!-- Unit Selector (A to Z: g, kg, mg, µg, mol, mmol, molecules, N, Da, ct, oz, lb...) -->
               <div class="balance-field-block">
                 <div class="balance-field-head">
-                  <label class="gaschamber-label" for="balance-unit-select">Measurement Unit (A–Z Mass / Mol / Force)</label>
+                  <label class="gaschamber-label" for="balance-unit-select">Unit</label>
                 </div>
                 <div class="balance-unit-chips" id="balance-unit-chips">
                   <button class="burner-gas-chip is-active" data-bal-unit="g" type="button">g</button>
@@ -992,7 +970,7 @@ export const legacyMarkup = `<main class="app-shell">
               <!-- Chemical Formula & Reagent Calculator -->
               <div class="balance-field-block">
                 <div class="balance-field-head">
-                  <label class="gaschamber-label" for="balance-substance-select">Chemical Substance / Formula (M &amp; ρ)</label>
+                  <label class="gaschamber-label" for="balance-substance-select">Substance</label>
                   <span class="balance-molar-pill" id="balance-molar-mass-pill">M = 18.015 g/mol</span>
                 </div>
                 <select class="action-dock-select" id="balance-substance-select" aria-label="Select Reagent or Element for Balance Formula"></select>
@@ -1005,7 +983,7 @@ export const legacyMarkup = `<main class="app-shell">
               <!-- Kam / Ziyada Calibration & Sample Mass Adjustment -->
               <div class="balance-field-block">
                 <div class="balance-field-head">
-                  <span class="gaschamber-label">Adjust Sample Weight (Less / More)</span>
+                  <span class="gaschamber-label">Sample weight</span>
                   <span class="balance-sample-pill" id="balance-added-mass-pill">+0.00 g</span>
                 </div>
                 <div class="balance-step-row">
@@ -1070,7 +1048,7 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
               </div>
               <div class="dock-dropper-hint" id="stirrer-vessel-tag">No vessel on the plate — drag a vessel onto it</div>
-              <div class="dock-dropper-hint">Not a heater — stirs only, no heat. A white stir bar spins inside the vessel. Hands-free: layers mix while you do other things. Needed for titration later.</div>
+              <div class="dock-dropper-hint">Stirs only, no heat.</div>
             </div>
           </div>
       </div>
@@ -1114,7 +1092,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge">150 bar</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">H₂ Cylinder</strong>
@@ -1131,7 +1108,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge">150 bar</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">O₂ Cylinder</strong>
@@ -1148,7 +1124,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge">150 bar</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Cl₂ Cylinder</strong>
@@ -1165,7 +1140,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-standard-badge">150 bar</span>
               </div>
               <div class="card-info">
                 <strong class="card-title">N₂ Cylinder</strong>
@@ -1186,7 +1160,7 @@ export const legacyMarkup = `<main class="app-shell">
             </div>
             <div class="burner-thermal-readout" id="cylinder-remaining">No Hydrogen cylinder on the bench yet</div>
             <button class="dock-action-btn pick-btn" id="cylinder-fill-btn" type="button" title="Fill the selected chamber with one 1x charge (~1 atm)">Fill Chamber · 1× Charge</button>
-            <div class="dock-dropper-hint">Needs a Gas Chamber on the bench — add one from Equipment first. One 1× charge adds ~1 atm to any chamber. The cylinder is finite — when it is empty, delete it and add a new one.</div>
+            <div class="dock-dropper-hint">Needs a Gas Chamber on the bench.</div>
           </div>
 
           <!-- Diffusion hose: valve to valve -->
@@ -1197,7 +1171,7 @@ export const legacyMarkup = `<main class="app-shell">
               <button class="dock-action-btn pick-btn" id="hose-arm-btn" type="button" aria-pressed="false" title="Click a chamber valve, then a second valve">Connect Hose</button>
               <button class="dock-action-btn flush-btn" id="hose-disconnect-btn" type="button" disabled>Disconnect</button>
             </div>
-            <div class="dock-dropper-hint">Click a chamber's brass valve wheel, then a second one — gas flows high pressure → low until equal. A chamber can never fully empty into the other.</div>
+            <div class="dock-dropper-hint">Click two chamber valves to connect.</div>
           </div>
         </div>
 
