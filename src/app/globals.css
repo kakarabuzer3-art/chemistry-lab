@@ -2766,11 +2766,18 @@ body.is-resizing-panel * {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 5px 6px;
+  padding: 10px 8px;
+  min-height: 36px;
   border-radius: 6px;
-  font-size: 8.5px;
+  font-size: 11px;
   font-weight: 700;
   transition: all .12s ease;
+}
+
+/* v2.14.14 — visible pressed state: a successful press must be seen even if the toast is missed */
+.dock-action-btn:active {
+  transform: translateY(0.5px);
+  filter: brightness(1.25);
 }
 
 .dock-action-btn .action-icon {
