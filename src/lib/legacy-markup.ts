@@ -189,7 +189,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.14.13 · 2026-12-11</span>
+              <span class="version-text">v2.14.14 · 2026-12-11</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -399,7 +399,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="dock-action-btn drop-btn" id="dock-drop-btn" type="button" title="Drop the exact dose into the hovered / selected vessel (Right-click a vessel works too)"><span class="action-icon">⤒</span> Drop <strong id="dock-drop-val">1 mL</strong></button>
                 </div>
                 <button class="dock-action-btn flush-btn" id="dock-flush-btn" type="button" title="Flush / empty the dropper">Flush dropper</button>
-                <div class="dock-dropper-hint">Left-click a vessel to Pick · Right-click to Drop · Shift+Right-click to place inside · Hold [R] to rotate</div>
+                <div class="dock-dropper-hint">Left-click a vessel to Pick · Right-click to Drop · Shift+Right-click to place inside · Hold [R] to rotate · Space = Pick</div>
               </div>
 
               <!-- Exact Gas Syringe Dose Controls (Visible when Gas Syringe is selected) -->

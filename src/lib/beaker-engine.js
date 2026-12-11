@@ -13901,8 +13901,9 @@ function bindEventListeners() {
   on($("#dock-flush-btn"), "click", () => flushPipette());
 
   // Direct Pick & Drop Action Buttons in Dock
-  on($("#dock-pick-btn"), "click", executeDirectPick);
-  on($("#dock-drop-btn"), "click", executeDirectDrop);
+  // v2.14.14 — log the click itself: separates "listener never fired" from "handler exited"
+  on($("#dock-pick-btn"), "click", () => { console.info("[lab-pick-btn] clicked"); executeDirectPick(); });
+  on($("#dock-drop-btn"), "click", () => { console.info("[lab-drop-btn] clicked"); executeDirectDrop(); });
   // v2.14.7 — Hand Shake: hold the button (or hold S) to shake the selected vessel.
   // v2.14.10 — pointer capture on the Shake button: a small drift off the
   // small button must not kill the hold via pointerleave.
