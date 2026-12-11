@@ -2627,7 +2627,11 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     liquidGroup.userData.layerMaterial = layerMat;
   }
 
-  liquidGroup.visible = volumeMl > 0 || (layer && (layer.volumeMl ?? 0) > 0);
+  // v2.14.17 — hide the group whenever the main volume is 0, even if a layer
+  // record survives: the layer mesh is only added when volumeMl > 0 (:2595),
+  // so a visible group at 0 mL can only render the main-body sliver in the
+  // vessel's standing colour — pink for an empty flask.
+  liquidGroup.visible = volumeMl > 0;
   return { group: liquidGroup, material: liquidMat };
 }
 
@@ -9437,8 +9441,23 @@ function togglePipetteTool(forceState) {
     // v2.14.11 — a card click re-holds even a mounted tool: the card is the
     // recovery path; "click the 12 px stem in the scene" is not one. The
     // scene pickup stays as well.
+    // v2.14.17 — pickup must also lift the model out of the neck: a card
+    // click happens over the dock, so no scene pointermove fires to move it,
+    // and the model would otherwise keep its parked pose (tip in the neck)
+    // while the pill says IN HAND. Lift straight up from the parked spot
+    // until the tip clears the vessel rim; the next scene pointermove takes
+    // over with the normal held-follow positioning.
+    const mountedBeforePickup = pipetteMountedContainerId
+      ? activeApparatusMap.get(pipetteMountedContainerId)
+      : null;
     isPipetteHeld = true;
     pipetteMountedContainerId = null;
+    if (mountedBeforePickup && pipette3DGroup) {
+      const hW = mountedBeforePickup.preset.heightMm * SCALE_FACTOR;
+      const tipLength = 0.38 * (pipette3DGroup.scale.y || 0.6);
+      const rimClearY = getVesselBaseY(mountedBeforePickup) + hW + tipLength + 0.05;
+      if (pipette3DGroup.position.y < rimClearY) pipette3DGroup.position.y = rimClearY;
+    }
     syncOrbitInteractionLock();
     // v2.12 — first-use hint (floating bar removed; dose + buttons live in the dock)
     if (!previousActive && !pipetteFirstUseToastShown) {
