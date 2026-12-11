@@ -8936,6 +8936,23 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   return record;
 }
 
+// v2.14.18 — highlight rings follow selectedApparatusId. Extracted from
+// selectApparatus so a card-click re-select (direct assignment —
+// selectApparatus() would recurse via setApparatusType) can refresh them
+// too. Behaviour identical to the inline loop it replaces.
+function refreshSelectionRings() {
+  for (const item of activeApparatusMap.values()) {
+    const isSel = item.id === selectedApparatusId;
+    const ring = item.group.children.find(c => c.userData.isHighlightRing);
+    if (ring) {
+      ring.visible = isSel;
+      ring.material.color.setHex(COLOR_MINT);
+      const r = getApparatusWorldRadius(item.preset) / 1.12;
+      ring.scale.set(r * 1.15, r * 1.15, 1);
+    }
+  }
+}
+
 function selectApparatus(id, { focus = true, render = true } = {}) {
   stopShaking(true); // a shake belongs to the previously selected vessel
   const syncToolRings = (selId) => {
@@ -8998,16 +9015,7 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
   selectedApparatusId = activeApparatusMap.has(id) ? id : null;
   if (selectedApparatusId) lastSelectedApparatusId = selectedApparatusId;
 
-  for (const item of activeApparatusMap.values()) {
-    const isSel = item.id === selectedApparatusId;
-      const ring = item.group.children.find(c => c.userData.isHighlightRing);
-    if (ring) {
-      ring.visible = isSel;
-      ring.material.color.setHex(COLOR_MINT);
-      const r = getApparatusWorldRadius(item.preset) / 1.12;
-      ring.scale.set(r * 1.15, r * 1.15, 1);
-    }
-  }
+  refreshSelectionRings();
 
   syncToolRings(null);
 
@@ -11187,15 +11195,24 @@ function setApparatusType(type, resetCapacity = true) {
   } else {
     if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe") selectApparatus(null);
 
-    // v2.14.12 — make the dock-card selection real: a card click leaves no
-    // vessel scene-selected, so refresh the "last vessel" fallback from the
-    // clicked type. Guarded by !selectedApparatusId, so a live scene
-    // selection (set before setApparatusType in selectApparatus) is never
-    // overwritten; with no vessel of this type on the bench the fallback
-    // becomes null, so Delete can never bin a wrong-type vessel.
-    if (!selectedApparatusId) {
+    // v2.14.18 — make the dock-card selection real: a card click selects
+    // the clicked type's vessel. If the current selection is not already
+    // a live vessel of the clicked type, re-select the first live vessel
+    // of that type. Direct assignment — selectApparatus() would recurse
+    // (selectApparatus -> setApparatusType). The type-match condition is
+    // what makes this safe: a scene-selected B002 survives a beaker-card
+    // click, and a scene selection is only replaced when the user
+    // explicitly clicks a card of a different type. No vessel of the
+    // type -> both ids null, so Delete can never bin a wrong-type vessel.
+    // Subsumes the v2.14.12 lastSelected-only refresh, which Pick/Drop/
+    // Delete never consult while selectedApparatusId is a live vessel.
+    const currentSelected = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+    const currentIsClickedType = !!(currentSelected && !currentSelected.deleted && currentSelected.type === type);
+    if (!currentIsClickedType) {
       const firstOfType = getAllActiveApparatus().find(it => !it.deleted && it.type === type);
-      lastSelectedApparatusId = firstOfType ? firstOfType.id : null;
+      selectedApparatusId = firstOfType ? firstOfType.id : null;
+      lastSelectedApparatusId = selectedApparatusId;
+      refreshSelectionRings();
     }
 
     // v2.14.7 — flat if/else (the old nested ternary hid a paren-count trap).
