@@ -7885,10 +7885,9 @@ function toggleGasSyringeTool(forceState) {
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPlacementActive) togglePlacementMode(false);
-    // v2.14.8 — re-hold an already-active, unmounted tool (see dropper).
-    if (!gasSyringeMountedContainerId) {
-      isGasSyringeHeld = true;
-    }
+    // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
+    isGasSyringeHeld = true;
+    gasSyringeMountedContainerId = null;
     syncOrbitInteractionLock();
     if (!previousActive && !gasSyringeFirstUseToastShown) {
       gasSyringeFirstUseToastShown = true;
@@ -9290,6 +9289,29 @@ function restoreApparatusHighlightRing(item) {
 }
 
 // --- PIPETTE LIQUID TRANSFER MECHANICS (ASPIRATE & DISPENSE) ---
+// v2.14.11 — the Dropper card pill must say whether the tool is IN HAND or
+// PARKED: "ACTIVE" alone lies when the dropper sits mounted in a vessel or
+// on the bench while the card still reads ACTIVE. NOTE: #dropper-card-status
+// does not exist in the markup; the live pill on the card is #badge-dropper.
+const PIPETTE_PARKED_TYPE_LABELS = { beaker: "BEAKER", flask: "FLASK", testtube: "TEST TUBE", roundflask: "ROUND FLASK", gaschamber: "CHAMBER" };
+function syncPipetteCardStatus() {
+  const badgeDropper = $("#badge-dropper");
+  if (!badgeDropper) return;
+  let label = "READY";
+  if (isPipetteToolActive) {
+    if (isPipetteHeld) {
+      label = "ACTIVE · IN HAND";
+    } else if (pipetteMountedContainerId) {
+      const mounted = activeApparatusMap.get(pipetteMountedContainerId);
+      const typeLabel = mounted ? (PIPETTE_PARKED_TYPE_LABELS[mounted.type] || "VESSEL") : "VESSEL";
+      label = `ACTIVE · PARKED IN ${typeLabel}`;
+    } else {
+      label = "ACTIVE · ON BENCH";
+    }
+  }
+  badgeDropper.textContent = label;
+}
+
 function togglePipetteTool(forceState) {
   const previousActive = isPipetteToolActive;
   isPipetteToolActive = typeof forceState === "boolean" ? forceState : !isPipetteToolActive;
@@ -9301,12 +9323,11 @@ function togglePipetteTool(forceState) {
     // v2.14.8 — symmetric one-tool-in-hand: activating the dropper also
     // parks the thermometer, or it steals the scene click (thermometer first).
     if (isThermometerToolActive) toggleThermometerTool(false);
-    // v2.14.8 — re-hold an already-active, unmounted tool: a card click is a
-    // recovery path after a put-down. The mounted guard stays — a mounted
-    // tool is picked up by clicking it in the scene (fixed by the 5 px rule).
-    if (!pipetteMountedContainerId) {
-      isPipetteHeld = true;
-    }
+    // v2.14.11 — a card click re-holds even a mounted tool: the card is the
+    // recovery path; "click the 12 px stem in the scene" is not one. The
+    // scene pickup stays as well.
+    isPipetteHeld = true;
+    pipetteMountedContainerId = null;
     syncOrbitInteractionLock();
     // v2.12 — first-use hint (floating bar removed; dose + buttons live in the dock)
     if (!previousActive && !pipetteFirstUseToastShown) {
@@ -9329,14 +9350,8 @@ function togglePipetteTool(forceState) {
   btn?.setAttribute("aria-pressed", String(isPipetteToolActive));
   if (btnPill) btnPill.textContent = isPipetteToolActive ? "ACTIVE" : "USE";
 
-  const badgeDropper = $("#badge-dropper");
-  if (badgeDropper) badgeDropper.textContent = isPipetteToolActive ? "ACTIVE" : "READY";
-
-  const cardStatus = $("#dropper-card-status");
-  if (cardStatus) {
-    cardStatus.textContent = isPipetteToolActive ? "ACTIVE" : "READY";
-    cardStatus.classList.toggle("is-active", isPipetteToolActive);
-  }
+  // v2.14.11 — the card pill says IN HAND vs PARKED (see syncPipetteCardStatus).
+  syncPipetteCardStatus();
 
   const addDropper = $("#add-dropper");
   const dropperState = $("#place-dropper-state");
@@ -9805,10 +9820,9 @@ function toggleThermometerTool(forceState) {
     // v2.14.8 — symmetric one-tool-in-hand: activating the thermometer also
     // parks the dropper, or the dropper steals the scene click back.
     if (isPipetteToolActive) togglePipetteTool(false);
-    // v2.14.8 — re-hold an already-active, unmounted tool (see dropper).
-    if (!thermometerMountedContainerId) {
-      isThermometerHeld = true;
-    }
+    // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
+    isThermometerHeld = true;
+    thermometerMountedContainerId = null;
     syncOrbitInteractionLock();
   } else {
     isThermometerHeld = false;
@@ -10667,7 +10681,10 @@ function updateApparatusActionDock(type) {
   if (dropperExactDock) {
     // v2.14.9 — keep Pick/Drop visible while the dropper holds liquid,
     // even when the user has selected the destination vessel instead.
-    dropperExactDock.hidden = (type !== "dropper" && pipetteVolumeMl <= 0);
+    // v2.14.11 — and while the dropper tool is active at all: with an
+    // empty parked dropper and a vessel selected, the bypass buttons were
+    // hidden in exactly the state where the scene clicks cannot pick.
+    dropperExactDock.hidden = (type !== "dropper" && pipetteVolumeMl <= 0 && !isPipetteToolActive);
   }
 
   const gasSyringeExactDock = $("#gassyringe-exact-dock");
@@ -11128,6 +11145,7 @@ function renderRecycleList() {
 }
 
 function updateUI() {
+  syncPipetteCardStatus(); // v2.14.11 — card pill follows HELD vs PARKED, not only ACTIVE
   renderInventoryList();
   renderRecycleList();
   syncBurnerControlRoomUI();
@@ -11413,6 +11431,14 @@ function onPointerDown(evt) {
     return;
   }
 
+  // v2.14.11 — release keyboard focus from any dock input/select: without
+  // this, Delete/Backspace/Space die in the keydown handler's isInputActive
+  // guard forever after typing a dose, because a scene click never moves
+  // focus off the input (the canvas has no tabindex, and nothing blurs it).
+  if (document.activeElement && document.activeElement !== document.body) {
+    document.activeElement.blur();
+  }
+
   // --- A. RIGHT-CLICK ACTIONS (evt.button === 2) ---
   if (evt.button === 2) {
     evt.preventDefault();
@@ -11502,6 +11528,7 @@ function onPointerDown(evt) {
           }
 
           showToast(`Dropper placed in ${getApparatusDisplayName(targetItem)} (Left-click to pick up)`);
+          syncPipetteCardStatus(); // v2.14.11 — pill flips to PARKED at the moment it parks
           syncOrbitInteractionLock();
         } else {
           // v2.12 — Standard Right-click = Dispense liquid (swapped: Left = Pick, Right = Drop)
@@ -11530,10 +11557,22 @@ function onPointerDown(evt) {
           }
 
           showToast("Dropper placed on lab bench (Left-click to pick up)");
+          syncPipetteCardStatus(); // v2.14.11 — pill flips to ON BENCH at the moment it parks
           syncOrbitInteractionLock();
         }
         return;
       }
+    }
+
+    // v2.14.11 — active but parked: a right-click must not die silently.
+    // (No auto-pick-up-then-dispense — the toast names the one step that
+    // fixes it.)
+    if (isPipetteToolActive && !isPipetteHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit) {
+        showToast("Dropper is parked — left-click it to pick it up first");
+      }
+      return;
     }
 
     // 3. Gas Syringe Right-Click: Shift = park in chamber, else Inject / place on bench
@@ -11658,6 +11697,9 @@ function onPointerDown(evt) {
       evt.stopImmediatePropagation();
       isPipetteHeld = true;
       pipetteMountedContainerId = null;
+      // v2.14.11 — a silent pickup reads as "I clicked and nothing
+      // happened": say the tool is in hand and what to do next.
+      showToast("Dropper in hand — left-click a vessel to Pick, right-click to Drop");
       syncOrbitInteractionLock();
       selectApparatus("dropper", { focus: false });
       const dragCap = createDragPlaneCapture(
@@ -12610,6 +12652,7 @@ function onPointerUp(evt) {
       }
     }
     activeDragSession = null;
+    syncPipetteCardStatus(); // v2.14.11 — pill follows the new parked state after a drag put-down
     syncOrbitInteractionLock();
     return;
   }
@@ -13852,6 +13895,9 @@ function bindEventListeners() {
       return;
     }
     setTransferDose(num, true);
+    // v2.14.11 — release focus so the Enter path does not trap Delete/
+    // Backspace/Space in the keydown handler's isInputActive guard.
+    inputEl.blur();
   };
 
   on($("#custom-dose-apply"), "click", () => applyExactDoseFromInput($("#custom-dose-input")));
@@ -13981,9 +14027,17 @@ function bindEventListeners() {
 
     // 2. Delete: PERMANENTLY REMOVE / SEND TO RECYCLE BIN (Khatam / Delete ho jaye)
     if (evt.key === "Delete" || evt.code === "Delete") {
-      if (selectedApparatusId && selectedApparatusId !== "dropper" && selectedApparatusId !== "thermometer") {
+      // v2.14.11 — Delete on a selected TOOL falls back to the last selected
+      // vessel: one stem-click must not turn Delete into "remove the
+      // dropper and flush its contents". (lastSelectedApparatusId is only
+      // ever a vessel id, and .has() guards a stale one.)
+      let deleteTargetId = selectedApparatusId;
+      if (deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe") {
+        deleteTargetId = lastSelectedApparatusId && activeApparatusMap.has(lastSelectedApparatusId) ? lastSelectedApparatusId : null;
+      }
+      if (deleteTargetId && deleteTargetId !== "dropper" && deleteTargetId !== "thermometer" && deleteTargetId !== "gassyringe") {
         evt.preventDefault();
-        const idToRemove = selectedApparatusId;
+        const idToRemove = deleteTargetId;
         const itemToRemove = activeApparatusMap.get(idToRemove);
         if (itemToRemove) itemToRemove.recycleReason = "deleted"; // v2.11.1 — bin label tells the truth
         removeToRecycleBin(idToRemove);
