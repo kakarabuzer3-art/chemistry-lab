@@ -8073,7 +8073,12 @@ function initGasSyringe3DModel() {
 // species — the dominant one. A second, different gas into a non-empty
 // syringe is REFUSED ("vent it first").
 function aspirateGasFromChamber(item, requestedMoles = null) {
-  if (!item || !item.gasState || item.type === "burner") return false;
+  // v2.14.13 — no silent returns on the Draw path: say why it cannot draw.
+  if (!item || !item.gasState || item.type === "burner") {
+    showToast("Cannot draw gas from that chamber");
+    console.warn("[lab-draw] blocked: no gas chamber", { itemId: item ? item.id : null });
+    return false;
+  }
   const comps = ensureGasComponents(item.gasState, item.preset.capacityMl);
   if (comps.length === 0) {
     showToast(`${getApparatusDisplayName(item)} (${item.id}) is empty — no gas to draw`);
@@ -8094,7 +8099,12 @@ function aspirateGasFromChamber(item, requestedMoles = null) {
     ? requestedMoles
     : getActiveSyringeAmount(dominant.moles, true);
   const drawAmount = Math.min(targetAmount, dominant.moles, spaceLeft);
-  if (!(drawAmount > 0.00001)) return false;
+  // v2.14.13 — no silent returns on the Draw path: show the numbers.
+  if (!(drawAmount > 0.00001)) {
+    showToast(`Cannot draw: dose ${formatMoles(targetAmount)} · in chamber ${formatMoles(dominant.moles)} · space ${formatMoles(spaceLeft)}`);
+    console.warn("[lab-draw] blocked: drawAmount too small", { itemId: item.id, targetAmount, chamberMoles: dominant.moles, spaceLeft });
+    return false;
+  }
   const taken = removeGasFromChamber(item, dominant.specId, drawAmount);
   if (taken <= 0) return false;
   const sourceTemp = item.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
@@ -9379,7 +9389,12 @@ function togglePipetteTool(forceState) {
 
 // Liquid Aspiration (Drawing exact requested mL from Beaker/Flask)
 function aspirateLiquidFromContainer(item, requestedAmount = null) {
-  if (!item || !item.liquid || item.type === "burner") return false;
+  // v2.14.13 — no silent returns on the Pick path: say why it cannot pick.
+  if (!item || !item.liquid || item.type === "burner") {
+    showToast("Cannot pick from that vessel");
+    console.warn("[lab-pick] blocked: no liquid vessel", { itemId: item ? item.id : null });
+    return false;
+  }
   if (item.liquid.volumeMl <= 0) {
     showToast(`${getApparatusDisplayName(item)} (${item.id}) is empty (0 mL)`);
     return false;
@@ -9395,7 +9410,12 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
     : getActiveTransferAmount(item.liquid.volumeMl, true);
 
   const drawAmount = roundVolumeMl(Math.min(targetAmount, item.liquid.volumeMl, maxAllowed));
-  if (drawAmount <= 0) return false;
+  // v2.14.13 — no silent returns on the Pick path: show the numbers.
+  if (drawAmount <= 0) {
+    showToast(`Cannot pick: dose ${formatVolume(targetAmount, false)} · in vessel ${formatVolume(item.liquid.volumeMl, false)} · space ${formatVolume(maxAllowed, false)}`);
+    console.warn("[lab-pick] blocked: drawAmount <= 0", { targetId: item.id, targetAmount, volumeMl: item.liquid.volumeMl, maxAllowed });
+    return false;
+  }
 
   const sourceTemp = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
 
@@ -9570,6 +9590,7 @@ function executeDirectPick() {
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
   if (!vessels.length) {
     showToast("Add a Beaker or Conical Flask first");
+    console.warn("[lab-pick] blocked: no liquid vessels on bench");
     return;
   }
   const hovered = pipetteTargetApparatus?.liquid && !pipetteTargetApparatus.deleted ? pipetteTargetApparatus : null;
@@ -9580,9 +9601,24 @@ function executeDirectPick() {
   // is stale after a mount/drop, so it must never beat an explicit selection.
   const target = selected || hovered || vessels.find(v => v.liquid.volumeMl > 0) || vessels[0];
 
+  // v2.14.13 — instrument the Pick path so a silent Pick can never happen
+  // again without a console trace (settles the v2.14.12 dock-Pick paradox).
+  console.info("[lab-pick]", {
+    targetId: target ? target.id : null,
+    targetType: target ? target.type : null,
+    targetVolumeMl: target && target.liquid ? target.liquid.volumeMl : null,
+    dose: selectedTransferDoseMl,
+    pipetteVolumeMl,
+    pipetteMaxCapacityMl,
+    isPipetteHeld,
+    mounted: pipetteMountedContainerId || null,
+  });
+
   if (!isPipetteToolActive) togglePipetteTool(true);
   if (aspirateLiquidFromContainer(target)) {
     lastAspiratedFromId = target.id;
+  } else {
+    console.warn("[lab-pick] blocked: aspirate returned false", { targetId: target.id });
   }
 }
 
@@ -9609,6 +9645,16 @@ function executeDirectDrop() {
       || selected
       || vessels[0];
   }
+
+  // v2.14.13 — entry log only (Drop already toasts); for correlation with [lab-pick].
+  console.info("[lab-drop]", {
+    targetId: target ? target.id : null,
+    targetType: target ? target.type : null,
+    dose: selectedTransferDoseMl,
+    pipetteVolumeMl,
+    isPipetteHeld,
+    mounted: pipetteMountedContainerId || null,
+  });
 
   if (!isPipetteToolActive) togglePipetteTool(true);
   dispenseLiquidIntoContainer(target);
@@ -11821,6 +11867,19 @@ function onPointerDown(evt) {
       return;
     }
     return;
+  }
+
+  // v2.14.13 — active but parked: a LEFT-click on a vessel must not die
+  // silently in branch 5 either. Same toast as the parked right-click;
+  // no auto-pick-up (v2.14.11 precedent).
+  if (isPipetteToolActive && !isPipetteHeld) {
+    const parkedHit = findApparatusUnderPointer(evt);
+    if (parkedHit) {
+      showToast("Dropper is parked — left-click it to pick it up first");
+      return;
+    }
+    // No hit: fall through to branch 5 / deselect — clicking empty bench
+    // while parked is just a deselect, no toast.
   }
 
   if (isPipetteToolActive && isPipetteHeld && !activeDragSession) {
