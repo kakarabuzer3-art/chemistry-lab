@@ -8572,6 +8572,7 @@ function handleDockDragEnd(evt) {
               pipette3DGroup.visible = true;
             }
             showToast(`Dropper placed in ${getApparatusDisplayName(hitApp.record)} (Left-click to pick up)`);
+            syncPipetteCardStatus(); // v2.14.12 — pill follows the new parked state after a dock-drag mount
           } else {
             isPipetteHeld = false;
             pipetteMountedContainerId = null;
@@ -8584,6 +8585,7 @@ function handleDockDragEnd(evt) {
               pipette3DGroup.visible = true;
             }
             showToast("Dropper placed on lab bench (Left-click to pick up)");
+            syncPipetteCardStatus(); // v2.14.12 — pill follows the new bench state after a dock-drag place
           }
         } else if (dockDragSession.type === "gassyringe") {
           toggleGasSyringeTool(true);
@@ -9574,7 +9576,9 @@ function executeDirectPick() {
   const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.liquid)
     ? activeApparatusMap.get(selectedApparatusId)
     : null;
-  const target = hovered || selected || vessels.find(v => v.liquid.volumeMl > 0) || vessels[0];
+  // v2.14.12 — selected-first, mirroring Drop (v2.14.9): the hovered vessel
+  // is stale after a mount/drop, so it must never beat an explicit selection.
+  const target = selected || hovered || vessels.find(v => v.liquid.volumeMl > 0) || vessels[0];
 
   if (!isPipetteToolActive) togglePipetteTool(true);
   if (aspirateLiquidFromContainer(target)) {
@@ -10987,6 +10991,17 @@ function setApparatusType(type, resetCapacity = true) {
     // lab spec standard card
   } else {
     if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe") selectApparatus(null);
+
+    // v2.14.12 — make the dock-card selection real: a card click leaves no
+    // vessel scene-selected, so refresh the "last vessel" fallback from the
+    // clicked type. Guarded by !selectedApparatusId, so a live scene
+    // selection (set before setApparatusType in selectApparatus) is never
+    // overwritten; with no vessel of this type on the bench the fallback
+    // becomes null, so Delete can never bin a wrong-type vessel.
+    if (!selectedApparatusId) {
+      const firstOfType = getAllActiveApparatus().find(it => !it.deleted && it.type === type);
+      lastSelectedApparatusId = firstOfType ? firstOfType.id : null;
+    }
 
     // v2.14.7 — flat if/else (the old nested ternary hid a paren-count trap).
     let activeCap;
@@ -14032,7 +14047,11 @@ function bindEventListeners() {
       // dropper and flush its contents". (lastSelectedApparatusId is only
       // ever a vessel id, and .has() guards a stale one.)
       let deleteTargetId = selectedApparatusId;
-      if (deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe") {
+      // v2.14.12 — fallback also covers the null case: a card click leaves
+      // no vessel scene-selected, so a null selection must resolve through
+      // lastSelectedApparatusId (refreshed by setApparatusType) instead of
+      // falling through to the tool blocks below.
+      if (!deleteTargetId || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe") {
         deleteTargetId = lastSelectedApparatusId && activeApparatusMap.has(lastSelectedApparatusId) ? lastSelectedApparatusId : null;
       }
       if (deleteTargetId && deleteTargetId !== "dropper" && deleteTargetId !== "thermometer" && deleteTargetId !== "gassyringe") {
@@ -14044,6 +14063,10 @@ function bindEventListeners() {
         showToast("Apparatus sent to Recycle Bin");
         return;
       }
+      // v2.14.12 — no vessel to delete: say so and stop. Delete must never
+      // reach the tool blocks below when nothing is selected.
+      showToast("Select an equipment in the 3D scene first, then press Delete");
+      return;
       if (isThermometerToolActive || selectedApparatusId === "thermometer") {
         evt.preventDefault();
         toggleThermometerTool(false);
