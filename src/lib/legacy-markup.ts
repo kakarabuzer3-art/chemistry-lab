@@ -139,27 +139,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
             </button>
 
-            <!-- Category Button: Gas Supply (v2.14.6 — cylinders + diffusion hose) -->
-            <button class="category-nav-card" id="cat-card-gassupply" type="button" aria-label="Open Gas Supply">
-              <div class="cat-card-left">
-                <span class="cat-card-icon">
-                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                    <path d="M9 2.5h6M10 2.5V5h4V2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                    <rect x="8" y="5" width="8" height="15" rx="3" stroke="currentColor" stroke-width="1.6"/>
-                    <path d="M10 9.5h4M10 13h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                  </svg>
-                </span>
-                <div class="cat-card-text">
-                  <strong class="cat-card-title">Gas Supply</strong>
-                </div>
-              </div>
-              <div class="cat-card-right">
-                <span class="cat-card-arrow" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
-              </div>
-            </button>
           </div>
         </div>
 
@@ -187,7 +166,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.14.19 · 2026-12-11</span>
+              <span class="version-text">v2.14.20 · 2026-12-11</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -466,11 +445,11 @@ export const legacyMarkup = `<main class="app-shell">
               <div class="transfer-dose-section" id="shake-dock" hidden>
                 <div class="transfer-dose-label-row">
                   <span class="dose-subheading">Hand Shake / Swirl</span>
-                  <span class="dose-capacity-hint">Physical mixing · colour only</span>
                 </div>
                 <div class="dock-transfer-actions">
                   <button class="dock-action-btn pick-btn" id="shake-btn" type="button" title="Hold to shake the selected vessel — layers mix into one uniform colour">Shake (hold S)</button>
                 </div>
+                <div class="dock-dropper-hint" id="shake-mix-line">Uniform colour</div>
               </div>
 
               <!-- Primary and Secondary Actions -->
@@ -482,9 +461,6 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="action-dock-sub-buttons">
                   <button class="action-btn-secondary" id="thermo-settings-launch-btn" type="button" title="Open Thermometer Settings Studio in Control Room" hidden>
                     <span>⚙ Studio Settings</span>
-                  </button>
-                  <button class="action-btn-secondary" id="cylinder-fill-dock-btn" type="button" title="Fill the selected chamber with one 1× charge (~1 atm)" hidden>
-                    <span>Fill Chamber · 1×</span>
                   </button>
                   <button class="action-btn-secondary" id="apparatus-specs-toggle-btn" type="button" title="View Lab Standards and Specifications">
                     <span>ℹ Standards</span>
@@ -1052,128 +1028,6 @@ export const legacyMarkup = `<main class="app-shell">
             </div>
           </div>
       </div>
-
-        <!-- ========================================== -->
-        <!-- VIEW PAGE 5: GAS SUPPLY (CYLINDERS + HOSE)  -->
-        <!-- ========================================== -->
-        <div class="dock-page" id="dock-page-gassupply" hidden>
-          <!-- Navigation Back Bar -->
-          <div class="subpage-nav-bar">
-            <button class="subpage-back-button" id="gassupply-back-btn" type="button" title="Return to Categories">
-              <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Back to Categories</span>
-            </button>
-          </div>
-
-          <div class="subpage-header" id="gassupply-subpage-header">
-            <div class="subpage-header-left">
-              <span class="subpage-header-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" class="m-svg">
-                  <path d="M9 2.5h6M10 2.5V5h4V2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                  <rect x="8" y="5" width="8" height="15" rx="3" stroke="currentColor" stroke-width="1.8"/>
-                  <path d="M10 9.5h4M10 13h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-                  <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                </svg>
-              </span>
-              <span class="section-eyebrow subpage-title-text">GAS SUPPLY</span>
-            </div>
-            <div class="subpage-header-right"></div>
-          </div>
-
-          <!-- One cylinder per gas — click a card to select its gas, double-click to add it to the bench -->
-          <div class="measuring-grid" role="region" aria-label="Gas cylinders, one per gas">
-            <article class="measuring-card" id="card-cylinder-h2" data-type="gascylinder" data-gas="gas:hydrogen" tabindex="0" role="button" aria-label="Hydrogen Gas Cylinder">
-              <div class="card-header-row">
-                <div class="card-type-icon cyl-h2">
-                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                    <path d="M9 2.5h6M10 2.5V5h4V2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                    <rect x="8" y="5" width="8" height="15" rx="3" stroke="currentColor" stroke-width="1.6"/>
-                    <path d="M10 9.5h4M10 13h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                  </svg>
-                </div>
-              </div>
-              <div class="card-info">
-                <strong class="card-title">H₂ Cylinder</strong>
-              </div>
-            </article>
-
-            <article class="measuring-card" id="card-cylinder-o2" data-type="gascylinder" data-gas="gas:oxygen" tabindex="0" role="button" aria-label="Oxygen Gas Cylinder">
-              <div class="card-header-row">
-                <div class="card-type-icon cyl-o2">
-                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                    <path d="M9 2.5h6M10 2.5V5h4V2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                    <rect x="8" y="5" width="8" height="15" rx="3" stroke="currentColor" stroke-width="1.6"/>
-                    <path d="M10 9.5h4M10 13h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                  </svg>
-                </div>
-              </div>
-              <div class="card-info">
-                <strong class="card-title">O₂ Cylinder</strong>
-              </div>
-            </article>
-
-            <article class="measuring-card" id="card-cylinder-cl2" data-type="gascylinder" data-gas="gas:chlorine" tabindex="0" role="button" aria-label="Chlorine Gas Cylinder">
-              <div class="card-header-row">
-                <div class="card-type-icon cyl-cl2">
-                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                    <path d="M9 2.5h6M10 2.5V5h4V2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                    <rect x="8" y="5" width="8" height="15" rx="3" stroke="currentColor" stroke-width="1.6"/>
-                    <path d="M10 9.5h4M10 13h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                  </svg>
-                </div>
-              </div>
-              <div class="card-info">
-                <strong class="card-title">Cl₂ Cylinder</strong>
-              </div>
-            </article>
-
-            <article class="measuring-card" id="card-cylinder-n2" data-type="gascylinder" data-gas="gas:nitrogen" tabindex="0" role="button" aria-label="Nitrogen Gas Cylinder">
-              <div class="card-header-row">
-                <div class="card-type-icon cyl-n2">
-                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                    <path d="M9 2.5h6M10 2.5V5h4V2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                    <rect x="8" y="5" width="8" height="15" rx="3" stroke="currentColor" stroke-width="1.6"/>
-                    <path d="M10 9.5h4M10 13h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    <path d="M7 20h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                  </svg>
-                </div>
-              </div>
-              <div class="card-info">
-                <strong class="card-title">N₂ Cylinder</strong>
-              </div>
-            </article>
-          </div>
-
-          <!-- Selected cylinder: size + remaining supply + fill -->
-          <div class="thermo-studio-section" id="gascylinder-control-dock">
-            <div class="studio-section-title">Selected Cylinder</div>
-            <div class="burner-thermal-readout"><span class="gc-colour-dot" id="cylinder-gas-dot"></span><strong id="cylinder-gas-text">H₂ · Hydrogen</strong></div>
-            <div class="action-dock-field">
-              <label class="action-dock-label" for="cylinder-size-select">Cylinder Size:</label>
-              <select class="action-dock-select" id="cylinder-size-select" aria-label="Cylinder size">
-                <option value="5000">5 L · 150 bar (31.0 mol)</option>
-                <option value="10000" selected>10 L · 150 bar (62.1 mol)</option>
-              </select>
-            </div>
-            <div class="burner-thermal-readout" id="cylinder-remaining">No Hydrogen cylinder on the bench yet</div>
-            <button class="dock-action-btn pick-btn" id="cylinder-fill-btn" type="button" title="Fill the selected chamber with one 1x charge (~1 atm)">Fill Chamber · 1× Charge</button>
-            <div class="dock-dropper-hint">Needs a Gas Chamber on the bench.</div>
-          </div>
-
-          <!-- Diffusion hose: valve to valve -->
-          <div class="thermo-studio-section" id="gas-hose-section">
-            <div class="studio-section-title">Diffusion Hose</div>
-            <div class="burner-thermal-readout" id="hose-status">No hose connected.</div>
-            <div class="dock-transfer-actions">
-              <button class="dock-action-btn pick-btn" id="hose-arm-btn" type="button" aria-pressed="false" title="Click a chamber valve, then a second valve">Connect Hose</button>
-              <button class="dock-action-btn flush-btn" id="hose-disconnect-btn" type="button" disabled>Disconnect</button>
-            </div>
-            <div class="dock-dropper-hint">Click two chamber valves to connect.</div>
-          </div>
-        </div>
 
         <!-- ========================================== -->
       <!-- Draggable Mouse Resizer Handle (Width expansion / resizing like VS Code & Figma) -->
