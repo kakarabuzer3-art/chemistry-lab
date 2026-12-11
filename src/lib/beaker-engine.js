@@ -9713,8 +9713,9 @@ function executeDirectPick() {
     return;
   }
   const hovered = pipetteTargetApparatus?.liquid && !pipetteTargetApparatus.deleted ? pipetteTargetApparatus : null;
-  const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.liquid)
-    ? activeApparatusMap.get(selectedApparatusId)
+  const selectedId = selectedApparatusId || lastSelectedApparatusId;
+  const selected = (selectedId && activeApparatusMap.get(selectedId)?.liquid)
+    ? activeApparatusMap.get(selectedId)
     : null;
   // v2.14.12 — selected-first, mirroring Drop (v2.14.9): the hovered vessel
   // is stale after a mount/drop, so it must never beat an explicit selection.
@@ -9752,8 +9753,9 @@ function executeDirectDrop() {
     return;
   }
   const hovered = pipetteTargetApparatus?.liquid && !pipetteTargetApparatus.deleted ? pipetteTargetApparatus : null;
-  const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.liquid)
-    ? activeApparatusMap.get(selectedApparatusId)
+  const selectedId = selectedApparatusId || lastSelectedApparatusId;
+  const selected = (selectedId && activeApparatusMap.get(selectedId)?.liquid)
+    ? activeApparatusMap.get(selectedId)
     : null;
   // v2.14.15 — selected/hovered are user intent and are never stale: the
   // hover refreshes on every pointermove while the dropper is held, and a
@@ -14189,7 +14191,7 @@ function bindEventListeners() {
     }
 
     // 'Space' hotkey: Quick Pick / Drop (do not hijack focused buttons/links)
-    const isButtonFocused = !!(activeEl && (activeEl.tagName === "BUTTON" || activeEl.tagName === "A" || activeEl.getAttribute?.("role") === "button"));
+    const isButtonFocused = !!(activeEl && (activeEl.tagName === "BUTTON" || activeEl.tagName === "A" || (activeEl.getAttribute?.("role") === "button" && !activeEl.classList?.contains("measuring-card"))));
     if (evt.code === "Space" && !isPlacementActive && !isButtonFocused) {
       evt.preventDefault();
       if (evt.shiftKey) {
