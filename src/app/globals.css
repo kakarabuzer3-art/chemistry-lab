@@ -1277,7 +1277,7 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   bottom: max(12px, env(safe-area-inset-bottom));
   right: max(12px, env(safe-area-inset-right));
   background: #0d0e13;
-/* v2.14.19 — small + simple dock: default 296 px (was 352 px), min 264 px.
+  /* v2.14.19 — small + simple dock: default 296 px (was 352 px), min 264 px.
      Resizer max stays 480 px — the user can still widen by dragging. */
   width: var(--panel-width, 296px);
   min-width: 264px;
@@ -1432,6 +1432,15 @@ body.is-resizing-panel * {
 .panel-content > .dock-page.is-active {
   flex: 1;
   min-height: 0;
+}
+
+/* v2.14.20 — Heating page pins to the top: it is a short page (nav +
+   header + 3 cards), and the shared flex: 1 above stretched it to the full
+   panel height, leaving a tall empty area the sections sank into. Sizing
+   to content puts Back + header + cards directly under the panel header,
+   like the Measuring page. */
+#dock-page-heating.is-active {
+  flex: none;
 }
 
 @keyframes pageFadeIn {
@@ -1868,55 +1877,6 @@ body.is-resizing-panel * {
   background: rgba(45, 212, 191, 0.26);
   border-color: rgba(45, 212, 191, 0.62);
   color: #ccfbf1;
-}
-
-/* v2.14.6 — Gas cylinder accents, one colour per gas (CHAMBER_DISPLAY_HEX) */
-.card-type-icon.cyl-h2 {
-  background: rgba(248, 250, 252, 0.12);
-  border-color: rgba(248, 250, 252, 0.4);
-  color: #f1f5f9;
-}
-
-.measuring-card.is-active .card-type-icon.cyl-h2 {
-  background: rgba(248, 250, 252, 0.24);
-  border-color: rgba(248, 250, 252, 0.65);
-  color: #ffffff;
-}
-
-.card-type-icon.cyl-o2 {
-  background: rgba(2, 132, 199, 0.14);
-  border-color: rgba(2, 132, 199, 0.38);
-  color: #38bdf8;
-}
-
-.measuring-card.is-active .card-type-icon.cyl-o2 {
-  background: rgba(2, 132, 199, 0.26);
-  border-color: rgba(2, 132, 199, 0.62);
-  color: #bae6fd;
-}
-
-.card-type-icon.cyl-cl2 {
-  background: rgba(101, 163, 13, 0.14);
-  border-color: rgba(101, 163, 13, 0.4);
-  color: #a3e635;
-}
-
-.measuring-card.is-active .card-type-icon.cyl-cl2 {
-  background: rgba(101, 163, 13, 0.26);
-  border-color: rgba(101, 163, 13, 0.65);
-  color: #d9f99d;
-}
-
-.card-type-icon.cyl-n2 {
-  background: rgba(139, 92, 246, 0.14);
-  border-color: rgba(139, 92, 246, 0.4);
-  color: #a78bfa;
-}
-
-.measuring-card.is-active .card-type-icon.cyl-n2 {
-  background: rgba(139, 92, 246, 0.26);
-  border-color: rgba(139, 92, 246, 0.65);
-  color: #ede9fe;
 }
 
 .card-type-icon.spec-accent {
@@ -3617,9 +3577,9 @@ body.is-resizing-panel * {
   /* v2.14.19 — trigger moved to top-left per Abuzer; the thermometer HUD
      shifted down (top: 56px) so the two never overlap. */
   top: 12px;
-  bottom: auto;
   left: 12px;
   right: auto;
+  bottom: auto;
   z-index: 25;
   display: inline-flex;
   align-items: center;
@@ -3739,9 +3699,9 @@ body.is-resizing-panel * {
 @media (width <= 760px) {
   .lab-guide-trigger {
     top: 12px;
-    bottom: auto;
     left: 12px;
-    right: auto; /* v2.11 — cancel the desktop right:374px on mobile */
+    right: auto;
+    bottom: auto;
     padding: 6px 11px;
   }
 }
