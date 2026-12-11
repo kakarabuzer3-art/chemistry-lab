@@ -8224,17 +8224,28 @@ function spawnDroplet(fromPos, toY, colorHex, onHit) {
   const isMicroDrop = selectedTransferDoseMl !== "all" && Number(selectedTransferDoseMl) <= 0.1;
   const radius = isMicroDrop ? 0.013 : (Number(selectedTransferDoseMl) <= 1.0 ? 0.018 : 0.026);
   const dropGeo = new THREE.SphereGeometry(radius, 16, 16);
+  // v2.14.15 — BEFORE: full saturated bulk colour at opacity 0.92 with no
+  // transmission = a glossy solid blue marble. AFTER: the colour is
+  // lightened 50% toward white (a ~2 mm drop has a tiny light path, so it
+  // shows far less colour than the bulk), opacity 0.5, transmission 0.9
+  // (the balance-shield glass pattern) — the drop reads as water, not a bead.
+  const dropColor = new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.5);
   const dropMat = new THREE.MeshPhysicalMaterial({
-    color: colorHex,
+    color: dropColor.getHex(),
     roughness: 0.02,
     ior: 1.333,
     reflectivity: 0.96,
     clearcoat: 0.95,
     clearcoatRoughness: 0.015,
     transparent: true,
-    opacity: 0.92
+    opacity: 0.5,
+    transmission: 0.9,
+    depthWrite: false
   });
   const dropMesh = new THREE.Mesh(dropGeo, dropMat);
+  // v2.14.15 — teardrop stretch while falling: elongated (tall, narrow),
+  // not a perfect sphere. Set once at spawn; updateDroplets only moves it.
+  dropMesh.scale.set(0.8, 1.8, 0.8);
   dropMesh.position.copy(fromPos);
   scene.add(dropMesh);
 
@@ -8255,11 +8266,99 @@ function updateDroplets() {
     d.velocityY -= 0.007 * timeScale; // Gravity acceleration
 
     if (d.mesh.position.y <= d.targetY) {
+      // v2.14.15 — the drop must not just pop out of existence: a ripple
+      // ring + a few specks at the impact point (real time, so it shows
+      // even when the Time Machine is paused). onHit itself is unchanged.
+      spawnDropletImpactFx(d.mesh.position.x, d.targetY, d.mesh.position.z, d.mesh.material.color.getHex());
       scene.remove(d.mesh);
       d.mesh.geometry.dispose();
       d.mesh.material.dispose();
       d.onHit?.();
       activeDroplets.splice(i, 1);
+    }
+  }
+}
+
+// ── v2.14.15 — droplet impact FX: one expanding ripple ring + 4 tiny
+// specks that arc up and fall back. ~0.4 s, real time (performance.now(),
+// not timeScale), then disposed. Minimal on purpose — no splash crown.
+// ──
+const activeDropletFx = []; // { kind, mesh, bornAt, lastT, vx, vy, vz, baseOpacity, targetY }
+
+function spawnDropletImpactFx(x, y, z, colorHex) {
+  if (!scene) return;
+  const ringGeo = new THREE.RingGeometry(0.02, 0.036, 32);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.55,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.position.set(x, y + 0.002, z);
+  scene.add(ring);
+  activeDropletFx.push({ kind: "ring", mesh: ring, bornAt: performance.now(), baseOpacity: 0.55 });
+
+  for (let k = 0; k < 4; k++) {
+    const speckGeo = new THREE.SphereGeometry(0.006, 8, 8);
+    const speckMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false
+    });
+    const speck = new THREE.Mesh(speckGeo, speckMat);
+    speck.position.set(x + (Math.random() - 0.5) * 0.02, y + 0.004, z + (Math.random() - 0.5) * 0.02);
+    scene.add(speck);
+    activeDropletFx.push({
+      kind: "speck",
+      mesh: speck,
+      bornAt: performance.now(),
+      lastT: performance.now(),
+      vx: (Math.random() - 0.5) * 0.3,
+      vy: 0.25 + Math.random() * 0.2,
+      vz: (Math.random() - 0.5) * 0.3,
+      baseOpacity: 0.7,
+      targetY: y
+    });
+  }
+}
+
+function updateDropletFx() {
+  if (!activeDropletFx.length || !scene) return;
+  const now = performance.now();
+  for (let i = activeDropletFx.length - 1; i >= 0; i--) {
+    const fx = activeDropletFx[i];
+    const ageS = (now - fx.bornAt) / 1000;
+    if (fx.kind === "ring") {
+      if (ageS >= 0.4) {
+        scene.remove(fx.mesh);
+        fx.mesh.geometry.dispose();
+        fx.mesh.material.dispose();
+        activeDropletFx.splice(i, 1);
+        continue;
+      }
+      const f = ageS / 0.4;
+      const s = 1 + f * 3; // grows to ~4× its start size
+      fx.mesh.scale.set(s, 1, s);
+      fx.mesh.material.opacity = fx.baseOpacity * (1 - f);
+    } else {
+      if (ageS >= 0.45 || fx.mesh.position.y < fx.targetY) {
+        scene.remove(fx.mesh);
+        fx.mesh.geometry.dispose();
+        fx.mesh.material.dispose();
+        activeDropletFx.splice(i, 1);
+        continue;
+      }
+      const dt = Math.min(0.05, (now - fx.lastT) / 1000);
+      fx.lastT = now;
+      fx.vy -= 1.2 * dt;
+      fx.mesh.position.x += fx.vx * dt;
+      fx.mesh.position.y += fx.vy * dt;
+      fx.mesh.position.z += fx.vz * dt;
+      fx.mesh.material.opacity = fx.baseOpacity * Math.max(0, 1 - ageS / 0.45);
     }
   }
 }
@@ -9550,9 +9649,29 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
 
   const baseY = getVesselBaseY(item);
   const hW = item.preset.heightMm * SCALE_FACTOR;
-  const tipPos = new THREE.Vector3(item.position.x, baseY + hW * 0.72, item.position.z);
   const projectedFill = Math.min(1, item.liquid.volumeMl / item.capacityMl);
   const targetSurfaceY = baseY + (hW * 0.08) + (projectedFill * hW * 0.68);
+  // v2.14.15 — the droplet leaves the dropper TIP, not thin air above the
+  // destination. The glass tip sits 0.38 × scale below the group origin
+  // (see initPipette3DModel: the lathe tip is at local y = -0.38). The
+  // droplet only falls straight down, so the tip spawn is used ONLY when
+  // the tip is over the target vessel — otherwise the droplet would fall
+  // into the source vessel while the transfer goes to the target, a NEW
+  // visual/transfer mismatch. When the tip is not over the target (or the
+  // dropper has no 3D position), the above-target spawn is kept.
+  let tipPos = new THREE.Vector3(item.position.x, baseY + hW * 0.72, item.position.z);
+  if (pipette3DGroup && pipette3DGroup.visible) {
+    const tipScale = pipette3DGroup.scale.y || 0.6;
+    const tipWorld = pipette3DGroup.position.clone();
+    tipWorld.y -= 0.38 * tipScale;
+    const overTarget = Math.hypot(tipWorld.x - item.position.x, tipWorld.z - item.position.z)
+      <= getApparatusWorldRadius(item.preset);
+    if (overTarget) {
+      tipPos = tipWorld;
+      // Never spawn at/below the surface: the droplet would pop with no fall.
+      if (tipPos.y <= targetSurfaceY) tipPos.y = targetSurfaceY + 0.05;
+    }
+  }
 
   // Falling droplet is a visual only — the liquid is already in the vessel.
   spawnDroplet(tipPos, targetSurfaceY, dropletColor.getHex(), () => {
@@ -9617,6 +9736,10 @@ function executeDirectPick() {
   if (!isPipetteToolActive) togglePipetteTool(true);
   if (aspirateLiquidFromContainer(target)) {
     lastAspiratedFromId = target.id;
+    // v2.14.15 — a pick IS a selection of the source vessel: re-aim the
+    // selection at it, so select-on-drop (v2.14.10) cannot hijack the next
+    // drop, and Delete / R / S / shake reselects read the right vessel.
+    selectApparatus(target.id, { focus: false });
   } else {
     console.warn("[lab-pick] blocked: aspirate returned false", { targetId: target.id });
   }
@@ -9632,12 +9755,17 @@ function executeDirectDrop() {
   const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.liquid)
     ? activeApparatusMap.get(selectedApparatusId)
     : null;
-  // v2.14.9 — selected-first. The hovered vessel is stale after a pick
-  // (still the source beaker), so it must never beat an explicit selection.
+  // v2.14.15 — selected/hovered are user intent and are never stale: the
+  // hover refreshes on every pointermove while the dropper is held, and a
+  // selection is explicit. An aimed drop goes to the aimed vessel even
+  // when it is the source vessel (pick it up, put it back). The
+  // anti-source exclusion survives ONLY in the no-aim fallback below, so
+  // a no-aim Drop still prefers a different vessel. This reverses the
+  // v2.14.9 regression test #129 for the AIMED case (see build notes).
   let target = null;
-  if (selected && (selected.id !== lastAspiratedFromId || vessels.length === 1)) {
+  if (selected) {
     target = selected;
-  } else if (hovered && (hovered.id !== lastAspiratedFromId || vessels.length === 1)) {
+  } else if (hovered) {
     target = hovered;
   } else {
     target = vessels.find(v => v.id !== lastAspiratedFromId && (v.capacityMl - (v.liquid.volumeMl + (v.liquid.pendingIncomingMl || 0))) > 0)
@@ -11890,6 +12018,10 @@ function onPointerDown(evt) {
       // v2.12 — Standard Left-click = Aspirate liquid (swapped: Left = Pick, Right = Drop)
       if (aspirateLiquidFromContainer(hit.record)) {
         lastAspiratedFromId = hit.record.id;
+        // v2.14.15 — a pick IS a selection of the source vessel (same as
+        // executeDirectPick above): re-aim so the next dock Drop / Delete /
+        // shake target reads the vessel just picked from.
+        selectApparatus(hit.record.id, { focus: false });
       }
       return;
     }
@@ -15182,6 +15314,7 @@ function renderLoop() {
   syncTimeMachineClock();
 
   updateDroplets();
+  updateDropletFx(); // v2.14.15 — ripple ring + specks after a droplet lands
   updateGlassShards(); // v2.11 — 10 s shard lifetime, fade 8→10 s
   tickMixing(dt); // v2.14.7 — hand shake + magnetic stirrer (real time)
   renderer?.render(scene, camera);
@@ -15212,6 +15345,12 @@ function disposeLabStage() {
     d.mesh.material?.dispose?.();
   }
   activeDroplets.length = 0;
+  for (const fx of activeDropletFx) { // v2.14.15 — ripple/speck meshes
+    scene?.remove(fx.mesh);
+    fx.mesh.geometry?.dispose?.();
+    fx.mesh.material?.dispose?.();
+  }
+  activeDropletFx.length = 0;
   clearGlassShards(); // ── Dispose all persistent glass shard meshes ──
 
   for (const item of [...activeApparatusMap.values(), ...recycledApparatusMap.values()]) {
