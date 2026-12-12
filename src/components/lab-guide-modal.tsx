@@ -101,7 +101,7 @@ export default function LabGuideModal() {
                     <strong>Rotate Apparatus:</strong> Hold <code>R</code> (or <code>Shift + R</code>) to rotate the active vessel, pipette, or thermometer.
                   </li>
                   <li>
-                    <strong>Pipette Dropper:</strong> Left-click a vessel to <em>Pick</em> exact mL; right-click a target vessel to <em>Drop</em>.
+                    <strong>Pipette Dropper:</strong> Left-click a vessel to <em>Pick</em> exact mL; right-click a target vessel to <em>Drop</em>. Keys: <code>P</code> = Pick, <code>D</code> = Drop (same as <code>Space</code> / <code>Shift + Space</code>).
                   </li>
                   <li>
                     <strong>Gas Syringe:</strong> Left-click a chamber to <em>Draw</em> exact mol; right-click a chamber to <em>Inject</em>. A mixed chamber gives only its dominant gas.
@@ -110,7 +110,7 @@ export default function LabGuideModal() {
                     <strong>Heating:</strong> Drag a vessel onto an active Lab Burner tripod grate or place it nearby for radiant heating.
                   </li>
                   <li>
-                    <strong>Mixing (physical, colour only):</strong> Drop a different colour into a vessel and it sits as a visible top layer — it does <em>not</em> blend instantly. Select the vessel and hold <strong>Shake</strong> in the action dock (or hold <code>S</code>) to swirl it uniform: about 3–5 s for a 250 mL vessel, longer for bigger vessels. Or drag the vessel onto a <strong>Magnetic Stirrer</strong> (Heating &amp; Weighing) — a white stir bar spins inside at 200–1200 RPM and mixes hands-free. Boiling also mixes slowly on its own. Temperature is <em>not</em> layered — it blends instantly, so the thermometer reads one temperature throughout. Mixing never causes a chemical reaction.
+                    <strong>Mixing (physical, colour only):</strong> Drop a different colour into a vessel and it sits as a visible top layer — it does <em>not</em> blend instantly. Select the vessel and hold <strong>Shake</strong> in the action dock (or hold <code>S</code>) to swirl it uniform: about 3–5 s for a 250 mL vessel, longer for bigger vessels. Or drag the vessel onto a <strong>Magnetic Stirrer</strong> (Heating &amp; Weighing) — a white stir bar spins inside at 200–1200 RPM and mixes hands-free. The stirrer also has controls on its own body: click the green power button, drag the speed knob up/down; the mint marker on its top plate spins with the bar, and it hums softly while running (mute with the sound button). Boiling also mixes slowly on its own. Temperature is <em>not</em> layered — it blends instantly, so the thermometer reads one temperature throughout. Mixing never causes a chemical reaction.
                   </li>
                 </ul>
               </section>
