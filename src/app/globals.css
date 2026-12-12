@@ -4485,20 +4485,21 @@ body.is-resizing-panel * {
 }
 .tm-reset:hover { border-color: rgba(252, 211, 77, 0.6); }
 
-/* v2.15 — pH meter HUD + card + Liquid select (thermometer-twin corner) */
+/* v2.15.1 — pH meter HUD: teal-blue chassis (no black/white), exact
+   digits + zone + [H+] point; visible only while the probe is dipped. */
 .ph-floating-hud {
   z-index: 85;
   position: absolute;
   top: 56px;
   left: 22px;
-  width: 232px;
+  width: 248px;
   max-width: calc(100vw - 44px);
-  padding: 10px;
+  padding: 11px 12px;
   border-radius: 16px;
-  border: 2px solid #2b3545;
-  background: linear-gradient(160deg, #181d26 0%, #0c0f14 100%);
-  box-shadow: 0 20px 48px rgba(0,0,0,.85), inset 0 1px 1px rgba(255,255,255,.15);
-  color: #f8fafc;
+  border: 2px solid rgba(45, 212, 191, 0.45);
+  background: linear-gradient(160deg, #175d75 0%, #0f3247 100%);
+  box-shadow: 0 20px 48px rgba(0,0,0,.55), inset 0 1px 1px rgba(167,243,208,.25);
+  color: #eaf6fb;
   user-select: none;
   animation: telemetryChassisEnter .24s cubic-bezier(.16,1,.3,1);
 }
@@ -4510,26 +4511,28 @@ body.is-resizing-panel * {
 }
 .ph-hero-row { display:flex; align-items:center; gap:10px; margin: 8px 0 7px; }
 .ph-hero-value {
-  min-width: 82px; text-align:center; padding: 5px 6px; border-radius: 10px;
-  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14);
-  font: 900 30px/1 ui-monospace, SFMono-Regular, Consolas, monospace; color:#4ade80;
+  min-width: 96px; text-align:center; padding: 6px 6px; border-radius: 10px;
+  background: rgba(15,50,71,.55); border: 1px solid rgba(167,243,208,.35);
+  font: 900 34px/1 ui-monospace, SFMono-Regular, Consolas, monospace; color:#4ade80;
+  font-variant-numeric: tabular-nums;
 }
 .ph-hero-meta { display:flex; flex-direction:column; gap:3px; min-width:0; }
-.ph-hero-meta strong { font-size: 11px; letter-spacing:.06em; }
-.ph-hero-meta span, .ph-hud-note { font-size: 10.5px; color:#cbd5e1; line-height:1.35; }
+.ph-hero-meta strong { font-size: 11.5px; letter-spacing:.06em; }
+.ph-hero-meta span, .ph-hud-note { font-size: 10.5px; color:#d7ecf5; line-height:1.35; }
+.ph-hplus { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color:#a7f3d0 !important; font-weight:700; }
 .ph-scale {
   position:relative; height:12px; border-radius:999px; overflow:visible;
   background: linear-gradient(90deg,#dc2626 0%,#f97316 18%,#facc15 36%,#22c55e 50%,#14b8a6 64%,#2563eb 82%,#7c3aed 100%);
-  border:1px solid rgba(255,255,255,.35);
+  border:1px solid rgba(234,246,251,.5);
 }
 .ph-scale-marker {
   position:absolute; top:-4px; left:50%; width:4px; height:18px; border-radius:2px;
-  background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.65), 0 0 8px rgba(255,255,255,.9);
+  background:#a7f3d0; box-shadow:0 0 0 1px rgba(15,50,71,.8), 0 0 8px rgba(167,243,208,.9);
   transform:translateX(-50%); transition:left .18s ease;
 }
 .ph-scale-ticks {
   display:flex; justify-content:space-between; margin-top:4px;
-  font:800 8px/1 ui-monospace, monospace; color:#cbd5e1; letter-spacing:.04em;
+  font:800 8px/1 ui-monospace, monospace; color:#d7ecf5; letter-spacing:.04em;
 }
 .ph-hud-note { margin-top:6px; }
 .measuring-card[data-type="phmeter"].is-active {
