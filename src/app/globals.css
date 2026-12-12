@@ -1434,14 +1434,11 @@ body.is-resizing-panel * {
   min-height: 0;
 }
 
-/* v2.14.20 — Heating page pins to the top: it is a short page (nav +
-   header + 3 cards), and the shared flex: 1 above stretched it to the full
-   panel height, leaving a tall empty area the sections sank into. Sizing
-   to content puts Back + header + cards directly under the panel header,
-   like the Measuring page. */
-#dock-page-heating.is-active {
-  flex: none;
-}
+/* v2.14.21 — no per-page flex override: all four dock pages live inside
+   .panel-content (the Thermometer and Heating pages were accidentally
+   outside it, so the empty .panel-content stretched above them and they
+   rendered at the panel bottom — the "Heating gap"). The shared rule
+   above now applies to every page alike. */
 
 @keyframes pageFadeIn {
   0% { opacity: 0; transform: translateX(6px); }
