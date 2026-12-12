@@ -223,6 +223,148 @@ const COLOR_HOVER = 0xf59e0b;
 const CHEMICAL_BLUE = 0x0284c7;  // Copper(II) Sulfate CuSO4
 const CHEMICAL_PINK = 0xe11d48;  // Phenolphthalein / KMnO4
 
+// ── v2.15 Tier 1 foundation: chemical identity + composition-based pH ──
+// Composition is stored as MOLES of each solute in the main body, the top
+// layer, and the dropper. pH is never averaged: strong acid/base moles
+// neutralise to NaCl + water, then charge balance (strong net + weak-acid
+// hydrolysis + water autoionisation) gives [H+]. Stock basis:
+//   Water pH 7.00; 0.1 M HCl pH 1.00; 0.1 M NaOH pH 13.00;
+//   0.1 M NaCl neutral; 0.1 M CuSO4 acidic (~pH 4.2, Cu2+ hydrolysis,
+//   effective Ka below); 0.1 M AgNO3 slightly acidic (~pH 5.5, effective
+//   Ka below). CuSO4/AgNO3 pH values are standard school-lab approximations,
+//   not a claim of analytical measurement.
+const REAGENT_STOCK = Object.freeze({
+  "water":     { chemId: "water",     label: "Water",          shortLabel: "Water",       molarity: 0,   colorHex: 0xbae6fd },
+  "acid:hcl":  { chemId: "acid:hcl",  label: "0.1 M HCl",      shortLabel: "HCl",         molarity: 0.1, colorHex: 0xdbeafe },
+  "base:naoh": { chemId: "base:naoh", label: "0.1 M NaOH",     shortLabel: "NaOH",        molarity: 0.1, colorHex: 0xe0e7ff },
+  "salt:agno3":{ chemId: "salt:agno3",label: "0.1 M AgNO₃",    shortLabel: "AgNO₃",       molarity: 0.1, colorHex: 0xe2e8f0 },
+  "salt:nacl": { chemId: "salt:nacl", label: "0.1 M NaCl",     shortLabel: "NaCl",        molarity: 0.1, colorHex: 0xe0f2fe },
+  "cuso4":     { chemId: "cuso4",     label: "CuSO₄ solution", shortLabel: "CuSO₄",       molarity: 0.1, colorHex: CHEMICAL_BLUE },
+});
+const CHEM_SPECIES = ["hcl", "naoh", "nacl", "agno3", "cuso4"];
+const CHEM_ID_BY_SPECIES = { hcl: "acid:hcl", naoh: "base:naoh", nacl: "salt:nacl", agno3: "salt:agno3", cuso4: "cuso4" };
+const CHEM_LABEL_BY_SPECIES = { hcl: "HCl", naoh: "NaOH", nacl: "NaCl", agno3: "AgNO₃", cuso4: "CuSO₄" };
+// Effective weak-acid constants chosen so 0.1 M stock reads CuSO4 ~4.2 and
+// AgNO3 ~5.5, and dilution moves both toward 7 (hydrolysis model).
+const CHEM_WEAK_ACID_KA = { cuso4: 3.98e-8, agno3: 1.0e-10 };
+
+function emptyChemComposition() {
+  return { hcl: 0, naoh: 0, nacl: 0, agno3: 0, cuso4: 0 };
+}
+function cloneChemComposition(comp) {
+  const out = emptyChemComposition();
+  if (!comp) return out;
+  for (const key of CHEM_SPECIES) out[key] = Math.max(0, Number(comp[key]) || 0);
+  return out;
+}
+function normalizeChemComposition(comp) {
+  const out = cloneChemComposition(comp);
+  const neutralised = Math.min(out.hcl, out.naoh);
+  if (neutralised > 0) {
+    out.hcl -= neutralised;
+    out.naoh -= neutralised;
+    out.nacl += neutralised; // HCl + NaOH -> NaCl + H2O (foundation bookkeeping; no reaction FX yet)
+  }
+  for (const key of CHEM_SPECIES) if (out[key] < 1e-15) out[key] = 0;
+  return out;
+}
+function addChemComposition(target, source, scale = 1) {
+  const out = cloneChemComposition(target);
+  if (!source) return normalizeChemComposition(out);
+  for (const key of CHEM_SPECIES) out[key] += Math.max(0, Number(source[key]) || 0) * scale;
+  return normalizeChemComposition(out);
+}
+function takeChemComposition(comp, fraction) {
+  const f = Math.max(0, Math.min(1, Number(fraction) || 0));
+  const taken = emptyChemComposition();
+  if (!comp || f <= 0) return taken;
+  for (const key of CHEM_SPECIES) {
+    taken[key] = Math.max(0, Number(comp[key]) || 0) * f;
+    comp[key] = Math.max(0, (Number(comp[key]) || 0) - taken[key]);
+  }
+  return normalizeChemComposition(taken);
+}
+function stockChemComposition(chemId, volumeMl) {
+  const stock = REAGENT_STOCK[chemId] || REAGENT_STOCK.water;
+  const out = emptyChemComposition();
+  const moles = stock.molarity * Math.max(0, Number(volumeMl) || 0) / 1000;
+  if (chemId === "acid:hcl") out.hcl = moles;
+  else if (chemId === "base:naoh") out.naoh = moles;
+  else if (chemId === "salt:agno3") out.agno3 = moles;
+  else if (chemId === "salt:nacl") out.nacl = moles;
+  else if (chemId === "cuso4") out.cuso4 = moles;
+  return out;
+}
+function deriveChemId(comp, volumeMl) {
+  const c = normalizeChemComposition(comp);
+  const present = CHEM_SPECIES.filter(key => c[key] > 1e-12);
+  if (!present.length || !(volumeMl > 0)) return "water";
+  if (present.length === 1) return CHEM_ID_BY_SPECIES[present[0]];
+  return "mixture:" + present.sort((a, b) => c[b] - c[a]).join("+");
+}
+function chemCompositionLabel(comp, volumeMl) {
+  const c = normalizeChemComposition(comp);
+  const present = CHEM_SPECIES.filter(key => c[key] > 1e-12);
+  if (!present.length || !(volumeMl > 0)) return "Water";
+  return present.sort((a, b) => c[b] - c[a]).map(key => CHEM_LABEL_BY_SPECIES[key]).join(" + ");
+}
+function computePhFromComposition(comp, volumeMl) {
+  const volL = Math.max(0, Number(volumeMl) || 0) / 1000;
+  if (volL <= 0) return 7;
+  const c = normalizeChemComposition(comp);
+  const strongNet = (c.hcl - c.naoh) / volL; // mol/L Cl- minus Na+
+  const weak = Object.entries(CHEM_WEAK_ACID_KA)
+    .map(([key, ka]) => ({ conc: c[key] / volL, ka }))
+    .filter(w => w.conc > 0);
+  const Kw = 1e-14;
+  // Charge balance: [H+] - Kw/[H+] - strongNet - sum(A-) = 0.
+  const f = h => h - Kw / h - strongNet - weak.reduce((sum, w) => sum + (w.conc * w.ka) / (w.ka + h), 0);
+  let lo = 1e-15, hi = 10;
+  for (let i = 0; i < 90; i++) {
+    const mid = Math.sqrt(lo * hi);
+    if (f(mid) > 0) hi = mid; else lo = mid;
+  }
+  const ph = -Math.log10(Math.sqrt(lo * hi));
+  return Math.max(0, Math.min(14, ph));
+}
+function ensureLiquidChemistry(item, initialChemId = "water") {
+  const liq = item?.liquid;
+  if (!liq) return null;
+  if (!liq.chemComposition) {
+    liq.chemComposition = stockChemComposition(initialChemId, liq.volumeMl || 0);
+  }
+  if (liq.layers && !liq.layers.chemComposition) liq.layers.chemComposition = emptyChemComposition();
+  if (!("indicator" in liq)) liq.indicator = null;
+  return syncLiquidChemistry(item);
+}
+function totalLiquidComposition(item) {
+  const liq = item?.liquid;
+  if (!liq) return emptyChemComposition();
+  return addChemComposition(liq.chemComposition, liq.layers?.chemComposition);
+}
+function syncLiquidChemistry(item) {
+  const liq = item?.liquid;
+  if (!liq) return null;
+  if (!liq.chemComposition) liq.chemComposition = emptyChemComposition();
+  liq.chemComposition = normalizeChemComposition(liq.chemComposition);
+  if (liq.layers) {
+    liq.layers.chemComposition = normalizeChemComposition(liq.layers.chemComposition);
+  }
+  const total = totalLiquidComposition(item);
+  liq.chemId = deriveChemId(total, liq.volumeMl);
+  liq.pH = computePhFromComposition(total, liq.volumeMl);
+  if (!("indicator" in liq)) liq.indicator = null;
+  return liq;
+}
+function phZoneInfo(ph) {
+  if (!Number.isFinite(ph)) return { label: "NO LIQUID", colorHex: "#94a3b8" };
+  if (ph < 3) return { label: "STRONG ACID", colorHex: "#ef4444" };
+  if (ph < 6.5) return { label: "ACIDIC", colorHex: "#f59e0b" };
+  if (ph <= 7.5) return { label: "NEUTRAL", colorHex: "#22c55e" };
+  if (ph <= 11) return { label: "ALKALINE", colorHex: "#38bdf8" };
+  return { label: "STRONG BASE", colorHex: "#a78bfa" };
+}
+
 let activeApparatusType = "beaker";
 let beakerSeq = 1;
 let flaskSeq = 1;
@@ -520,6 +662,10 @@ let selectedTransferDoseMl = 1.0;     // Current dose step: 1, 5, 10, 25, 50, 10
 let pipetteMaxCapacityMl = 5.0;       // Dynamic tool capacity: 5.0, 25.0, 100.0, 500.0, 1000.0 mL
 let pipetteVolumeMl = 0.0;
 let pipetteLiquidColor = new THREE.Color(CHEMICAL_BLUE);
+let selectedReagentChemId = "water"; // v2.15 — Liquid select stock source
+let pipetteChemComposition = emptyChemComposition();
+let pipetteLiquidChemId = "water";
+let pipetteLiquidPh = 7;
 let pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
 let pipette3DGroup = null;
 let pipetteBulbMesh = null;
@@ -566,6 +712,18 @@ let currentMeasuredTempC = 21.5;       // Standard Laboratory Ambient (SATP 21.5
 let displayTempC = 21.5;               // Smooth physical liquid thermal expansion
 let thermometerUnitMode = "C";         // "C" (°C Centigrade), "F" (°F Fahrenheit), "K" (Kelvin)
 let currentSensorModule = "mod_b";     // "mod_a", "mod_b", "mod_c", "mod_d"
+
+// --- pH METER STATE (v2.15, thermometer twin) ---
+let isPhMeterToolActive = false;
+let isPhMeterHeld = false;
+let phMeterMountedContainerId = null;
+let phMeterBenchPos = new THREE.Vector3(0, 0.08, 2.2);
+let phMeterBenchRotZ = 0.12;
+let phMeter3DGroup = null;
+let phMeterSensorMesh = null;
+let phMeterScreenMesh = null;
+let phMeterTargetApparatus = null;
+let currentMeasuredPh = null;
 
 const MODULE_SPECS = {
   mod_a: {
@@ -4457,7 +4615,7 @@ function getStirrerMixRatePerSec(rpm) {
 }
 
 // Incoming liquid becomes (or joins) the top layer instead of blending.
-function pushLiquidLayer(item, dropletColor, addedMl) {
+function pushLiquidLayer(item, dropletColor, addedMl, dropletComposition = null) {
   const liq = item?.liquid;
   if (!liq || addedMl <= 0) return;
   if (liq.layers) {
@@ -4469,9 +4627,11 @@ function pushLiquidLayer(item, dropletColor, addedMl) {
       (liq.layers.color.b * lv + dropletColor.b * addedMl) / nv
     );
     liq.layers.volumeMl = nv;
+    liq.layers.chemComposition = addChemComposition(liq.layers.chemComposition, dropletComposition);
   } else {
-    liq.layers = { color: dropletColor.clone(), volumeMl: addedMl };
+    liq.layers = { color: dropletColor.clone(), volumeMl: addedMl, chemComposition: cloneChemComposition(dropletComposition) };
   }
+  syncLiquidChemistry(item);
   liq.mixedness = Math.max(0, Math.min(1, 1 - liq.layers.volumeMl / Math.max(0.001, liq.volumeMl)));
 }
 
@@ -4486,6 +4646,11 @@ function mergeLiquidLayer(item, fraction, opts = {}) {
   if (moveMl <= 0) return false;
   const mainV = Math.max(0, totalV - liq.layers.volumeMl);
   const newMainV = mainV + moveMl;
+  const movedComposition = takeChemComposition(
+    liq.layers.chemComposition,
+    liq.layers.volumeMl > 0 ? moveMl / liq.layers.volumeMl : 0
+  );
+  liq.chemComposition = addChemComposition(liq.chemComposition, movedComposition);
   if (newMainV > 0) {
     liq.color.setRGB(
       (liq.color.r * mainV + liq.layers.color.r * moveMl) / newMainV,
@@ -4511,14 +4676,18 @@ function mergeLiquidLayer(item, fraction, opts = {}) {
         (liq.color.b * curMainV + liq.layers.color.b * remV) / totalV
       );
     }
+    liq.chemComposition = addChemComposition(liq.chemComposition, liq.layers.chemComposition);
     liq.layers = null;
     liq.mixedness = 1;
+    syncLiquidChemistry(item);
     updateApparatusLiquid(item);
     syncShakeDockUI();
+    updatePhHud();
     if (opts.announce) showToast("Mixed! — uniform colour");
     return true;
   }
   liq.layers.volumeMl = Math.max(0, newLayerVol);
+  syncLiquidChemistry(item);
   liq.mixedness = Math.max(0, Math.min(1, 1 - liq.layers.volumeMl / Math.max(0.001, totalV)));
   // Rebuilding the lathe every frame is wasteful; 120 ms steps are smooth.
   const nowMs = typeof performance !== "undefined" ? performance.now() : 0;
@@ -7860,8 +8029,10 @@ function getActiveTransferAmount(availableInContainer, isAspirate = true) {
 function flushPipette() {
   if (pipetteVolumeMl <= 0) { showToast("Pipette is already empty", 2000); return; }
   pipetteVolumeMl = 0;
+  pipetteChemComposition = emptyChemComposition();
   pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
   lastAspiratedFromId = null;
+  syncPipetteChemistry();
   updatePipetteLiquidVisuals();
   updateUI();
   showToast("🧪 Pipette flushed — empty", 2500);
@@ -7931,6 +8102,7 @@ function toggleGasSyringeTool(forceState) {
     // the scene click handler (thermometer first) would steal the click.
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
+    if (isPhMeterToolActive) togglePhMeterTool(false);
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
     isGasSyringeHeld = true;
@@ -8557,8 +8729,9 @@ function startDockDrag(evt, type = activeApparatusType, capacity = $("#capacity-
   if (evt.button !== 0) return;
   const isDropper = type === "dropper";
   const isThermometer = type === "thermometer";
+  const isPhMeter = type === "phmeter";
   const isGasSyringe = type === "gassyringe";
-  const preset = (isDropper || isThermometer || isGasSyringe) ? null : getPreset(type, capacity);
+  const preset = (isDropper || isThermometer || isGasSyringe || isPhMeter) ? null : getPreset(type, capacity);
   const rEff = preset ? getApparatusWorldRadius(preset) : 0.42;
 
   dockDragSession = {
@@ -8789,6 +8962,18 @@ function handleDockDragEnd(evt) {
             }
             showToast("Thermometer placed on lab bench (Left-click to pick up)");
           }
+        } else if (dockDragSession.type === "phmeter") {
+          togglePhMeterTool(true);
+          const hitApp = findApparatusUnderPointer(evt);
+          if (hitApp?.record?.liquid) {
+            mountPhProbe(hitApp.record);
+          } else if (hitApp) {
+            showToast("pH probe needs a liquid vessel — drop it on a beaker or flask");
+            placePhProbeOnBench(hitPt, { announce: false });
+          } else {
+            placePhProbeOnBench(hitPt);
+          }
+          selectApparatus("phmeter");
         } else {
           addApparatus(dockDragSession.type, dockDragSession.capacity, {
             position: { x: hitPt.x, z: hitPt.z },
@@ -8831,7 +9016,10 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   }
 
   const initialLiquidMl = options.liquidMl ?? 0;
-  const initialColor = options.liquidColor ?? (type === "flask" ? CHEMICAL_PINK : (type === "roundflask" ? 0xa855f7 : (type === "testtube" ? 0x06b6d4 : CHEMICAL_BLUE)));
+  const initialChemId = options.chemId ?? "water";
+  const initialColor = options.liquidColor ?? (initialLiquidMl > 0 && REAGENT_STOCK[initialChemId]
+    ? REAGENT_STOCK[initialChemId].colorHex
+    : (type === "flask" ? CHEMICAL_PINK : (type === "roundflask" ? 0xa855f7 : (type === "testtube" ? 0x06b6d4 : CHEMICAL_BLUE))));
 
   const group = create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl, initialColor);
   const crownY = snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? snapStirrer?.stirrerState?.plateTopY ?? 0;
@@ -8894,8 +9082,12 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           temperatureC: options.temperatureC ?? 21.5,
           meshGroup: null,
           material: null,
-          layers: null, // v2.14.7 — top layer { color, volumeMl } (null = uniform)
-          mixedness: 1 // v2.14.7 — 0–1, 1 = uniform, no layer
+          layers: null, // v2.14.7 — top layer { color, volumeMl, chemComposition } (null = uniform)
+          mixedness: 1, // v2.14.7 — 0–1, 1 = uniform, no layer
+          chemId: initialChemId, // v2.15 — derived from chemComposition by syncLiquidChemistry
+          pH: 7,
+          indicator: null,
+          chemComposition: stockChemComposition(initialChemId, initialLiquidMl)
         },
     gasState: preset.type === "gaschamber"
       ? {
@@ -8918,6 +9110,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
       : null
   };
 
+  if (record.liquid) syncLiquidChemistry(record);
   if (preset.type === "burner") {
     syncBurner3DVisuals(record, simTimeSec);
   } else if (preset.type === "scale") {
@@ -8994,6 +9187,13 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
         if (selId === "gassyringe") ring.material.color.setHex(COLOR_MINT);
       }
     }
+    if (phMeter3DGroup) {
+      const ring = phMeter3DGroup.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = selId === "phmeter";
+        if (selId === "phmeter") ring.material.color.setHex(0x22c55e);
+      }
+    }
   };
 
   if (id === "thermometer") {
@@ -9014,6 +9214,17 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
       if (ring) ring.visible = false;
     }
     syncToolRings("dropper");
+    if (render) updateUI();
+    return;
+  }
+
+  if (id === "phmeter") {
+    selectedApparatusId = "phmeter";
+    for (const item of activeApparatusMap.values()) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) ring.visible = false;
+    }
+    syncToolRings("phmeter");
     if (render) updateUI();
     return;
   }
@@ -9064,7 +9275,7 @@ function cancelCameraAnimation() {
 function syncOrbitInteractionLock() {
   if (!controls) return;
   controls.enabled = true;
-  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld;
+  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld || isPhMeterHeld;
   controls.enableRotate = !isPointerLocked;
   controls.enablePan = !isPointerLocked;
   // Always allow mouse-wheel zoom unless actively mid-drag on a 3D apparatus
@@ -9207,6 +9418,15 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
   if (thermometerTargetApparatus?.id === id) {
     thermometerTargetApparatus = null;
   }
+  if (phMeterMountedContainerId === id) {
+    phMeterMountedContainerId = null;
+    isPhMeterHeld = true;
+    syncOrbitInteractionLock();
+  }
+  if (phMeterTargetApparatus?.id === id) {
+    phMeterTargetApparatus = null;
+  }
+  updatePhHud();
   if (pipetteMountedContainerId === id) {
     pipetteMountedContainerId = null;
     isPipetteHeld = true;
@@ -9282,6 +9502,15 @@ function returnApparatusToStorage(id) {
   if (thermometerTargetApparatus?.id === id) {
     thermometerTargetApparatus = null;
   }
+  if (phMeterMountedContainerId === id) {
+    phMeterMountedContainerId = null;
+    isPhMeterHeld = true;
+    syncOrbitInteractionLock();
+  }
+  if (phMeterTargetApparatus?.id === id) {
+    phMeterTargetApparatus = null;
+  }
+  updatePhHud();
   if (pipetteMountedContainerId === id) {
     pipetteMountedContainerId = null;
     isPipetteHeld = true;
@@ -9437,6 +9666,49 @@ function syncPipetteCardStatus() {
   badgeDropper.textContent = label;
 }
 
+function syncPipetteChemistry() {
+  pipetteChemComposition = normalizeChemComposition(pipetteChemComposition);
+  pipetteLiquidChemId = pipetteVolumeMl > 0
+    ? deriveChemId(pipetteChemComposition, pipetteVolumeMl)
+    : selectedReagentChemId;
+  pipetteLiquidPh = pipetteVolumeMl > 0
+    ? computePhFromComposition(pipetteChemComposition, pipetteVolumeMl)
+    : computePhFromComposition(stockChemComposition(selectedReagentChemId, 100), 100);
+  const hint = $("#dropper-liquid-hint");
+  if (hint) {
+    const stock = REAGENT_STOCK[selectedReagentChemId] || REAGENT_STOCK.water;
+    hint.textContent = pipetteVolumeMl > 0
+      ? `Dropper holds ${formatVolume(pipetteVolumeMl, false)} · ${chemCompositionLabel(pipetteChemComposition, pipetteVolumeMl)} · pH ${pipetteLiquidPh.toFixed(2)}`
+      : `Select a liquid to load the dropper from stock (${stock.label}). Pick still draws from a vessel.`;
+  }
+  return pipetteLiquidChemId;
+}
+
+function loadDropperFromStock(chemId, { announce = true } = {}) {
+  const stock = REAGENT_STOCK[chemId] || REAGENT_STOCK.water;
+  selectedReagentChemId = stock.chemId;
+  const select = $("#dropper-liquid-select");
+  if (select && select.value !== stock.chemId) select.value = stock.chemId;
+  const doseMl = selectedTransferDoseMl === "all" ? 250 : Number(selectedTransferDoseMl) || 1;
+  const loadMl = roundVolumeMl(Math.min(doseMl, pipetteMaxCapacityMl));
+  const replacedMl = pipetteVolumeMl;
+  pipetteVolumeMl = loadMl;
+  pipetteChemComposition = stockChemComposition(stock.chemId, loadMl);
+  pipetteLiquidColor.setHex(stock.colorHex);
+  pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
+  lastAspiratedFromId = null;
+  if (!isPipetteToolActive) togglePipetteTool(true);
+  syncPipetteChemistry();
+  updatePipetteLiquidVisuals();
+  updateApparatusActionDock(activeApparatusType);
+  if (announce) {
+    showToast(replacedMl > 0
+      ? `Dropper loaded ${formatVolume(loadMl, false)} ${stock.label} from stock (previous ${formatVolume(replacedMl, false)} replaced)`
+      : `Dropper loaded ${formatVolume(loadMl, false)} ${stock.label} from stock`);
+  }
+  return true;
+}
+
 function togglePipetteTool(forceState) {
   const previousActive = isPipetteToolActive;
   isPipetteToolActive = typeof forceState === "boolean" ? forceState : !isPipetteToolActive;
@@ -9448,6 +9720,7 @@ function togglePipetteTool(forceState) {
     // v2.14.8 — symmetric one-tool-in-hand: activating the dropper also
     // parks the thermometer, or it steals the scene click (thermometer first).
     if (isThermometerToolActive) toggleThermometerTool(false);
+    if (isPhMeterToolActive) togglePhMeterTool(false);
     // v2.14.11 — a card click re-holds even a mounted tool: the card is the
     // recovery path; "click the 12 px stem in the scene" is not one. The
     // scene pickup stays as well.
@@ -9546,6 +9819,11 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
   }
 
   const sourceTemp = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+  ensureLiquidChemistry(item);
+  const sourceTotalMl = item.liquid.volumeMl;
+  const sourceLayerMl = item.liquid.layers?.volumeMl ?? 0;
+  const sourceMainMl = Math.max(0, sourceTotalMl - sourceLayerMl);
+  let pickedComposition = emptyChemComposition();
 
   // v2.14.7 — the dropper dips from the TOP: it takes the top layer first,
   // then the main body. The picked colour is the weighted mix of both parts.
@@ -9553,11 +9831,16 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
   let pickR = 0, pickG = 0, pickB = 0;
   if (item.liquid.layers && (item.liquid.layers.volumeMl ?? 0) > 0) {
     const fromLayer = Math.min(remainingToDraw, item.liquid.layers.volumeMl);
+    pickedComposition = addChemComposition(
+      pickedComposition,
+      takeChemComposition(item.liquid.layers.chemComposition, sourceLayerMl > 0 ? fromLayer / sourceLayerMl : 0)
+    );
     pickR += item.liquid.layers.color.r * fromLayer;
     pickG += item.liquid.layers.color.g * fromLayer;
     pickB += item.liquid.layers.color.b * fromLayer;
     const newLayerVol = item.liquid.layers.volumeMl - fromLayer;
     if (newLayerVol <= 0.005) {
+      item.liquid.chemComposition = addChemComposition(item.liquid.chemComposition, item.liquid.layers.chemComposition);
       item.liquid.layers = null;
       item.liquid.mixedness = 1;
     } else {
@@ -9568,6 +9851,10 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
     remainingToDraw -= fromLayer;
   }
   if (remainingToDraw > 0) {
+    pickedComposition = addChemComposition(
+      pickedComposition,
+      takeChemComposition(item.liquid.chemComposition, sourceMainMl > 0 ? remainingToDraw / sourceMainMl : 0)
+    );
     pickR += item.liquid.color.r * remainingToDraw;
     pickG += item.liquid.color.g * remainingToDraw;
     pickB += item.liquid.color.b * remainingToDraw;
@@ -9578,7 +9865,9 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
   if (pipetteVolumeMl === 0) {
     pipetteLiquidColor.copy(pickedColor);
     pipetteTemperatureC = sourceTemp;
+    pipetteChemComposition = cloneChemComposition(pickedComposition);
   } else {
+    pipetteChemComposition = addChemComposition(pipetteChemComposition, pickedComposition);
     const totalV = pipetteVolumeMl + drawAmount;
     const r = (pipetteLiquidColor.r * pipetteVolumeMl + pickedColor.r * drawAmount) / totalV;
     const g = (pipetteLiquidColor.g * pipetteVolumeMl + pickedColor.g * drawAmount) / totalV;
@@ -9598,10 +9887,13 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
     }
   }
 
+  syncLiquidChemistry(item);
+  syncPipetteChemistry();
   updateApparatusLiquid(item);
   syncVesselThermalBadge(item);
   updatePipetteLiquidVisuals();
   updateUI();
+  updatePhHud();
 
   if (drawAmount < targetAmount && selectedTransferDoseMl !== "all") {
     showToast(`Picked ${formatVolume(drawAmount, false)} from ${item.id} (only ${formatVolume(drawAmount, false)} available)`);
@@ -9640,6 +9932,8 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
 
   const dropletColor = pipetteLiquidColor.clone();
   const dropletTempC = pipetteTemperatureC;
+  ensureLiquidChemistry(item);
+  const pipetteVolumeBeforeMl = pipetteVolumeMl;
 
   // v2.14.9 — the transfer applies SYNCHRONOUSLY here. The old code only
   // moved the liquid inside the droplet's onHit, so a paused Time Machine
@@ -9651,9 +9945,16 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
   const newV = roundVolumeMl(Math.min(item.capacityMl, oldV + dropAmount));
   const actualAdded = roundVolumeMl(Math.max(0, newV - oldV));
 
+  const dropletComposition = actualAdded > 0
+    ? takeChemComposition(pipetteChemComposition, pipetteVolumeBeforeMl > 0 ? actualAdded / pipetteVolumeBeforeMl : 0)
+    : emptyChemComposition();
   if (oldV === 0) {
     item.liquid.color.copy(dropletColor);
     item.liquid.temperatureC = dropletTempC;
+    if (item.liquid.layers) {
+      item.liquid.chemComposition = addChemComposition(item.liquid.chemComposition, item.liquid.layers.chemComposition);
+    }
+    item.liquid.chemComposition = addChemComposition(item.liquid.chemComposition, dropletComposition);
     item.liquid.layers = null;
     item.liquid.mixedness = 1;
   } else if (actualAdded > 0) {
@@ -9663,7 +9964,7 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
     const oldT = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
     item.liquid.temperatureC = (oldT * oldV + dropletTempC * actualAdded) / newV;
     item.liquid.volumeMl = newV;
-    pushLiquidLayer(item, dropletColor, actualAdded);
+    pushLiquidLayer(item, dropletColor, actualAdded, dropletComposition);
 
     // ── Thermal Shock Check: sudden ΔT > shockDeltaC shatters vessel ──
     const tLimShock = GLASS_THERMAL_LIMITS[item.type];
@@ -9673,8 +9974,10 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
   }
 
   item.liquid.volumeMl = newV;
+  syncLiquidChemistry(item);
   updateApparatusLiquid(item);
   syncVesselThermalBadge(item);
+  updatePhHud();
 
   const baseY = getVesselBaseY(item);
   const hW = item.preset.heightMm * SCALE_FACTOR;
@@ -9712,8 +10015,10 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
 
   pipetteVolumeMl = roundVolumeMl(Math.max(0, pipetteVolumeMl - dropAmount));
   if (pipetteVolumeMl === 0) {
+    pipetteChemComposition = emptyChemComposition();
     pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
   }
+  syncPipetteChemistry();
   updatePipetteLiquidVisuals();
 
   if (dropAmount < targetAmount && dropAmount === spaceLeft) {
@@ -9742,7 +10047,9 @@ function executeDirectPick() {
     return;
   }
   const hovered = pipetteTargetApparatus?.liquid && !pipetteTargetApparatus.deleted ? pipetteTargetApparatus : null;
-  const selectedId = selectedApparatusId || lastSelectedApparatusId;
+  const selectedId = activeApparatusMap.get(selectedApparatusId)?.liquid
+    ? selectedApparatusId
+    : lastSelectedApparatusId; // v2.15 — tool selection (dropper/pH) aims at last vessel
   const selected = (selectedId && activeApparatusMap.get(selectedId)?.liquid)
     ? activeApparatusMap.get(selectedId)
     : null;
@@ -9782,7 +10089,9 @@ function executeDirectDrop() {
     return;
   }
   const hovered = pipetteTargetApparatus?.liquid && !pipetteTargetApparatus.deleted ? pipetteTargetApparatus : null;
-  const selectedId = selectedApparatusId || lastSelectedApparatusId;
+  const selectedId = activeApparatusMap.get(selectedApparatusId)?.liquid
+    ? selectedApparatusId
+    : lastSelectedApparatusId; // v2.15 — tool selection (dropper/pH) aims at last vessel
   const selected = (selectedId && activeApparatusMap.get(selectedId)?.liquid)
     ? activeApparatusMap.get(selectedId)
     : null;
@@ -10029,6 +10338,7 @@ function toggleThermometerTool(forceState) {
     // v2.14.8 — symmetric one-tool-in-hand: activating the thermometer also
     // parks the dropper, or the dropper steals the scene click back.
     if (isPipetteToolActive) togglePipetteTool(false);
+    if (isPhMeterToolActive) togglePhMeterTool(false);
     // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
     isThermometerHeld = true;
     thermometerMountedContainerId = null;
@@ -10084,6 +10394,248 @@ function toggleThermometerTool(forceState) {
 
   updateThermometerVisuals();
   updateThermometerHud();
+}
+
+
+// ── v2.15 pH METER (thermometer twin) ────────────────────────────────────
+function initPhMeter3DModel() {
+  phMeter3DGroup = new THREE.Group();
+  phMeter3DGroup.name = "LaboratoryPhMeter";
+  phMeter3DGroup.userData.beakerId = "phmeter";
+
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.42, metalness: 0.35 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.82 });
+  const sensorMat = new THREE.MeshPhysicalMaterial({
+    color: 0x22c55e, roughness: 0.16, metalness: 0.05,
+    transparent: true, opacity: 0.88, emissive: 0x14532d, emissiveIntensity: 0.35
+  });
+  phMeterSensorMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.03, 0.42, 32), sensorMat);
+  phMeterSensorMesh.position.y = 0.24;
+  phMeter3DGroup.add(phMeterSensorMesh);
+
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.052, 32, 20), sensorMat);
+  tip.position.y = 0.045;
+  tip.scale.y = 1.25;
+  phMeter3DGroup.add(tip);
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.92, 32), graphite);
+  stem.position.y = 0.86;
+  phMeter3DGroup.add(stem);
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.09, 32), steel);
+  collar.position.y = 1.34;
+  phMeter3DGroup.add(collar);
+
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.52, 0.13), graphite);
+  head.position.y = 1.66;
+  phMeter3DGroup.add(head);
+
+  const screenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+  phMeterScreenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.29, 0.2), screenMat);
+  phMeterScreenMesh.position.set(0, 1.76, 0.068);
+  phMeter3DGroup.add(phMeterScreenMesh);
+
+  for (let i = -1; i <= 1; i++) {
+    const btn = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 0.018, 24),
+      new THREE.MeshStandardMaterial({ color: i === 0 ? 0x22c55e : 0x475569, roughness: 0.35, metalness: 0.25 })
+    );
+    btn.rotation.x = Math.PI / 2;
+    btn.position.set(i * 0.105, 1.52, 0.072);
+    phMeter3DGroup.add(btn);
+  }
+
+  const cableCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.16, 1.88, 0),
+    new THREE.Vector3(0.34, 1.62, -0.05),
+    new THREE.Vector3(0.3, 1.18, -0.08),
+    new THREE.Vector3(0.08, 0.92, -0.03),
+  ]);
+  const cable = new THREE.Mesh(
+    new THREE.TubeGeometry(cableCurve, 32, 0.018, 10, false),
+    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55, metalness: 0.1 })
+  );
+  phMeter3DGroup.add(cable);
+
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.3, 0.012, 10, 64),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.85, depthWrite: false })
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.012;
+  ring.visible = false;
+  ring.userData.isHighlightRing = true;
+  phMeter3DGroup.add(ring);
+
+  phMeter3DGroup.scale.setScalar(0.82);
+  phMeter3DGroup.position.copy(phMeterBenchPos);
+  phMeter3DGroup.rotation.z = phMeterBenchRotZ;
+  phMeter3DGroup.visible = false;
+  scene.add(phMeter3DGroup);
+}
+
+function getPhProbeTarget() {
+  const mounted = phMeterMountedContainerId ? activeApparatusMap.get(phMeterMountedContainerId) : null;
+  if (mounted && !mounted.deleted) return mounted;
+  if (phMeterTargetApparatus && !phMeterTargetApparatus.deleted) return phMeterTargetApparatus;
+  return null;
+}
+
+function updatePhHud() {
+  const hud = $("#ph-hud");
+  if (!hud) return;
+  hud.hidden = !isPhMeterToolActive;
+  if (!isPhMeterToolActive) return;
+  const target = getPhProbeTarget();
+  const valueEl = $("#ph-value-display");
+  const zoneEl = $("#ph-zone-label");
+  const targetEl = $("#ph-target-label");
+  const liquidEl = $("#ph-liquid-label");
+  const markerEl = $("#ph-scale-marker");
+  let ph = null;
+  if (target?.liquid && target.liquid.volumeMl > 0) {
+    syncLiquidChemistry(target);
+    ph = target.liquid.pH;
+  }
+  currentMeasuredPh = ph;
+  const zone = phZoneInfo(ph);
+  if (valueEl) {
+    valueEl.textContent = ph == null ? "--.-" : ph.toFixed(2);
+    valueEl.style.color = zone.colorHex;
+  }
+  if (zoneEl) {
+    zoneEl.textContent = ph == null ? "DIP PROBE IN LIQUID" : zone.label;
+    zoneEl.style.color = zone.colorHex;
+  }
+  if (targetEl) {
+    targetEl.textContent = target
+      ? `${getApparatusDisplayName(target)} (${target.id})${phMeterMountedContainerId === target.id ? "" : " · click to dip"}`
+      : "No vessel selected";
+  }
+  if (liquidEl) {
+    liquidEl.textContent = target?.liquid && target.liquid.volumeMl > 0
+      ? `${chemCompositionLabel(totalLiquidComposition(target), target.liquid.volumeMl)} · ${formatVolume(target.liquid.volumeMl, false)}`
+      : "Click a vessel with liquid to dip the probe";
+  }
+  if (markerEl) markerEl.style.left = `${ph == null ? 50 : (ph / 14) * 100}%`;
+  const color = new THREE.Color(zone.colorHex);
+  if (phMeterSensorMesh?.material) {
+    phMeterSensorMesh.material.color.copy(color);
+    phMeterSensorMesh.material.emissive?.copy(color).multiplyScalar(0.28);
+  }
+  if (phMeterScreenMesh?.material) phMeterScreenMesh.material.color.copy(color);
+  const card = $("#card-ph");
+  card?.classList.toggle("is-active", isPhMeterToolActive);
+}
+
+function mountPhProbe(item, { announce = true } = {}) {
+  if (!item?.liquid || item.deleted) {
+    showToast("pH probe needs a liquid vessel — click a beaker or flask");
+    return false;
+  }
+  ensureLiquidChemistry(item);
+  isPhMeterHeld = false;
+  phMeterMountedContainerId = item.id;
+  phMeterTargetApparatus = item;
+  if (phMeter3DGroup) {
+    phMeter3DGroup.position.set(item.position.x, getMountedThermometerY(item), item.position.z);
+    phMeter3DGroup.rotation.z = 0.12;
+    phMeter3DGroup.visible = true;
+  }
+  selectApparatus(item.id, { focus: false });
+  syncOrbitInteractionLock();
+  updatePhHud();
+  if (announce) {
+    const reading = item.liquid.volumeMl > 0 ? `pH ${item.liquid.pH.toFixed(2)}` : "no liquid yet";
+    showToast(`pH probe dipped in ${getApparatusDisplayName(item)} (${item.id}) — ${reading}`);
+  }
+  return true;
+}
+
+function placePhProbeOnBench(point, { announce = true } = {}) {
+  isPhMeterHeld = false;
+  phMeterMountedContainerId = null;
+  phMeterTargetApparatus = null;
+  if (point) phMeterBenchPos.set(point.x, 0.08, point.z);
+  if (phMeter3DGroup) {
+    phMeter3DGroup.position.copy(phMeterBenchPos);
+    phMeter3DGroup.rotation.z = phMeterBenchRotZ;
+    phMeter3DGroup.visible = true;
+  }
+  syncOrbitInteractionLock();
+  updatePhHud();
+  if (announce) showToast("pH Meter placed on lab bench (Left-click it to pick up)");
+}
+
+function togglePhMeterTool(forceState) {
+  const nextActive = typeof forceState === "boolean" ? forceState : !isPhMeterToolActive;
+  if (nextActive && isPhMeterToolActive && phMeterMountedContainerId) {
+    // Card click while already dipped: keep the reading, do not yank it out.
+    if (phMeter3DGroup) phMeter3DGroup.visible = true;
+    updatePhHud();
+    return;
+  }
+  isPhMeterToolActive = nextActive;
+  if (isPhMeterToolActive) {
+    if (isPlacementActive) togglePlacementMode(false);
+    if (isPipetteToolActive) togglePipetteTool(false);
+    if (isGasSyringeToolActive) toggleGasSyringeTool(false);
+    if (isThermometerToolActive) toggleThermometerTool(false);
+    isPhMeterHeld = true;
+    phMeterMountedContainerId = null;
+    if (phMeter3DGroup) phMeter3DGroup.visible = true;
+    const selected = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+    const last = lastSelectedApparatusId ? activeApparatusMap.get(lastSelectedApparatusId) : null;
+    const autoTarget = [selected, last].find(it => it && !it.deleted && it.liquid && it.liquid.volumeMl > 0);
+    if (autoTarget) {
+      mountPhProbe(autoTarget, { announce: false });
+    } else {
+      phMeterTargetApparatus = null;
+      if (phMeter3DGroup) {
+        phMeter3DGroup.position.copy(phMeterBenchPos);
+        phMeter3DGroup.rotation.z = 0.08;
+      }
+      showToast("pH Meter in hand — click a vessel with liquid to dip the probe", 3600);
+    }
+  } else {
+    isPhMeterHeld = false;
+    phMeterMountedContainerId = null;
+    phMeterTargetApparatus = null;
+    currentMeasuredPh = null;
+    if (phMeter3DGroup) phMeter3DGroup.visible = false;
+  }
+  $("#card-ph")?.classList.toggle("is-active", isPhMeterToolActive);
+  $("#plus-phmeter")?.classList.toggle("is-active", isPhMeterToolActive);
+  $("#plus-phmeter")?.setAttribute("aria-pressed", String(isPhMeterToolActive));
+  $("#scene")?.classList.toggle("is-phmeter", isPhMeterToolActive);
+  const primaryLabel = $("#primary-btn-label");
+  if (primaryLabel && activeApparatusType === "phmeter") {
+    primaryLabel.textContent = isPhMeterToolActive ? "pH Meter Active in Lab" : "Use pH Meter";
+  }
+  syncOrbitInteractionLock();
+  updatePhHud();
+}
+
+function syncPhMeterPose() {
+  if (!isPhMeterToolActive || !phMeter3DGroup) return;
+  if (phMeterMountedContainerId) {
+    const target = activeApparatusMap.get(phMeterMountedContainerId);
+    if (target && !target.deleted) {
+      phMeter3DGroup.position.set(target.position.x, getMountedThermometerY(target), target.position.z);
+      phMeter3DGroup.rotation.z = 0.12;
+      phMeter3DGroup.visible = true;
+      updatePhHud();
+      return;
+    }
+    phMeterMountedContainerId = null;
+    phMeterTargetApparatus = null;
+    isPhMeterHeld = true;
+  }
+  if (!isPhMeterHeld) {
+    phMeter3DGroup.position.copy(phMeterBenchPos);
+    phMeter3DGroup.rotation.z = phMeterBenchRotZ;
+    phMeter3DGroup.visible = true;
+  }
 }
 
 const _thermoGlowColor = new THREE.Color();
@@ -10637,6 +11189,26 @@ function updateDetailsCard(preset, show = true) {
     return;
   }
 
+  if (preset.type === "phmeter") {
+    $("#details-title").textContent = "pH Meter";
+    $("#details-capacity").textContent = "pH 0–14";
+    $("#details-diameter-label").textContent = "Sensor";
+    $("#details-diameter").textContent = "Glass electrode";
+    $("#details-height").textContent = "Dip probe in liquid";
+    $("#details-graduation").textContent = "0.01 pH display";
+    $("#details-standard").textContent = preset.standard || "Glass electrode · pH 0–14";
+    $("#details-tag").textContent = preset.tag || "pH";
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapP = $("#details-thermal-wrap");
+    if (thermalWrapP) thermalWrapP.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
   if (preset.type === "burner") {
     $("#details-title").textContent = `${preset.label} Electric Burner`;
     $("#details-capacity").textContent = `${preset.capacityMl} W Max Thermal Output`;
@@ -11065,6 +11637,19 @@ function updateApparatusActionDock(type) {
       `;
       selectElem.value = currentSensorModule;
     }
+  } else if (type === "phmeter") {
+    if (tagElem) tagElem.textContent = "PH METER SELECTED";
+    if (subElem) subElem.textContent = "Glass electrode · pH 0–14 · click a vessel to dip";
+    if (labelElem) labelElem.textContent = "Probe Range:";
+    if (primaryLabel) primaryLabel.textContent = isPhMeterToolActive ? "pH Meter Active in Lab" : "Use pH Meter";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="full" selected>pH 0–14 (Full Range)</option>
+        <option value="acid">Acid focus (pH 0–7)</option>
+        <option value="base">Base focus (pH 7–14)</option>
+      `;
+      selectElem.value = "full";
+    }
   } else if (type === "burner") {
     if (tagElem) tagElem.textContent = "HYBRID LAB BURNER SELECTED";
     if (subElem) subElem.textContent = "DIN EN 61010 · Dual-Ring Flame Stage";
@@ -11111,6 +11696,7 @@ function setApparatusType(type, resetCapacity = true) {
   activeApparatusType = type;
   const isDropper = type === "dropper";
   const isThermometer = type === "thermometer";
+  const isPhMeter = type === "phmeter";
   const isGasSyringe = type === "gassyringe";
   const isLabSpec = type === "labspec";
   const isBurner = type === "burner";
@@ -11123,13 +11709,17 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-testtube")?.classList.toggle("is-active", type === "testtube");
   $("#card-dropper")?.classList.toggle("is-active", type === "dropper");
   $("#card-thermometer")?.classList.toggle("is-active", type === "thermometer");
+  $("#card-ph")?.classList.toggle("is-active", type === "phmeter");
   $("#card-gassyringe")?.classList.toggle("is-active", type === "gassyringe");
   $("#card-labspec")?.classList.toggle("is-active", type === "labspec");
   $("#card-stirrer")?.classList.toggle("is-active", type === "stirrer");
 
   updateApparatusActionDock(type);
 
-  if (isThermometer) {
+  if (isPhMeter) {
+    togglePhMeterTool(true);
+    selectApparatus("phmeter", { focus: false, render: false });
+  } else if (isThermometer) {
     // v2.14.8 — always re-hold: the card click is the recovery path after a
     // put-down (toggle re-holds an already-active, unmounted tool).
     toggleThermometerTool(true);
@@ -11144,7 +11734,7 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isLabSpec) {
     // lab spec standard card
   } else {
-    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe") selectApparatus(null);
+    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe" || selectedApparatusId === "phmeter") selectApparatus(null);
 
     // v2.14.18 — make the dock-card selection real: a card click selects
     // the clicked type's vessel. If the current selection is not already
@@ -11196,6 +11786,12 @@ function getApparatusSVGIcon(type) {
       <rect x="6" y="17.5" width="12" height="6" rx="1.4" stroke="currentColor" stroke-width="1.6"/>
       <circle cx="9.2" cy="20.5" r="0.9" fill="currentColor"/>
       <circle cx="14.8" cy="20.5" r="1" stroke="currentColor" stroke-width="1.3"/>
+    </svg>`;
+  }
+  if (type === "phmeter") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M9 3h6M10 3v7l-4.5 8.2A2.4 2.4 0 0 0 7.6 22h8.8a2.4 2.4 0 0 0 2.1-3.8L14 10V3" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M7.5 15h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
     </svg>`;
   }
   if (type === "thermometer") {
@@ -11336,6 +11932,9 @@ function togglePlacementMode(forceState) {
   }
   if (isPlacementActive && isThermometerHeld) {
     toggleThermometerTool(false);
+  }
+  if (isPlacementActive && isPhMeterToolActive) {
+    togglePhMeterTool(false);
   }
 
   const btn = $("#add-beaker");
@@ -11591,7 +12190,7 @@ function onPointerDown(evt) {
   if (!renderer) return;
 
   // Ignore 3D clicks if pointer is over any UI controls / dock / HUD
-  if (evt.target?.closest && evt.target.closest("#control-panel, .floating-hud, .pipette-floating-hud, .thermometer-floating-hud, #recycle-drawer, .lab-recycle-hub, .lab-recycle-drawer, .apparatus-action-dock, #top-bar")) {
+  if (evt.target?.closest && evt.target.closest("#control-panel, .floating-hud, .pipette-floating-hud, .thermometer-floating-hud, .ph-floating-hud, #recycle-drawer, .lab-recycle-hub, .lab-recycle-drawer, .apparatus-action-dock, #top-bar")) {
     return;
   }
 
@@ -11607,6 +12206,20 @@ function onPointerDown(evt) {
   if (evt.button === 2) {
     evt.preventDefault();
     evt.stopImmediatePropagation();
+
+    // 0. pH Meter Right-Click: dip in vessel or place on bench
+    if (isPhMeterToolActive && isPhMeterHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit?.record?.liquid) {
+        mountPhProbe(hit.record);
+      } else if (hit) {
+        showToast("pH probe needs a liquid vessel — click a beaker or flask");
+      } else {
+        const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+        if (hitPt) placePhProbeOnBench(hitPt);
+      }
+      return;
+    }
 
     // 1. Thermometer Right-Click: Drop/Place on Bench or Mount inside Container
     if (isThermometerToolActive && isThermometerHeld) {
@@ -11778,8 +12391,37 @@ function onPointerDown(evt) {
   // --- B. LEFT-CLICK ACTIONS (evt.button === 0) ---
   if (evt.button !== 0) return;
 
-  // 1. Direct 3D Click & Drag on RESTING Thermometer (whether on bench or in beaker)
+  // 0. Direct 3D Click & Drag on RESTING pH Meter
   updateRaycasterFromPointer(evt);
+  if (isPhMeterToolActive && !isPhMeterHeld && phMeter3DGroup && phMeter3DGroup.visible) {
+    const phHits = raycaster.intersectObject(phMeter3DGroup, true);
+    if (phHits.length > 0) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isPhMeterHeld = true;
+      phMeterMountedContainerId = null;
+      showToast("pH Meter in hand — click a vessel with liquid to dip the probe");
+      syncOrbitInteractionLock();
+      selectApparatus("phmeter", { focus: false });
+      const dragCap = createDragPlaneCapture(evt, phMeter3DGroup.position.y, phMeter3DGroup.position.x, phMeter3DGroup.position.z);
+      activeDragSession = {
+        toolType: "phmeter",
+        pointerId: evt.pointerId,
+        startX: evt.clientX,
+        startY: evt.clientY,
+        startItemX: phMeter3DGroup.position.x,
+        startItemZ: phMeter3DGroup.position.z,
+        ...dragCap,
+        moved: false
+      };
+      try { renderer.domElement.setPointerCapture(evt.pointerId); } catch {}
+      $("#scene")?.classList.add("is-dragging");
+      updatePhHud();
+      return;
+    }
+  }
+
+  // 1. Direct 3D Click & Drag on RESTING Thermometer (whether on bench or in beaker)
   if (isThermometerToolActive && !isThermometerHeld && thermometer3DGroup && thermometer3DGroup.visible) {
     const thermHits = raycaster.intersectObject(thermometer3DGroup, true);
     if (thermHits.length > 0) {
@@ -11889,7 +12531,31 @@ function onPointerDown(evt) {
     }
   }
 
-  // 3. If a tool was actively in-hand without dragging (e.g. toggled from dock button)
+  // 3. pH Meter in hand: click vessel to dip, bench to place.
+  if (isPhMeterToolActive && isPhMeterHeld && !activeDragSession) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit?.record?.liquid) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      mountPhProbe(hit.record);
+      return;
+    }
+    if (hit) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      showToast("pH probe needs a liquid vessel — click a beaker or flask");
+      return;
+    }
+    const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+    if (hitPt) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      placePhProbeOnBench(hitPt);
+    }
+    return;
+  }
+
+  // 3b. If a tool was actively in-hand without dragging (e.g. toggled from dock button)
   if (isThermometerToolActive && isThermometerHeld && !activeDragSession) {
     const hit = findApparatusUnderPointer(evt);
     if (hit) {
@@ -12612,6 +13278,26 @@ function updatePointerInteractions(evt) {
     return;
   }
 
+  // 3c. ACTIVE pH METER FOLLOW & HOVER PREVIEW
+  if (isPhMeterToolActive && phMeter3DGroup && isPhMeterHeld) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit?.record?.liquid) {
+      phMeterTargetApparatus = hit.record;
+      phMeter3DGroup.position.set(hit.record.position.x, getMountedThermometerY(hit.record), hit.record.position.z);
+      phMeter3DGroup.rotation.z = 0.12;
+    } else {
+      phMeterTargetApparatus = null;
+      const hitPt = raycastPlaneIntersection(evt, _benchPlane);
+      if (hitPt) {
+        phMeter3DGroup.position.set(hitPt.x, 0.55, hitPt.z);
+        phMeter3DGroup.rotation.z = 0.08;
+      }
+    }
+    if (activeDragSession?.toolType === "phmeter") activeDragSession.moved = true;
+    updatePhHud();
+    return;
+  }
+
   // 4. ACTIVE THERMOMETER FOLLOW & HOVER DIPPING (When isThermometerHeld)
   if (isThermometerToolActive && thermometer3DGroup && isThermometerHeld) {
     const hit = findApparatusUnderPointer(evt);
@@ -12780,6 +13466,21 @@ function onPointerUp(evt) {
   }
 
   const isCancelOrBlur = !evt || evt.type === "pointercancel" || typeof evt.clientX !== "number";
+
+  // A0. pH Meter Drag Session Finished
+  if (activeDragSession.toolType === "phmeter") {
+    if (activeDragSession.moved) {
+      const hit = isCancelOrBlur ? null : findApparatusUnderPointer(evt);
+      if (hit?.record?.liquid) {
+        mountPhProbe(hit.record);
+      } else {
+        placePhProbeOnBench(phMeter3DGroup?.position, { announce: !isCancelOrBlur });
+      }
+    }
+    activeDragSession = null;
+    syncOrbitInteractionLock();
+    return;
+  }
 
   // A. Thermometer Drag Session Finished
   if (activeDragSession.toolType === "thermometer") {
@@ -13494,6 +14195,16 @@ function bindEventListeners() {
     startDockDrag(evt, "thermometer", 100);
   });
 
+  // 5b. pH Meter Card (v2.15 thermometer twin, after Thermometer)
+  on($("#card-ph"), "click", () => setApparatusType("phmeter"));
+  on($("#card-ph"), "keydown", evt => {
+    if (evt.key === "Enter" || evt.key === " ") { evt.preventDefault(); setApparatusType("phmeter"); }
+  });
+  on($("#card-ph"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "phmeter", 100);
+  });
+
   // 6b. Lab Burner Page Controls (Bench Trigger, Ignition, Scale, Dimmer, Fuel, Gas Presets)
   on($("#burner-power-toggle"), "click", () => {
     const hadBurner = !!getPrimaryBurner();
@@ -13732,6 +14443,8 @@ function bindEventListeners() {
         standard: `${spec.sheath} · ${spec.conditioning}`,
         tag: spec.tag
       }, nextShow);
+    } else if (activeApparatusType === "phmeter") {
+      updateDetailsCard({ type: "phmeter", label: "pH Meter", standard: "Glass electrode · pH 0–14", tag: "pH" }, nextShow);
     } else if (activeApparatusType === "dropper") {
       updateDetailsCard({ type: "dropper" }, nextShow);
     } else if (activeApparatusType === "labspec") {
@@ -13776,6 +14489,8 @@ function bindEventListeners() {
       toggleGasSyringeTool(!isGasSyringeToolActive);
     } else if (activeApparatusType === "thermometer") {
       toggleThermometerTool(!isThermometerToolActive);
+    } else if (activeApparatusType === "phmeter") {
+      togglePhMeterTool(!isPhMeterToolActive);
     } else if (activeApparatusType === "labspec") {
       showActiveApparatusSpecs();
     }
@@ -13830,6 +14545,9 @@ function bindEventListeners() {
       setSyringeDose(val, true);
     } else if (activeApparatusType === "thermometer") {
       setSensorModule(val);
+    } else if (activeApparatusType === "phmeter") {
+      showToast("pH Meter range is fixed at pH 0–14");
+      evt.target.value = "full";
     }
   });
 
@@ -13954,6 +14672,8 @@ function bindEventListeners() {
       togglePipetteTool();
     } else if (activeApparatusType === "thermometer") {
       toggleThermometerTool();
+    } else if (activeApparatusType === "phmeter") {
+      togglePhMeterTool();
     } else if (activeApparatusType === "labspec") {
       showActiveApparatusSpecs();
     } else {
@@ -14014,6 +14734,15 @@ function bindEventListeners() {
       syncStirrerControlRoomUI();
     });
   });
+
+  // v2.15 Liquid select: choosing stock loads the dropper; Pick stays vessel-based.
+  const liquidSelect = $("#dropper-liquid-select");
+  if (liquidSelect) {
+    liquidSelect.value = selectedReagentChemId;
+    on(liquidSelect, "change", () => loadDropperFromStock(liquidSelect.value));
+  }
+  syncPipetteChemistry();
+  on($("#ph-exit-btn"), "click", () => togglePhMeterTool(false));
 
   // Dose Presets Pills (1 mL .. 1000 mL, 5 L, All)
   document.querySelectorAll(".dose-pill").forEach(pill => {
@@ -14142,6 +14871,13 @@ function bindEventListeners() {
 
     // 1. Backspace: RETURN TO STORAGE DOCK / SHELF (Wapis lab se hat kar apni jagah par wapis chala jaye)
     if (evt.key === "Backspace" || evt.code === "Backspace") {
+      if (isPhMeterToolActive || selectedApparatusId === "phmeter") {
+        evt.preventDefault();
+        togglePhMeterTool(false);
+        if (selectedApparatusId === "phmeter") selectApparatus(null);
+        showToast("pH Meter returned to dock storage");
+        return;
+      }
       if (isThermometerToolActive || selectedApparatusId === "thermometer") {
         evt.preventDefault();
         toggleThermometerTool(false);
@@ -14183,7 +14919,7 @@ function bindEventListeners() {
       // no vessel scene-selected, so a null selection must resolve through
       // lastSelectedApparatusId (refreshed by setApparatusType) instead of
       // falling through to the tool blocks below.
-      if (!deleteTargetId || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe") {
+      if (!deleteTargetId || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe" || deleteTargetId === "phmeter") {
         deleteTargetId = lastSelectedApparatusId && activeApparatusMap.has(lastSelectedApparatusId) ? lastSelectedApparatusId : null;
       }
       if (deleteTargetId && deleteTargetId !== "dropper" && deleteTargetId !== "thermometer" && deleteTargetId !== "gassyringe") {
@@ -14258,6 +14994,10 @@ function bindEventListeners() {
         evt.preventDefault();
         toggleThermometerTool(false);
       }
+      if (isPhMeterToolActive) {
+        evt.preventDefault();
+        togglePhMeterTool(false);
+      }
       if (isPlacementActive) {
         evt.preventDefault();
         togglePlacementMode(false);
@@ -14278,6 +15018,10 @@ function bindEventListeners() {
 
     if (evt.key === "+" || evt.key === "=") {
       evt.preventDefault();
+      if (activeApparatusType === "phmeter") {
+        showToast("pH Meter is a tool — click a vessel to dip the probe");
+        return;
+      }
       const targetType = (activeApparatusType === "flask" || activeApparatusType === "roundflask" || activeApparatusType === "gaschamber" || activeApparatusType === "testtube" || activeApparatusType === "burner")
         ? activeApparatusType
         : "beaker";
@@ -14592,6 +15336,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`)
   initPlacementReticle();
   initPipette3DModel();
   initThermometer3DModel();
+  initPhMeter3DModel();
   initGasSyringe3DModel();
 }
 
@@ -15070,14 +15815,19 @@ function renderLoop() {
           // layer first (keeps the layer volume <= total volume).
           if (vessel.liquid.layers) {
             const fromLayer = Math.min(vessel.liquid.layers.volumeMl, evapG / 0.998);
+            // Water vapour leaves; dissolved solute stays as residue, so
+            // layer moles are kept while its volume shrinks (pH concentrates).
             vessel.liquid.layers.volumeMl = Math.max(0, vessel.liquid.layers.volumeMl - fromLayer);
             if (vessel.liquid.layers.volumeMl <= 0.005 || vessel.liquid.volumeMl <= 0) {
+              vessel.liquid.chemComposition = addChemComposition(vessel.liquid.chemComposition, vessel.liquid.layers.chemComposition);
               vessel.liquid.layers = null;
               vessel.liquid.mixedness = 1;
             } else {
               vessel.liquid.mixedness = Math.max(0, Math.min(1, 1 - vessel.liquid.layers.volumeMl / vessel.liquid.volumeMl));
             }
           }
+          syncLiquidChemistry(vessel);
+          updatePhHud();
           updateApparatusLiquid(vessel);
           anyThermalChanged = true;
         }
@@ -15214,6 +15964,8 @@ function renderLoop() {
     // Keep displayTempC cooling in background even when probe rests on Iron bench
     displayTempC += (currentMeasuredTempC - displayTempC) * Math.min(1, simDt * 8.5);
   }
+
+  syncPhMeterPose();
 
   // Keep each vessel's compact thermal display cleanly oriented along the glass wall facing camera
   orientVesselBadgesToCamera();
@@ -15410,10 +16162,16 @@ function disposeLabStage() {
   isPipetteHeld = false;
   isThermometerToolActive = false;
   isThermometerHeld = false;
+  isPhMeterToolActive = false;
+  isPhMeterHeld = false;
+  phMeterMountedContainerId = null;
+  phMeterTargetApparatus = null;
   isPlacementActive = false;
   if (typeof document !== "undefined") {
     const tHud = $("#thermometer-hud");
     if (tHud) tHud.hidden = true;
+    const phHud = $("#ph-hud");
+    if (phHud) phHud.hidden = true;
     $("#scene")?.classList.remove("is-pipette", "is-thermometer", "is-placing", "is-dragging", "is-hovered");
   }
 }
@@ -15469,7 +16227,8 @@ function initLabStage() {
       position: { x: -1.3, z: 0 },
       frame: false,
       liquidMl: 100,
-      liquidColor: CHEMICAL_BLUE
+      liquidColor: CHEMICAL_BLUE,
+      chemId: "cuso4"
     });
 
     addApparatus("flask", 250, {

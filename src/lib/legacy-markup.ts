@@ -57,6 +57,26 @@ export const legacyMarkup = `<main class="app-shell">
         </div>
       </div>
 
+      <!-- Mini pH Meter HUD (v2.15 — thermometer twin, same corner; only one HUD at a time) -->
+      <div class="ph-floating-hud" id="ph-hud" hidden aria-live="polite">
+        <div class="ph-hud-top-row">
+          <span class="ph-hud-chip">pH METER</span>
+          <button class="telemetry-chassis-exit" id="ph-exit-btn" type="button" title="Close Display (Esc or Backspace)">✕</button>
+        </div>
+        <div class="ph-hero-row">
+          <div class="ph-hero-value" id="ph-value-display">--.-</div>
+          <div class="ph-hero-meta">
+            <strong id="ph-zone-label">DIP PROBE IN LIQUID</strong>
+            <span id="ph-target-label">No vessel selected</span>
+          </div>
+        </div>
+        <div class="ph-scale" aria-hidden="true">
+          <span class="ph-scale-marker" id="ph-scale-marker"></span>
+        </div>
+        <div class="ph-scale-ticks" aria-hidden="true"><span>0 ACID</span><span>7 NEUTRAL</span><span>14 BASE</span></div>
+        <div class="ph-hud-note" id="ph-liquid-label">Click a vessel to dip the probe</div>
+      </div>
+
       <!-- Drag Ghost for Pointer (Shows structure in control room, transitions to 3D on stage) -->
       <div class="drag-ghost" id="drag-ghost" aria-hidden="true">
         <span class="drag-ghost-icon" id="drag-ghost-icon">
@@ -166,7 +186,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.14.22 · 2026-12-12</span>
+              <span class="version-text">v2.15 · 2026-12-12</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -241,7 +261,24 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
             </article>
 
-            <!-- Card 5: Test Tube (ISO 4142 Borosilicate Round-Bottom w/ Pedestal Collar) -->
+            <!-- Card 5: pH Meter (v2.15 — thermometer twin, directly after Thermometer) -->
+            <article class="measuring-card" id="card-ph" data-type="phmeter" tabindex="0" role="button" aria-label="Select pH Meter">
+              <div class="card-header-row">
+                <div class="card-type-icon ph-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M9 3h6M10 3v7l-4.5 8.2A2.4 2.4 0 0 0 7.6 22h8.8a2.4 2.4 0 0 0 2.1-3.8L14 10V3" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M7.5 15h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                    <path d="M10 18.2c1.2-1 2.8-1 4 0" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-badges"><span class="card-standard-badge">pH 0–14</span></span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">pH Meter</strong>
+              </div>
+            </article>
+
+            <!-- Card 6: Test Tube (ISO 4142 Borosilicate Round-Bottom w/ Pedestal Collar) -->
             <article class="measuring-card" id="card-testtube" data-type="testtube" tabindex="0" role="button" aria-label="Select Test Tube (ISO 4142 Borosilicate)">
               <div class="card-header-row">
                 <div class="card-type-icon testtube-accent">
@@ -256,7 +293,7 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
             </article>
 
-            <!-- Card 6: Round-Bottom Flask (DIN 12347 / ISO 1773 Spherical Boiling Flask) -->
+            <!-- Card 7: Round-Bottom Flask (DIN 12347 / ISO 1773 Spherical Boiling Flask) -->
             <article class="measuring-card" id="card-roundflask" data-type="roundflask" tabindex="0" role="button" aria-label="Select Round-Bottom Flask (DIN 12347 Boiling Flask)">
               <div class="card-header-row">
                 <div class="card-type-icon roundflask-accent">
@@ -271,7 +308,7 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
             </article>
 
-            <!-- Card 7: Gas Containment & Ionization Chamber (DIN 12463 Quartz-Boro Cell) -->
+            <!-- Card 8: Gas Containment & Ionization Chamber (DIN 12463 Quartz-Boro Cell) -->
             <article class="measuring-card" id="card-gaschamber" data-type="gaschamber" tabindex="0" role="button" aria-label="Select Gas Chamber (Phase, Boiling/Melting Point &amp; Electron Ionizer)">
               <div class="card-header-row">
                 <div class="card-type-icon gaschamber-accent">
@@ -288,7 +325,7 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
             </article>
 
-            <!-- Card 8: Gas Syringe (250 mL gas-tight sampling syringe, exact mol) -->
+            <!-- Card 9: Gas Syringe (250 mL gas-tight sampling syringe, exact mol) -->
             <article class="measuring-card" id="card-gassyringe" data-type="gassyringe" tabindex="0" role="button" aria-label="Select Gas Syringe (Exact mol)">
               <div class="card-header-row">
                 <div class="card-type-icon gassyringe-accent">
@@ -341,6 +378,18 @@ export const legacyMarkup = `<main class="app-shell">
 
               <!-- Exact Dropper Transfer Dose Controls (Visible when Dropper is selected) -->
               <div class="transfer-dose-section" id="dropper-exact-dock" hidden>
+                <div class="dropper-liquid-row">
+                  <label class="action-dock-label" for="dropper-liquid-select">Liquid</label>
+                  <select class="action-dock-select" id="dropper-liquid-select" aria-label="Reagent liquid for dropper">
+                    <option value="water" selected>Water</option>
+                    <option value="acid:hcl">0.1 M HCl</option>
+                    <option value="base:naoh">0.1 M NaOH</option>
+                    <option value="salt:agno3">0.1 M AgNO₃</option>
+                    <option value="salt:nacl">0.1 M NaCl</option>
+                    <option value="cuso4">CuSO₄ solution</option>
+                  </select>
+                </div>
+                <div class="dock-dropper-hint" id="dropper-liquid-hint">Select a liquid to load the dropper from stock. Pick still draws from a vessel.</div>
                 <div class="transfer-dose-label-row">
                   <span class="dose-subheading">Exact Pick / Drop Volume</span>
                   <span class="dose-capacity-hint" id="transfer-capacity-hint">Barrel: 1 mL Exact</span>
@@ -368,7 +417,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="dock-action-btn drop-btn" id="dock-drop-btn" type="button" title="Drop the exact dose into the hovered / selected vessel (Right-click a vessel works too)"><span class="action-icon">⤒</span> Drop <strong id="dock-drop-val">1 mL</strong></button>
                 </div>
                 <button class="dock-action-btn flush-btn" id="dock-flush-btn" type="button" title="Flush / empty the dropper">Flush dropper</button>
-                <div class="dock-dropper-hint">Left-click: Pick · Right-click: Drop · Space: Pick</div>
+                <div class="dock-dropper-hint">Left-click / P: Pick · Right-click / D: Drop</div>
               </div>
 
               <!-- Exact Gas Syringe Dose Controls (Visible when Gas Syringe is selected) -->
@@ -517,6 +566,7 @@ export const legacyMarkup = `<main class="app-shell">
             <button id="plus-flask" type="button"></button>
             <button id="plus-dropper" type="button"></button>
             <button id="plus-thermometer" type="button"></button>
+            <button id="plus-phmeter" type="button"></button>
             <button id="beaker-info-btn" type="button"></button>
             <button id="flask-info-btn" type="button"></button>
             <button id="thermometer-info-btn" type="button"></button>
