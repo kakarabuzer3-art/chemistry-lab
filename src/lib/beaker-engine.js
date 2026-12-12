@@ -2206,6 +2206,48 @@ function buildRoundFlaskModelAssets(preset, camera, renderer) {
   return assets;
 }
 
+// v2.15.3 — swirl streak texture: spiral arcs + bubble specks on
+// transparency, tinted per-liquid at runtime. One shared canvas texture.
+let swirlStreakTexture = null;
+function getSwirlStreakTexture() {
+  if (swirlStreakTexture || typeof document === "undefined") return swirlStreakTexture;
+  try {
+    const c = document.createElement("canvas");
+    c.width = c.height = 256;
+    const ctx = c.getContext("2d");
+    const cx = 128, cy = 128;
+    // Spiral streaks: each arc sweeps as radius grows, like real swirl lines.
+    for (let i = 0; i < 30; i++) {
+      const r0 = 14 + Math.random() * 104;
+      const a0 = Math.random() * Math.PI * 2;
+      const sweep = 0.7 + Math.random() * 1.5;
+      ctx.beginPath();
+      for (let t = 0; t <= 1.0001; t += 0.08) {
+        const r = r0 + t * 16;
+        const a = a0 + t * sweep;
+        const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+        if (t === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = `rgba(255,255,255,${0.16 + Math.random() * 0.4})`;
+      ctx.lineWidth = 1.4 + Math.random() * 3.2;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+    // Bubble specks caught in the swirl.
+    for (let i = 0; i < 150; i++) {
+      const r = Math.sqrt(Math.random()) * 120;
+      const a = Math.random() * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 0.8 + Math.random() * 2.1, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,255,255,${0.25 + Math.random() * 0.55})`;
+      ctx.fill();
+    }
+    swirlStreakTexture = new THREE.CanvasTexture(c);
+    swirlStreakTexture.colorSpace = THREE.SRGBColorSpace;
+  } catch { swirlStreakTexture = null; }
+  return swirlStreakTexture;
+}
+
 // --- LIQUID SIMULATION & CAPILLARY CONCAVE MENISCUS GEOMETRY ---
 function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, layer = null) {
   const isFlask = preset.type === "flask";
@@ -2243,6 +2285,11 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
   // v2.14.7 — top of the main body (surface Y + radius), for the top layer.
   let layerBaseY = 0;
   let layerBaseR = 0.01;
+  // v2.15.3 — vortex surface data (stirring): surface top Y is layerBaseY,
+  // surface radius layerBaseR; surfH = liquid depth for depth capping.
+  let surfH = 0;
+  let layerTopY = null;
+  let layerR = 0;
 
   if (isRoundFlask) {
     // Round-Bottom Flask Spherical Segment Liquid + Concave Capillary Meniscus
@@ -2256,7 +2303,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     const thetaTop = Math.asin(sinTop);
     const rTop = Math.max(0.008, Math.cos(thetaTop) * rLiq);
     const topY = cy + Math.sin(thetaTop) * rLiq;
-    layerBaseY = topY; layerBaseR = rTop;
+    layerBaseY = topY; layerBaseR = rTop; surfH = topY - yBottom;
     const meniscusRise = Math.min((topY - yBottom) * 0.35, Math.max(0.003, rTop * 0.075));
 
     const liqPoints = [];
@@ -2268,8 +2315,12 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     }
     liqPoints.push(
       new THREE.Vector2(rTop, topY + meniscusRise),
-      new THREE.Vector2(rTop * 0.88, topY + meniscusRise * 0.35),
-      new THREE.Vector2(rTop * 0.65, topY + meniscusRise * 0.06),
+      new THREE.Vector2(rTop * 0.94, topY + meniscusRise * 0.45),
+      new THREE.Vector2(rTop * 0.85, topY + meniscusRise * 0.18),
+      new THREE.Vector2(rTop * 0.72, topY + meniscusRise * 0.06),
+      new THREE.Vector2(rTop * 0.55, topY),
+      new THREE.Vector2(rTop * 0.38, topY),
+      new THREE.Vector2(rTop * 0.20, topY),
       new THREE.Vector2(0, topY)
     );
     const geo = new THREE.LatheGeometry(liqPoints, 64);
@@ -2285,7 +2336,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     const fullLiqH = (h * 0.82) - baseLiqY;
     const curH = Math.max(0.002, fullLiqH * fillRatio);
     const topY = baseLiqY + curH;
-    layerBaseY = topY; layerBaseR = rLiq;
+    layerBaseY = topY; layerBaseR = rLiq; surfH = curH;
     const meniscusRise = Math.min(curH * 0.35, Math.max(0.003, rLiq * 0.11));
 
     const liqPoints = [];
@@ -2303,8 +2354,12 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
       liqPoints[liqPoints.length - 1] = new THREE.Vector2(rLiq, topY + meniscusRise);
     }
     liqPoints.push(
-      new THREE.Vector2(rLiq * 0.85, topY + meniscusRise * 0.35),
-      new THREE.Vector2(rLiq * 0.62, topY + meniscusRise * 0.06),
+      new THREE.Vector2(rLiq * 0.94, topY + meniscusRise * 0.45),
+      new THREE.Vector2(rLiq * 0.85, topY + meniscusRise * 0.18),
+      new THREE.Vector2(rLiq * 0.72, topY + meniscusRise * 0.06),
+      new THREE.Vector2(rLiq * 0.55, topY),
+      new THREE.Vector2(rLiq * 0.38, topY),
+      new THREE.Vector2(rLiq * 0.20, topY),
       new THREE.Vector2(0, topY)
     );
     const geo = new THREE.LatheGeometry(liqPoints, 48);
@@ -2319,7 +2374,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     const fullLiqH = (h * 0.76) - baseLiqY;
     const curH = Math.max(0.002, fullLiqH * fillRatio);
     const topY = baseLiqY + curH;
-    layerBaseY = topY; layerBaseR = rLiq;
+    layerBaseY = topY; layerBaseR = rLiq; surfH = curH;
     const meniscusRise = Math.min(curH * 0.35, Math.max(0.004, rLiq * 0.065));
 
     const liqPoints = [
@@ -2327,8 +2382,12 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
       new THREE.Vector2(rLiq * 0.95, baseLiqY),
       new THREE.Vector2(rLiq, baseLiqY + Math.min(curH * 0.2, 0.01)),
       new THREE.Vector2(rLiq, topY + meniscusRise),
-      new THREE.Vector2(rLiq * 0.92, topY + meniscusRise * 0.35),
+      new THREE.Vector2(rLiq * 0.94, topY + meniscusRise * 0.45),
+      new THREE.Vector2(rLiq * 0.85, topY + meniscusRise * 0.18),
       new THREE.Vector2(rLiq * 0.72, topY + meniscusRise * 0.06),
+      new THREE.Vector2(rLiq * 0.55, topY),
+      new THREE.Vector2(rLiq * 0.38, topY),
+      new THREE.Vector2(rLiq * 0.20, topY),
       new THREE.Vector2(0, topY)
     ];
     const geo = new THREE.LatheGeometry(liqPoints, 64);
@@ -2344,7 +2403,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     const rBottom = rBase * 0.91;
     const rTop = Math.max(0.01, rBottom * (1 - (curH / (h * 0.72)) * 0.62));
     const topY = baseLiqY + curH;
-    layerBaseY = topY; layerBaseR = rTop;
+    layerBaseY = topY; layerBaseR = rTop; surfH = curH;
     const meniscusRise = Math.min(curH * 0.35, Math.max(0.004, rTop * 0.075));
 
     const liqPoints = [
@@ -2352,8 +2411,12 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
       new THREE.Vector2(rBottom * 0.94, baseLiqY),
       new THREE.Vector2(rBottom, baseLiqY + Math.min(curH * 0.2, 0.01)),
       new THREE.Vector2(rTop, topY + meniscusRise),
-      new THREE.Vector2(rTop * 0.90, topY + meniscusRise * 0.35),
-      new THREE.Vector2(rTop * 0.68, topY + meniscusRise * 0.06),
+      new THREE.Vector2(rTop * 0.94, topY + meniscusRise * 0.45),
+      new THREE.Vector2(rTop * 0.85, topY + meniscusRise * 0.18),
+      new THREE.Vector2(rTop * 0.72, topY + meniscusRise * 0.06),
+      new THREE.Vector2(rTop * 0.55, topY),
+      new THREE.Vector2(rTop * 0.38, topY),
+      new THREE.Vector2(rTop * 0.20, topY),
       new THREE.Vector2(0, topY)
     ];
     const geo = new THREE.LatheGeometry(liqPoints, 64);
@@ -2384,14 +2447,19 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     });
     const layerH = Math.max(0.004, (h * 0.68) * (layer.volumeMl / preset.capacityMl));
     const rL = Math.max(0.008, layerBaseR * 0.92);
-    const layerTopY = layerBaseY + layerH;
+    layerTopY = layerBaseY + layerH;
+    layerR = rL;
     const layerPoints = [
       new THREE.Vector2(0, layerBaseY),
       new THREE.Vector2(rL * 0.95, layerBaseY),
       new THREE.Vector2(rL, layerBaseY + Math.min(layerH * 0.2, 0.01)),
       new THREE.Vector2(rL, layerTopY),
-      new THREE.Vector2(rL * 0.92, layerTopY + 0.002),
-      new THREE.Vector2(rL * 0.72, layerTopY + 0.001),
+      new THREE.Vector2(rL * 0.94, layerTopY + 0.002),
+      new THREE.Vector2(rL * 0.85, layerTopY + 0.001),
+      new THREE.Vector2(rL * 0.72, layerTopY),
+      new THREE.Vector2(rL * 0.55, layerTopY),
+      new THREE.Vector2(rL * 0.38, layerTopY),
+      new THREE.Vector2(rL * 0.20, layerTopY),
       new THREE.Vector2(0, layerTopY)
     ];
     const layerGeo = new THREE.LatheGeometry(layerPoints, 48);
@@ -2401,6 +2469,80 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     layerMesh.renderOrder = 2.6;
     liquidGroup.add(layerMesh);
     liquidGroup.userData.layerMaterial = layerMat;
+  }
+
+  // v2.15.3 — vortex-ready surface: record the surface vertices of the main
+  // body (and top layer) so tickMixing can dip them into a funnel while the
+  // vessel is stirred, plus a hidden swirl-streak disc that rotates on the
+  // surface. Base Y values are kept so the surface restores exactly flat.
+  if (volumeMl > 0 && layerBaseR > 0.01) {
+    const surfaces = [];
+    for (const child of liquidGroup.children) {
+      if (!child.isMesh || !child.geometry?.attributes?.position) continue;
+      const isLayer = child.name === "ApparatusLiquidLayer";
+      const threshY = (isLayer && layerTopY != null ? layerTopY : layerBaseY) - 0.0001;
+      const surfR = isLayer && layerR > 0 ? layerR : layerBaseR;
+      const pos = child.geometry.attributes.position;
+      const idx = [], baseY = [], frac = [];
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        if (y < threshY) continue;
+        const r = Math.hypot(pos.getX(i), pos.getZ(i));
+        idx.push(i); baseY.push(y); frac.push(Math.min(1, r / surfR));
+      }
+      if (idx.length) {
+        surfaces.push({
+          mesh: child,
+          idx: Uint32Array.from(idx),
+          baseY: Float32Array.from(baseY),
+          frac: Float32Array.from(frac)
+        });
+      }
+    }
+    liquidGroup.userData.vortexSurfaces = surfaces;
+    liquidGroup.userData.surfR = layerBaseR;
+    liquidGroup.userData.surfH = surfH;
+    liquidGroup.userData._appliedVortexDepth = 0;
+
+    // Swirl disc: ring/sector grid in unit radius, displaced with the same
+    // vortex profile so streaks hug the funnel surface.
+    const RINGS = 12, SECTORS = 64;
+    const verts = [], uvs = [], sfrac = [], indices = [];
+    for (let ring = 0; ring <= RINGS; ring++) {
+      const fr = ring / RINGS;
+      for (let sec = 0; sec <= SECTORS; sec++) {
+        const a = (sec / SECTORS) * Math.PI * 2;
+        const x = Math.cos(a) * fr, z = Math.sin(a) * fr;
+        verts.push(x, 0, z);
+        uvs.push(x * 0.5 + 0.5, z * 0.5 + 0.5);
+        sfrac.push(fr);
+      }
+    }
+    for (let ring = 0; ring < RINGS; ring++) {
+      for (let sec = 0; sec < SECTORS; sec++) {
+        const a = ring * (SECTORS + 1) + sec, b = a + SECTORS + 1;
+        indices.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+    const swirlGeo = new THREE.BufferGeometry();
+    swirlGeo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    swirlGeo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    swirlGeo.setIndex(indices);
+    const swirlMat = new THREE.MeshBasicMaterial({
+      map: getSwirlStreakTexture(), transparent: true, opacity: 0,
+      depthWrite: false, side: THREE.DoubleSide
+    });
+    const swirl = new THREE.Mesh(swirlGeo, swirlMat);
+    swirl.name = "LiquidSwirlDisc";
+    const swirlR = (layerTopY != null && layerR > 0 ? layerR : layerBaseR) * 0.99;
+    const swirlY = (layerTopY != null ? layerTopY : layerBaseY) + 0.004;
+    swirl.scale.set(swirlR, 1, swirlR);
+    swirl.position.y = swirlY;
+    swirl.renderOrder = 2.7;
+    swirl.visible = false;
+    swirl.frustumCulled = false;
+    liquidGroup.add(swirl);
+    liquidGroup.userData.swirl = { mesh: swirl, mat: swirlMat, frac: Float32Array.from(sfrac) };
   }
 
   // v2.14.17 — hide the group whenever the main volume is 0, even if a layer
@@ -2461,7 +2603,11 @@ function ensureStirrerHumNode(st) {
     const ctx = labAudioCtx;
     const master = ctx.createGain();
     master.gain.setValueAtTime(0, ctx.currentTime);
-    master.connect(ctx.destination);
+    // v2.15.3 — analyser tap so verification can measure real output level.
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    master.connect(analyser);
+    analyser.connect(ctx.destination);
 
     const osc = ctx.createOscillator();
     osc.type = "triangle";
@@ -2503,7 +2649,7 @@ function ensureStirrerHumNode(st) {
     osc.start();
     harm.start();
     noise.start();
-    const node = { osc, harm, noise, noiseFilter, noiseGain, master, lastSyncMs: 0 };
+    const node = { osc, harm, noise, noiseFilter, noiseGain, master, analyser, lastSyncMs: 0 };
     stirrerHumNodes.set(st.id, node);
     return node;
   } catch { return null; }
@@ -2533,12 +2679,26 @@ function updateStirrerHumParams(st, vessel, force = false) {
   node.harm.frequency.setTargetAtTime(freq * 2, t, 0.12);
   const spinFactor = Math.min(1, rpmCur / 150);
   const audible = !paused && isLabSoundOn() && (state.on || rpmCur > 20);
-  const gain = audible ? (0.02 + 0.045 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
+  // v2.15.3 — clearly audible real-world level (was peak ~0.065, too quiet
+  // to notice): motor 0.05→0.18 and liquid swirl 0.02→0.095 across
+  // 200→1200 RPM, pitch rising with speed, spin ramps via rpmCurrent.
+  const gain = audible ? (0.05 + 0.13 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
   node.master.gain.setTargetAtTime(gain, t, 0.15);
   const loaded = !!(vessel && (vessel.liquid?.volumeMl ?? 0) > 0);
-  const swirl = audible && loaded ? (0.006 + 0.02 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
+  const swirl = audible && loaded ? (0.02 + 0.075 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
   node.noiseGain.gain.setTargetAtTime(swirl, t, 0.2);
-  node.noiseFilter.frequency.setTargetAtTime(350 + 550 * (rpmCur / STIRRER_RPM_MAX), t, 0.2);
+  node.noiseFilter.frequency.setTargetAtTime(350 + 650 * (rpmCur / STIRRER_RPM_MAX), t, 0.2);
+  // Read-only verification hook: measured output RMS via the analyser tap.
+  if (typeof window !== "undefined" && node.analyser) {
+    if (!node._rmsBuf) node._rmsBuf = new Uint8Array(node.analyser.fftSize);
+    node.analyser.getByteTimeDomainData(node._rmsBuf);
+    let sum = 0;
+    for (let i = 0; i < node._rmsBuf.length; i++) { const v = (node._rmsBuf[i] - 128) / 128; sum += v * v; }
+    window.__labStirrerAudio = {
+      gain, swirlGain: swirl, freq, rpmCurrent: rpmCur,
+      rms: Math.sqrt(sum / node._rmsBuf.length)
+    };
+  }
 }
 
 // Per-frame sync from tickMixing: update params, spin-down teardown, and
@@ -4771,6 +4931,51 @@ function syncShakeDockUI() {
   }
 }
 
+// v2.15.3 — liquid vortex: dip the recorded surface vertices into a funnel
+// (centre down, wall meniscus climbs) and ride the swirl-streak disc on it.
+// Depth 0 restores the exact flat base surface and hides the disc.
+const _swirlTint = typeof THREE !== "undefined" ? new THREE.Color() : null;
+const _swirlWhite = typeof THREE !== "undefined" ? new THREE.Color(0xffffff) : null;
+function vortexProfileY(frac, depth) {
+  const dip = depth * Math.pow(Math.max(0, 1 - frac * frac), 1.5);
+  const t = Math.min(1, Math.max(0, (frac - 0.78) / 0.22));
+  const climb = depth * 0.38 * t * t * (3 - 2 * t);
+  return climb - dip;
+}
+function applyVortex(item, depth, swirlAngle = 0, swirlOpacity = 0) {
+  const mg = item?.liquid?.meshGroup;
+  const ud = mg?.userData;
+  if (!ud?.vortexSurfaces) return;
+  if (Math.abs(depth - (ud._appliedVortexDepth ?? 0)) > 0.0004 || (depth === 0 && ud._appliedVortexDepth !== 0)) {
+    for (const surf of ud.vortexSurfaces) {
+      const pos = surf.mesh.geometry.attributes.position;
+      for (let k = 0; k < surf.idx.length; k++) {
+        pos.setY(surf.idx[k], surf.baseY[k] + vortexProfileY(surf.frac[k], depth));
+      }
+      pos.needsUpdate = true;
+      surf.mesh.geometry.computeVertexNormals();
+    }
+    if (ud.swirl) {
+      const pos = ud.swirl.mesh.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) pos.setY(i, vortexProfileY(ud.swirl.frac[i], depth));
+      pos.needsUpdate = true;
+    }
+    ud._appliedVortexDepth = depth;
+  }
+  if (ud.swirl) {
+    const show = swirlOpacity > 0.02;
+    ud.swirl.mesh.visible = show;
+    if (show) {
+      ud.swirl.mesh.rotation.y = swirlAngle;
+      ud.swirl.mat.opacity = swirlOpacity;
+      if (_swirlTint && item.liquid.color) {
+        _swirlTint.copy(item.liquid.color).lerp(_swirlWhite, 0.62);
+        ud.swirl.mat.color.copy(_swirlTint);
+      }
+    }
+  }
+}
+
 // Per-frame mixing. Hand shake stays REAL time (dt — a hand is not scaled
 // by the Time Machine); the magnetic stirrer runs on LAB time (simDt,
 // v2.14.22) so 50× time spins and mixes 50×, and pause freezes it.
@@ -4849,15 +5054,52 @@ function tickMixing(dt, simDt = dt) {
       const visRadPerRealSec = visRadPerLabSec * Math.max(0, timeScale);
       refs.blurMat.opacity = Math.min(0.32, Math.max(0, (visRadPerRealSec - 10) / 60));
     }
-    // Read-only verification hook (probe samples the live spinner angle).
-    if (typeof window !== "undefined") {
-      window.__labStirrer = { id: st.id, on: !!state.on, rpm: state.rpm, rpmCurrent: state.rpmCurrent, angle: state.angle };
+    // v2.15.3 — stir-bar motion trail: ghost bars + blur disc fade in with
+    // speed so the bar's rotation reads through the liquid at every RPM.
+    if (bar?.userData?.ghostMats) {
+      const amp = Math.min(1, state.rpmCurrent / 900);
+      bar.userData.ghostMats[0].opacity = 0.38 * amp;
+      bar.userData.ghostMats[1].opacity = 0.20 * amp;
+      if (bar.userData.blurMat) bar.userData.blurMat.opacity = 0.26 * amp;
     }
+    // v2.15.3 — liquid vortex + swirl: depth follows the inertia rpmCurrent
+    // (smooth spin-up/down, frozen when paused since rpmCurrent freezes).
+    // Shallow dimple at 200 RPM, deep clear funnel at 1200, capped by the
+    // liquid depth so low volumes never expose the vessel bottom.
+    let vortexDepth = 0;
+    if (state.swirlAngle == null) state.swirlAngle = 0;
+    state.swirlAngle = (state.swirlAngle + inc * 0.55) % (Math.PI * 2);
+    if (vessel?.liquid && (vessel.liquid.volumeMl ?? 0) > 0) {
+      const ud = vessel.liquid.meshGroup?.userData;
+      const depthMax = Math.min(0.58 * (ud?.surfR ?? 0.4), 0.62 * (ud?.surfH ?? 0.2));
+      vortexDepth = depthMax * Math.pow(Math.min(1, state.rpmCurrent / STIRRER_RPM_MAX), 1.15);
+      const swirlOpacity = state.rpmCurrent > 25
+        ? 0.32 + 0.53 * Math.min(1, state.rpmCurrent / STIRRER_RPM_MAX)
+        : 0;
+      applyVortex(vessel, vortexDepth, state.swirlAngle, swirlOpacity);
+    }
+    // v2.15.3 — ON/OFF unmistakable on the object: gold light rings burn
+    // bright with a gentle pulse while running, fully dark when OFF.
+    let ringOpacity = 0.04;
     if (refs?.ledRingMat) {
       // Pulse phase on lab time: freezes when paused, like everything else.
-      refs.ledRingMat.opacity = state.on && state.rpmCurrent > 20
-        ? 0.55 + 0.35 * Math.sin(simTimeSec * 6)
-        : (state.on ? 0.35 : 0.16);
+      ringOpacity = state.on && state.rpmCurrent > 20
+        ? 0.78 + 0.22 * Math.sin(simTimeSec * 6)
+        : (state.on ? 0.45 : 0.04);
+      refs.ledRingMat.opacity = ringOpacity;
+    }
+    // v2.15.3 — subtle body vibration at speed (tiny, tasteful; lab time).
+    if (st.group) {
+      const vibAmp = state.rpmCurrent > 20 ? Math.min(1, state.rpmCurrent / STIRRER_RPM_MAX) : 0;
+      st.group.rotation.x = Math.sin(simTimeSec * 72) * 0.0013 * vibAmp;
+      st.group.rotation.z = Math.cos(simTimeSec * 63) * 0.0011 * vibAmp;
+    }
+    // Read-only verification hook (probe samples the live spinner angle).
+    if (typeof window !== "undefined") {
+      window.__labStirrer = {
+        id: st.id, on: !!state.on, rpm: state.rpm, rpmCurrent: state.rpmCurrent,
+        angle: state.angle, vortexDepth, swirlAngle: state.swirlAngle, ringOpacity
+      };
     }
     // Mixing merge on true lab time (at 50× a layered vessel homogenises
     // in a few frames — 50 lab-seconds really pass per real second).
@@ -4882,20 +5124,40 @@ function syncStirBarForVessel(item) {
   if (mounted && !item.stirBarMesh) {
     const hW = item.preset.heightMm * SCALE_FACTOR;
     const barLen = Math.max(0.12, Math.min(0.55, (item.preset.diameterMm / 2) * SCALE_FACTOR * 1.1));
-    const geo = new THREE.CapsuleGeometry(0.035, barLen, 4, 12);
+    const geo = new THREE.CapsuleGeometry(0.045, barLen, 4, 12);
     geo.rotateZ(Math.PI / 2); // lie flat on the vessel bottom
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf5c542, emissive: 0xd99a16, emissiveIntensity: 0.25, roughness: 0.35, metalness: 0.05 });
-    const bar = new THREE.Mesh(geo, mat);
-    bar.name = "StirBar";
-    bar.position.y = Math.max(0.03, hW * 0.075);
-    bar.userData.isStirBar = true;
-    item.group.add(bar);
-    item.stirBarMesh = bar;
+    // v2.15.3 — brighter bar + ghost trail + blur disc (opacity by RPM in
+    // tickMixing) so rotation is unmistakable through the liquid.
+    const grp = new THREE.Group();
+    grp.name = "StirBar";
+    grp.position.y = Math.max(0.035, hW * 0.075);
+    grp.userData.isStirBar = true;
+    const mat = new THREE.MeshStandardMaterial({ color: 0xf5c542, emissive: 0xd99a16, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.05 });
+    grp.add(new THREE.Mesh(geo, mat));
+    const ghostMats = [];
+    for (const lag of [0.55, 1.1]) {
+      const gm = new THREE.MeshBasicMaterial({ color: 0xf5c542, transparent: true, opacity: 0, depthWrite: false });
+      const ghost = new THREE.Mesh(geo, gm);
+      ghost.rotation.y = -lag;
+      ghost.renderOrder = 2.4;
+      grp.add(ghost);
+      ghostMats.push(gm);
+    }
+    const blurMat = new THREE.MeshBasicMaterial({ color: 0xf5c542, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    const blur = new THREE.Mesh(new THREE.CircleGeometry(barLen * 0.68, 40), blurMat);
+    blur.rotation.x = -Math.PI / 2;
+    blur.position.y = -0.012;
+    blur.renderOrder = 2.4;
+    grp.add(blur);
+    grp.userData.ghostMats = ghostMats;
+    grp.userData.blurMat = blurMat;
+    item.group.add(grp);
+    item.stirBarMesh = grp;
   } else if (!mounted && item.stirBarMesh) {
     item.group.remove(item.stirBarMesh);
-    item.stirBarMesh.geometry?.dispose?.();
-    item.stirBarMesh.material?.dispose?.();
+    item.stirBarMesh.traverse?.(c => { c.geometry?.dispose?.(); c.material?.dispose?.(); });
     item.stirBarMesh = null;
+    applyVortex(item, 0); // surface back to exact flat when it leaves the plate
   }
 }
 
@@ -4911,8 +5173,12 @@ function syncStirrer3DVisuals(stirrer) {
   // v2.14.22 — on-object controls mirror state: power button glow and the
   // speed knob pointer angle, so dock slider, presets and the 3D knob
   // always agree whichever one the hand used.
-  if (refs.powerMat) refs.powerMat.emissiveIntensity = on ? 0.55 : 0.18;
-  if (refs.knobFaceMat) refs.knobFaceMat.emissiveIntensity = on ? 0.16 : 0.08;
+  // v2.15.3 — power button + brand ring + status LED glow hard when ON,
+  // near-dark when OFF: state readable from the object alone.
+  if (refs.powerMat) refs.powerMat.emissiveIntensity = on ? 1.15 : 0.06;
+  if (refs.accentMat) refs.accentMat.emissiveIntensity = on ? 0.95 : 0.18;
+  if (refs.ledMat) refs.ledMat.emissiveIntensity = on ? 1.6 : 0.2;
+  if (refs.knobFaceMat) refs.knobFaceMat.emissiveIntensity = on ? 0.3 : 0.08;
   if (refs.knobSpin) refs.knobSpin.rotation.z = stirrerKnobRotationZ(state.rpm ?? STIRRER_RPM_DEFAULT);
 }
 
@@ -4963,6 +5229,7 @@ function updateApparatusLiquid(item) {
   if (oldGroup?.userData?.layerMaterial && oldGroup.userData.layerMaterial !== liquid.material) {
     oldGroup.userData.layerMaterial.dispose?.();
   }
+  oldGroup?.userData?.swirl?.mat?.dispose?.();
   const layerVol = liquid.layers?.volumeMl ?? 0;
   const mainVol = Math.max(0, liquid.volumeMl - layerVol);
   const layerArg = liquid.layers ? { colorHex: liquid.layers.color.getHex(), volumeMl: layerVol } : null;
@@ -7570,13 +7837,20 @@ function create3DStirrerGroup(preset, id) {
   blurDisc.renderOrder = 2;
   group.add(blurDisc);
 
-  // Gold LED ring at the plate rim — pulses while running (tickMixing).
-  const ledRingMat = new THREE.MeshBasicMaterial({ color: 0xf5c542, transparent: true, opacity: 0.16, depthWrite: false });
-  const ledRing = new THREE.Mesh(new THREE.TorusGeometry(R * 0.985, 0.013, 10, 72), ledRingMat);
+  // Gold light rings (v2.15.3): plate rim + body waist share one material —
+  // bright gold pulse while running, fully dark when OFF, so the state is
+  // readable from the object alone with the panel closed (tickMixing).
+  const ledRingMat = new THREE.MeshBasicMaterial({ color: 0xf5c542, transparent: true, opacity: 0.04, depthWrite: false });
+  const ledRing = new THREE.Mesh(new THREE.TorusGeometry(R * 0.985, 0.02, 10, 72), ledRingMat);
   ledRing.rotation.x = Math.PI / 2;
   ledRing.position.y = plateTopY - 0.015;
   ledRing.renderOrder = 2;
   group.add(ledRing);
+  const bodyRing = new THREE.Mesh(new THREE.TorusGeometry(R * 1.055, 0.016, 10, 72), ledRingMat);
+  bodyRing.rotation.x = Math.PI / 2;
+  bodyRing.position.y = 0.05 + H * 0.16;
+  bodyRing.renderOrder = 2;
+  group.add(bodyRing);
 
   // ── Deep-violet front console (curved arc segment) with printed labels ──
   const consoleH = H * 0.70;
@@ -7690,7 +7964,7 @@ function create3DStirrerGroup(preset, id) {
   group.add(ring);
 
   group.userData.stirrerRefs = {
-    plateTopY, ledMat, powerMat, knobFaceMat, knobSpin,
+    plateTopY, ledMat, powerMat, knobFaceMat, knobSpin, accentMat,
     spinner, blurMat, ledRingMat,
     powerBtn, powerBtnBaseZ: powerBtn.position.z, pressTimer: null
   };
