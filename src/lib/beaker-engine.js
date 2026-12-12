@@ -4884,7 +4884,7 @@ function syncStirBarForVessel(item) {
     const barLen = Math.max(0.12, Math.min(0.55, (item.preset.diameterMm / 2) * SCALE_FACTOR * 1.1));
     const geo = new THREE.CapsuleGeometry(0.035, barLen, 4, 12);
     geo.rotateZ(Math.PI / 2); // lie flat on the vessel bottom
-    const mat = new THREE.MeshStandardMaterial({ color: 0x9fe8c8, emissive: 0x0ea371, emissiveIntensity: 0.25, roughness: 0.35, metalness: 0.05 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xf5c542, emissive: 0xd99a16, emissiveIntensity: 0.25, roughness: 0.35, metalness: 0.05 });
     const bar = new THREE.Mesh(geo, mat);
     bar.name = "StirBar";
     bar.position.y = Math.max(0.03, hW * 0.075);
@@ -4905,8 +4905,8 @@ function syncStirrer3DVisuals(stirrer) {
   const state = stirrer.stirrerState || {};
   const on = !!state.on;
   if (refs.ledMat) {
-    refs.ledMat.color.setHex(on ? 0x4ade80 : 0x475569);
-    if (refs.ledMat.emissive) refs.ledMat.emissive.setHex(on ? 0x22c55e : 0x000000);
+    refs.ledMat.color.setHex(on ? 0xf5c542 : 0x6b5a8f);
+    if (refs.ledMat.emissive) refs.ledMat.emissive.setHex(on ? 0xd99a16 : 0x1a1030);
   }
   // v2.14.22 — on-object controls mirror state: power button glow and the
   // speed knob pointer angle, so dock slider, presets and the 3D knob
@@ -7290,10 +7290,10 @@ function createGasLabelTexture(symbol) {
 }
 
 // ── v2.14.22 — Magnetic Stirrer 3D model, rebuilt to match the lab:
-// deep teal-blue enamel body (v2.15.1 recolour — Abuzer dislikes black
-// and white; palette researched: blue = trust/focus, teal = innovation,
-// IKA's iconic stirrer blue, lab horizon #124a66 + mint accents),
-// soft blue-grey ceramic top with printed guide rings, a slate-blue
+// royal violet enamel body (v2.15.2 recolour — Abuzer chose Royal Violet:
+// the v2.15.1 teal blended with the lab floor and water; violet + warm
+// gold accent stands clear of both, no black, no white),
+// soft lavender-grey ceramic top with printed guide rings, a deep-violet
 // front console carrying a CLICKABLE power button, status LED and a
 // draggable speed knob (burner control pattern), and a rotating spinner
 // layer on the plate — segmented ring + orbiting comet marker + direction
@@ -7319,7 +7319,7 @@ function createStirrerTopTexture(preset) {
   c.height = 512;
   const x = c.getContext("2d");
   if (!x) return null;
-  x.fillStyle = "#87aec4";
+  x.fillStyle = "#c0b0e2";
   x.fillRect(0, 0, 512, 512);
   const cx = 256, cy = 256;
   const ring = (r, style, w) => {
@@ -7329,19 +7329,19 @@ function createStirrerTopTexture(preset) {
     x.lineWidth = w;
     x.stroke();
   };
-  ring(240, "#5b87a0", 4);
-  ring(222, "rgba(14,163,113,0.65)", 6);
-  ring(196, "#7ba7bd", 3);
-  ring(152, "#5b87a0", 3);
-  ring(108, "#7ba7bd", 3);
-  ring(64, "#5b87a0", 3);
-  x.strokeStyle = "#5b87a0";
+  ring(240, "#5b3a8e", 4);
+  ring(222, "rgba(217,154,22,0.85)", 6);
+  ring(196, "#8f7bb8", 3);
+  ring(152, "#5b3a8e", 3);
+  ring(108, "#8f7bb8", 3);
+  ring(64, "#5b3a8e", 3);
+  x.strokeStyle = "#5b3a8e";
   x.lineWidth = 3;
   x.beginPath();
   x.moveTo(cx - 34, cy); x.lineTo(cx + 34, cy);
   x.moveTo(cx, cy - 34); x.lineTo(cx, cy + 34);
   x.stroke();
-  x.fillStyle = "#33566e";
+  x.fillStyle = "#3d2766";
   x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.textAlign = "center";
   x.textBaseline = "middle";
@@ -7358,7 +7358,7 @@ function createStirrerTopTexture(preset) {
   return tex;
 }
 
-// Slate-blue console print: brand + control labels. The console is a curved
+// Deep-violet console print: brand + control labels. The console is a curved
 // arc segment (theta -1.02..+1.02 rad, 0 = front centre); canvas x maps
 // linearly to theta, so label x positions are computed from the same
 // angles the 3D controls mount at (power -0.30, LED +0.02, knob +0.34).
@@ -7369,28 +7369,28 @@ function createStirrerConsoleTexture() {
   const x = c.getContext("2d");
   if (!x) return null;
   const grad = x.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, "#33566e");
-  grad.addColorStop(1, "#22455c");
+  grad.addColorStop(0, "#4a3180");
+  grad.addColorStop(1, "#3d2766");
   x.fillStyle = grad;
   x.fillRect(0, 0, 1024, 256);
-  x.fillStyle = "rgba(128,207,172,0.55)";
+  x.fillStyle = "rgba(245,197,66,0.65)";
   x.fillRect(0, 8, 1024, 3);
   x.fillRect(0, 245, 1024, 3);
   const uOf = theta => ((theta + 1.02) / 2.04) * 1024;
   x.textAlign = "center";
   x.textBaseline = "middle";
   try { x.letterSpacing = "5px"; } catch {}
-  x.fillStyle = "#eaf6fb";
+  x.fillStyle = "#efe9ff";
   x.font = "bold 42px ui-sans-serif, system-ui, sans-serif";
   x.fillText("MAGNETIC STIRRER", 400, 38);
   try { x.letterSpacing = "2px"; } catch {}
-  x.fillStyle = "#bcd9e8";
+  x.fillStyle = "#cdbde8";
   x.font = "bold 23px ui-sans-serif, system-ui, sans-serif";
   x.fillText("SPEED 200–1200 RPM · STIR ONLY", 400, 70);
-  x.fillStyle = "#a7f3d0";
+  x.fillStyle = "#f5c542";
   x.font = "bold 27px ui-sans-serif, system-ui, sans-serif";
   x.fillText("POWER", uOf(-0.30), 216);
-  x.fillStyle = "#d7ecf5";
+  x.fillStyle = "#efe9ff";
   x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.fillText("200", uOf(0.34) - 108, 192);
   x.fillText("1200", uOf(0.34) + 108, 192);
@@ -7402,7 +7402,7 @@ function createStirrerConsoleTexture() {
   return tex;
 }
 
-// Power symbol printed on the button face (mint on transparent, toneMapped
+// Power symbol printed on the button face (deep violet on the gold button, toneMapped
 // false like the balance button labels so it reads under the key light).
 function createStirrerPowerSymbolTexture() {
   const c = document.createElement("canvas");
@@ -7411,7 +7411,7 @@ function createStirrerPowerSymbolTexture() {
   const x = c.getContext("2d");
   if (!x) return null;
   x.clearRect(0, 0, 256, 192);
-  x.strokeStyle = "#a7f3d0";
+  x.strokeStyle = "#3d2766";
   x.lineWidth = 17;
   x.lineCap = "round";
   x.beginPath();
@@ -7440,17 +7440,17 @@ function create3DStirrerGroup(preset, id) {
   const H = Math.max(0.4, preset.heightMm * SCALE_FACTOR * 0.85);
   const plateTopY = H + 0.11;
 
-  // Lab material language (v2.15.1 psychology palette — no black/white:
-  // deep teal-blue enamel = trust/focus, slate-blue console, soft
-  // blue-grey ceramic, mint/emerald accents on the lab horizon #124a66).
-  const enamelMat = new THREE.MeshStandardMaterial({ color: 0x175d75, metalness: 0.28, roughness: 0.34 });
-  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x2c4a63, metalness: 0.45, roughness: 0.42 });
-  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xb8ccd8, metalness: 0.86, roughness: 0.22 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
-  const powerMat = new THREE.MeshStandardMaterial({ color: 0x065f46, emissive: 0x10b981, emissiveIntensity: 0.18, roughness: 0.42 });
-  const knobFaceMat = new THREE.MeshStandardMaterial({ color: 0x2c4a63, emissive: 0x10b981, emissiveIntensity: 0.08, metalness: 0.5, roughness: 0.36 });
+  // Royal Violet palette (v2.15.2, Abuzer's choice — no black/white:
+  // violet body #5b3a8e, deep-violet console #3d2766, lavender-grey plate
+  // #c9bfe0, warm gold #f5c542 accents; stands clear of teal floor/water).
+  const enamelMat = new THREE.MeshStandardMaterial({ color: 0x5b3a8e, metalness: 0.28, roughness: 0.34 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x3d2766, metalness: 0.45, roughness: 0.42 });
+  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xb9a8d9, metalness: 0.86, roughness: 0.22 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, emissive: 0xd99a16, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
+  const powerMat = new THREE.MeshStandardMaterial({ color: 0xc9922a, emissive: 0xf5c542, emissiveIntensity: 0.18, roughness: 0.42 });
+  const knobFaceMat = new THREE.MeshStandardMaterial({ color: 0x3d2766, emissive: 0xf5c542, emissiveIntensity: 0.08, metalness: 0.5, roughness: 0.36 });
 
-  // Plinth + emerald brand ring: grounds the instrument on the bench.
+  // Plinth + gold brand ring: grounds the instrument on the bench.
   const plinth = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.04, R * 1.09, 0.09, 64), plinthMat);
   plinth.position.y = 0.045;
   plinth.castShadow = true;
@@ -7461,7 +7461,7 @@ function create3DStirrerGroup(preset, id) {
   brandRing.position.y = 0.095;
   group.add(brandRing);
 
-  // Deep teal-blue enamel body.
+  // Royal violet enamel body.
   const body = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.99, R * 1.05, H, 64), enamelMat);
   body.position.y = 0.05 + H / 2;
   body.castShadow = true;
@@ -7473,11 +7473,11 @@ function create3DStirrerGroup(preset, id) {
   collar.position.y = 0.05 + H - 0.008;
   group.add(collar);
 
-  // Soft blue-grey ceramic top plate with printed guide rings.
+  // Soft lavender-grey ceramic top plate with printed guide rings.
   const topTex = createStirrerTopTexture(preset);
-  const ceramicSide = new THREE.MeshStandardMaterial({ color: 0x8fb4c7, metalness: 0.08, roughness: 0.34 });
+  const ceramicSide = new THREE.MeshStandardMaterial({ color: 0xb3a4d4, metalness: 0.08, roughness: 0.34 });
   const ceramicTop = new THREE.MeshStandardMaterial({
-    color: 0x9fc3d8, map: topTex || null, metalness: 0.05, roughness: 0.32
+    color: 0xe2dbf2, map: topTex || null, metalness: 0.05, roughness: 0.32
   });
   const plate = new THREE.Mesh(
     new THREE.CylinderGeometry(R * 0.97, R * 0.97, 0.06, 64),
@@ -7492,7 +7492,7 @@ function create3DStirrerGroup(preset, id) {
   // strobed into a static-looking flag at 1200 RPM and hid behind the
   // vessel. Now, on the OUTER annulus (0.80R–0.97R, outside every vessel
   // footprint, never clipping glass/liquid): a segmented tachometer ring
-  // (alternating teal/emerald arcs — texture the eye catches in peripheral
+  // (alternating gold/violet arcs — texture the eye catches in peripheral
   // vision), one bright orbiting comet marker with a fading trail (the
   // asymmetric cue that makes direction + speed unmistakable), and a
   // direction arrowhead at the comet head. All locked to the stir-bar
@@ -7500,11 +7500,11 @@ function create3DStirrerGroup(preset, id) {
   const spinner = new THREE.Group();
   spinner.position.y = plateTopY + 0.014;
   const segMatA = new THREE.MeshBasicMaterial({
-    color: 0x2dd4bf, transparent: true, opacity: 0.85,
+    color: 0xf5c542, transparent: true, opacity: 0.9,
     side: THREE.DoubleSide, depthWrite: false
   });
   const segMatB = new THREE.MeshBasicMaterial({
-    color: 0x0e7490, transparent: true, opacity: 0.85,
+    color: 0x5b3a8e, transparent: true, opacity: 0.9,
     side: THREE.DoubleSide, depthWrite: false
   });
   const SEGMENTS = 18;
@@ -7519,7 +7519,7 @@ function create3DStirrerGroup(preset, id) {
   }
   // Comet marker: bright raised head + fading trail dots behind it.
   const cometR = R * 0.90;
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xa7f3d0, transparent: true, opacity: 1, depthWrite: false });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf5c542, transparent: true, opacity: 1, depthWrite: false });
   const cometHead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 20, 14), headMat);
   cometHead.position.set(cometR, 0.035, 0);
   cometHead.renderOrder = 4;
@@ -7527,7 +7527,7 @@ function create3DStirrerGroup(preset, id) {
   for (let i = 1; i <= 10; i++) {
     const a = -i * 0.16;
     const trailMat = new THREE.MeshBasicMaterial({
-      color: 0x34d399, transparent: true, opacity: 0.75 * (1 - i / 12), depthWrite: false
+      color: 0xd99a16, transparent: true, opacity: 0.75 * (1 - i / 12), depthWrite: false
     });
     const dot = new THREE.Mesh(new THREE.SphereGeometry(0.05 * (1 - i / 16), 14, 10), trailMat);
     dot.position.set(Math.cos(a) * cometR, 0.028, -Math.sin(a) * cometR);
@@ -7544,7 +7544,7 @@ function create3DStirrerGroup(preset, id) {
   arrowShape.closePath();
   const arrow = new THREE.Mesh(
     new THREE.ShapeGeometry(arrowShape),
-    new THREE.MeshBasicMaterial({ color: 0x059669, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0x3d2766, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
   );
   arrow.rotation.x = -Math.PI / 2;
   arrow.rotation.z = Math.PI / 2; // shape +x -> local -z travel direction after flattening
@@ -7553,7 +7553,7 @@ function create3DStirrerGroup(preset, id) {
   spinner.add(arrow);
   const hub = new THREE.Mesh(
     new THREE.CircleGeometry(R * 0.07, 32),
-    new THREE.MeshBasicMaterial({ color: 0x0ea371, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0x5b3a8e, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
   );
   hub.rotation.x = -Math.PI / 2;
   hub.renderOrder = 3;
@@ -7561,7 +7561,7 @@ function create3DStirrerGroup(preset, id) {
   group.add(spinner);
 
   const blurMat = new THREE.MeshBasicMaterial({
-    color: COLOR_MINT, transparent: true, opacity: 0,
+    color: 0xf5c542, transparent: true, opacity: 0,
     side: THREE.DoubleSide, depthWrite: false
   });
   const blurDisc = new THREE.Mesh(new THREE.RingGeometry(R * 0.80, R * 0.97, 64), blurMat);
@@ -7570,23 +7570,23 @@ function create3DStirrerGroup(preset, id) {
   blurDisc.renderOrder = 2;
   group.add(blurDisc);
 
-  // Emerald LED ring at the plate rim — pulses while running (tickMixing).
-  const ledRingMat = new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.16, depthWrite: false });
+  // Gold LED ring at the plate rim — pulses while running (tickMixing).
+  const ledRingMat = new THREE.MeshBasicMaterial({ color: 0xf5c542, transparent: true, opacity: 0.16, depthWrite: false });
   const ledRing = new THREE.Mesh(new THREE.TorusGeometry(R * 0.985, 0.013, 10, 72), ledRingMat);
   ledRing.rotation.x = Math.PI / 2;
   ledRing.position.y = plateTopY - 0.015;
   ledRing.renderOrder = 2;
   group.add(ledRing);
 
-  // ── Slate-blue front console (curved arc segment) with printed labels ──
+  // ── Deep-violet front console (curved arc segment) with printed labels ──
   const consoleH = H * 0.70;
   const consoleY = 0.05 + H * 0.47;
   const consoleTex = createStirrerConsoleTexture();
   const consoleMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: consoleTex || null,
+    color: 0xf7f3ff, map: consoleTex || null,
     metalness: 0.42, roughness: 0.44, side: THREE.DoubleSide
   });
-  if (!consoleTex) consoleMat.color.setHex(0x2c4a63);
+  if (!consoleTex) consoleMat.color.setHex(0x3d2766);
   const consoleArc = new THREE.Mesh(
     new THREE.CylinderGeometry(R * 1.025, R * 1.065, consoleH, 64, 1, true, -1.02, 2.04),
     consoleMat
@@ -7607,7 +7607,7 @@ function create3DStirrerGroup(preset, id) {
   };
   const tagControl = (mesh, ctrl) => { mesh.userData.stirrerControl = ctrl; return mesh; };
 
-  // Power button (clickable): steel collar + emerald rocker + printed
+  // Power button (clickable): steel collar + gold rocker + printed
   // power symbol + oversized invisible hit proxy (burner pattern).
   const powerMount = mountOnConsole(-0.30);
   const powerCollar = tagControl(new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.19, 0.022), brushedSteel), "power");
@@ -7638,13 +7638,13 @@ function create3DStirrerGroup(preset, id) {
   const ledBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.03, 24), brushedSteel);
   ledBezel.rotation.x = Math.PI / 2;
   ledMount.add(ledBezel);
-  const ledMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.3, metalness: 0.2, emissive: 0x000000 });
+  const ledMat = new THREE.MeshStandardMaterial({ color: 0x6b5a8f, roughness: 0.3, metalness: 0.2, emissive: 0x1a1030 });
   const led = new THREE.Mesh(new THREE.SphereGeometry(0.042, 16, 12), ledMat);
   led.position.z = 0.022;
   ledMount.add(led);
 
   // Speed knob (draggable dimmer): tick ring + brushed-steel knob with
-  // slate-blue face and mint pointer; knobSpin rotation mirrors RPM.
+  // deep-violet face and gold pointer; knobSpin rotation mirrors RPM.
   const knobMount = mountOnConsole(0.34);
   for (let i = 0; i < 7; i++) {
     const a = THREE.MathUtils.degToRad(-135 + (270 * i) / 6);
@@ -7666,7 +7666,7 @@ function create3DStirrerGroup(preset, id) {
   knobSpin.add(knobFace);
   const knobPointer = tagControl(new THREE.Mesh(
     new THREE.BoxGeometry(0.018, 0.062, 0.026),
-    new THREE.MeshStandardMaterial({ color: 0x80cfac, emissive: 0x10b981, emissiveIntensity: 0.5, roughness: 0.35 })
+    new THREE.MeshStandardMaterial({ color: 0xf5c542, emissive: 0xd99a16, emissiveIntensity: 0.5, roughness: 0.35 })
   ), "dimmer");
   knobPointer.position.set(0, 0.058, 0.045);
   knobSpin.add(knobPointer);
