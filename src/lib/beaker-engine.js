@@ -2277,6 +2277,148 @@ let labSoundOn = true;
 try { labSoundOn = localStorage.getItem("lab_sound_on") !== "0"; } catch {}
 function isLabSoundOn() { return labSoundOn; }
 
+// ── v2.14.22 — Magnetic Stirrer hum: the lab's first CONTINUOUS sound.
+// Per-stirrer WebAudio node set on the shared lazy labAudioCtx: a low motor
+// oscillator (55 Hz @ 200 RPM → 130 Hz @ 1200 RPM, following the inertia
+// rpmCurrent so spin-up/down sound real) + a bandpass-filtered noise swirl
+// that only sounds when a vessel with liquid is mounted (bar in water).
+// Pitch also follows the Time Machine with the shatter precedent clamp
+// (0.25–4×); paused (0×) or muted = silent. Nodes are created only from a
+// user gesture (power click / dock button / unmute) or when the context is
+// already running — never before the first gesture (autoplay policy).
+const stirrerHumNodes = new Map(); // stirrer id -> node set
+let stirrerNoiseBuffer = null;
+
+function ensureStirrerHumNode(st) {
+  if (!st || stirrerHumNodes.has(st.id)) return stirrerHumNodes.get(st?.id) || null;
+  if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return null;
+  try {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return null;
+    if (!labAudioCtx) labAudioCtx = new AudioCtor();
+    if (labAudioCtx.state === "suspended") labAudioCtx.resume().catch(() => {});
+    const ctx = labAudioCtx;
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0, ctx.currentTime);
+    master.connect(ctx.destination);
+
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(55, ctx.currentTime);
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.9, ctx.currentTime);
+    osc.connect(oscGain).connect(master);
+
+    const harm = ctx.createOscillator();
+    harm.type = "sine";
+    harm.frequency.setValueAtTime(110, ctx.currentTime);
+    const harmGain = ctx.createGain();
+    harmGain.gain.setValueAtTime(0.32, ctx.currentTime);
+    harm.connect(harmGain).connect(master);
+
+    if (!stirrerNoiseBuffer) {
+      const len = Math.floor(ctx.sampleRate * 1.5);
+      stirrerNoiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = stirrerNoiseBuffer.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        // Slightly pink-ish noise (one-pole lowpass on white) = water, not hiss.
+        const white = Math.random() * 2 - 1;
+        last = last * 0.72 + white * 0.28;
+        data[i] = last * 2.4;
+      }
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = stirrerNoiseBuffer;
+    noise.loop = true;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = "bandpass";
+    noiseFilter.frequency.setValueAtTime(500, ctx.currentTime);
+    noiseFilter.Q.setValueAtTime(0.9, ctx.currentTime);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0, ctx.currentTime);
+    noise.connect(noiseFilter).connect(noiseGain).connect(master);
+
+    osc.start();
+    harm.start();
+    noise.start();
+    const node = { osc, harm, noise, noiseFilter, noiseGain, master, lastSyncMs: 0 };
+    stirrerHumNodes.set(st.id, node);
+    return node;
+  } catch { return null; }
+}
+
+// Gesture entry point (dock power, on-object power, unmute): create + sync now.
+function startStirrerHum(st) {
+  if (!st?.stirrerState?.on) return;
+  const node = ensureStirrerHumNode(st);
+  if (node) updateStirrerHumParams(st, getVesselMountedOnStirrer(st.id), true);
+}
+
+function updateStirrerHumParams(st, vessel, force = false) {
+  const node = stirrerHumNodes.get(st?.id);
+  if (!node || !labAudioCtx) return;
+  const nowMs = performance.now();
+  if (!force && nowMs - node.lastSyncMs < 80) return;
+  node.lastSyncMs = nowMs;
+  const state = st.stirrerState || {};
+  const rpmCur = Math.max(0, Math.min(STIRRER_RPM_MAX, state.rpmCurrent ?? 0));
+  const t = labAudioCtx.currentTime;
+  const paused = timeScale === 0;
+  const timeFactor = paused ? 0 : Math.min(4, Math.max(0.25, timeScale));
+  const baseFreq = 40 + 90 * (rpmCur / STIRRER_RPM_MAX); // 55 Hz @200, 130 Hz @1200
+  const freq = Math.min(450, Math.max(28, baseFreq * (paused ? 1 : timeFactor)));
+  node.osc.frequency.setTargetAtTime(freq, t, 0.12);
+  node.harm.frequency.setTargetAtTime(freq * 2, t, 0.12);
+  const spinFactor = Math.min(1, rpmCur / 150);
+  const audible = !paused && isLabSoundOn() && (state.on || rpmCur > 20);
+  const gain = audible ? (0.02 + 0.045 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
+  node.master.gain.setTargetAtTime(gain, t, 0.15);
+  const loaded = !!(vessel && (vessel.liquid?.volumeMl ?? 0) > 0);
+  const swirl = audible && loaded ? (0.006 + 0.02 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
+  node.noiseGain.gain.setTargetAtTime(swirl, t, 0.2);
+  node.noiseFilter.frequency.setTargetAtTime(350 + 550 * (rpmCur / STIRRER_RPM_MAX), t, 0.2);
+}
+
+// Per-frame sync from tickMixing: update params, spin-down teardown, and
+// create lazily ONLY if the context is already running (a gesture happened).
+function syncStirrerHum(st, vessel) {
+  if (!st?.stirrerState) return;
+  const state = st.stirrerState;
+  let node = stirrerHumNodes.get(st.id);
+  if (!node) {
+    if (state.on && labAudioCtx && labAudioCtx.state === "running" && isLabSoundOn()) {
+      node = ensureStirrerHumNode(st);
+    }
+    if (!node) return;
+  }
+  if (!state.on && (state.rpmCurrent ?? 0) < 2) {
+    stopStirrerHum(st.id);
+    return;
+  }
+  updateStirrerHumParams(st, vessel);
+}
+
+function stopStirrerHum(id) {
+  const node = stirrerHumNodes.get(id);
+  if (!node) return;
+  stirrerHumNodes.delete(id);
+  try {
+    const t = labAudioCtx ? labAudioCtx.currentTime : 0;
+    node.master.gain.cancelScheduledValues(t);
+    node.master.gain.setTargetAtTime(0, t, 0.04);
+    const stopAt = t + 0.25;
+    node.osc.stop(stopAt);
+    node.harm.stop(stopAt);
+    node.noise.stop(stopAt);
+    setTimeout(() => { try { node.master.disconnect(); } catch {} }, 400);
+  } catch {}
+}
+
+function stopAllStirrerHums() {
+  for (const id of [...stirrerHumNodes.keys()]) stopStirrerHum(id);
+}
+
 function playLabImpactSound(kind = "glass_metal") {
   if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return;
   const nowPerf = performance.now();
@@ -4457,8 +4599,10 @@ function syncShakeDockUI() {
   }
 }
 
-// Per-frame mixing (REAL time: a hand shake is not scaled by the Time Machine).
-function tickMixing(dt) {
+// Per-frame mixing. Hand shake stays REAL time (dt — a hand is not scaled
+// by the Time Machine); the magnetic stirrer runs on LAB time (simDt,
+// v2.14.22) so 50× time spins and mixes 50×, and pause freezes it.
+function tickMixing(dt, simDt = dt) {
   if (isShaking && shakeTargetId) {
     const item = activeApparatusMap.get(shakeTargetId);
     if (!item || item.deleted || !item.liquid || (item.liquid.volumeMl ?? 0) <= 0 || !item.liquid.layers) {
@@ -4495,20 +4639,56 @@ function tickMixing(dt) {
     }
   }
   for (const st of getActiveStirrers()) {
+    const state = st.stirrerState;
+    if (!state) continue;
+    if (state.rpmCurrent == null) state.rpmCurrent = 0;
+    if (state.angle == null) state.angle = 0;
+    // Spin inertia (v2.14.22): the plate/bar/hum follow rpmCurrent, which
+    // ramps toward the setpoint (or 0 when off) with a ~0.8 s lab-time
+    // constant — real spin-up/down instead of an instant jump. Paused
+    // (simDt = 0) freezes the ramp with the rest of the lab.
+    const targetRpm = state.on ? state.rpm : 0;
+    if (simDt > 0) {
+      const k = 1 - Math.exp(-simDt / 0.8);
+      state.rpmCurrent += (targetRpm - state.rpmCurrent) * k;
+      if (Math.abs(state.rpmCurrent - targetRpm) < 0.5) state.rpmCurrent = targetRpm;
+    }
     const vessel = getVesselMountedOnStirrer(st.id);
-    if (!vessel) continue;
-    syncStirBarForVessel(vessel);
-    if (!st.stirrerState?.on || !vessel.liquid) continue;
-    const bar = vessel.stirBarMesh;
-    if (bar) bar.rotation.y += dt * (st.stirrerState.rpm * Math.PI * 2 / 60) * 0.25;
-    if (vessel.liquid.layers) {
+    if (vessel) syncStirBarForVessel(vessel);
+    // Rotation: true angle on lab time at the established 0.25× visual
+    // speed, with a visible-speed cap (45 rad/s of real time) so 50× time
+    // reads as very fast instead of strobing backwards. The plate spinner
+    // and the vessel stir bar share ONE angle — the magnetic coupling is
+    // visible, and the spinner turns even with no vessel mounted.
+    const visRadPerLabSec = state.rpmCurrent * Math.PI * 2 / 60 * 0.25;
+    const inc = Math.min(visRadPerLabSec * simDt, 45 * dt);
+    state.angle = (state.angle + inc) % (Math.PI * 2);
+    const refs = st.group?.userData?.stirrerRefs;
+    if (refs?.spinner) refs.spinner.rotation.y = state.angle;
+    const bar = vessel?.stirBarMesh;
+    if (bar) bar.rotation.y = state.angle;
+    if (refs?.blurMat) {
+      const visRadPerRealSec = visRadPerLabSec * Math.max(0, timeScale);
+      refs.blurMat.opacity = Math.min(0.4, Math.max(0, (visRadPerRealSec - 18) / 90));
+    }
+    if (refs?.ledRingMat) {
+      // Pulse phase on lab time: freezes when paused, like everything else.
+      refs.ledRingMat.opacity = state.on && state.rpmCurrent > 20
+        ? 0.55 + 0.35 * Math.sin(simTimeSec * 6)
+        : (state.on ? 0.35 : 0.16);
+    }
+    // Mixing merge on true lab time (at 50× a layered vessel homogenises
+    // in a few frames — 50 lab-seconds really pass per real second).
+    if (vessel?.liquid?.layers && state.rpmCurrent > 5) {
       const mg = vessel.liquid.meshGroup;
-      if (mg) mg.position.x = Math.sin(performance.now() / 90) * 0.012; // gentle vortex wobble
-      mergeLiquidLayer(vessel, getStirrerMixRatePerSec(st.stirrerState.rpm) * dt, { announce: true });
-    } else {
+      if (mg) mg.position.x = Math.sin(state.angle * 3) * 0.012 * Math.min(1, state.rpmCurrent / 600);
+      const rate = 0.10 + (Math.min(STIRRER_RPM_MAX, state.rpmCurrent) / STIRRER_RPM_MAX) * 0.35;
+      mergeLiquidLayer(vessel, rate * simDt, { announce: true });
+    } else if (vessel?.liquid) {
       const mg = vessel.liquid.meshGroup;
       if (mg) mg.position.x = 0;
     }
+    syncStirrerHum(st, vessel);
   }
 }
 
@@ -4540,11 +4720,18 @@ function syncStirBarForVessel(item) {
 function syncStirrer3DVisuals(stirrer) {
   const refs = stirrer?.group?.userData?.stirrerRefs;
   if (!refs) return;
-  const on = !!stirrer.stirrerState?.on;
+  const state = stirrer.stirrerState || {};
+  const on = !!state.on;
   if (refs.ledMat) {
     refs.ledMat.color.setHex(on ? 0x4ade80 : 0x475569);
     if (refs.ledMat.emissive) refs.ledMat.emissive.setHex(on ? 0x22c55e : 0x000000);
   }
+  // v2.14.22 — on-object controls mirror state: power button glow and the
+  // speed knob pointer angle, so dock slider, presets and the 3D knob
+  // always agree whichever one the hand used.
+  if (refs.powerMat) refs.powerMat.emissiveIntensity = on ? 0.55 : 0.18;
+  if (refs.knobFaceMat) refs.knobFaceMat.emissiveIntensity = on ? 0.16 : 0.08;
+  if (refs.knobSpin) refs.knobSpin.rotation.z = stirrerKnobRotationZ(state.rpm ?? STIRRER_RPM_DEFAULT);
 }
 
 function syncStirrerControlRoomUI() {
@@ -6722,6 +6909,54 @@ function updateScaleButtonHover(hovered, evt) {
   }
 }
 
+// v2.14.22 — press feedback for the stirrer power button: dips + flashes,
+// then springs back (same psychology as the balance buttons).
+function pressStirrerPowerButton(stirrer) {
+  const refs = stirrer?.group?.userData?.stirrerRefs;
+  if (!refs?.powerBtn) return;
+  if (refs.pressTimer) clearTimeout(refs.pressTimer);
+  refs.powerBtn.position.z = refs.powerBtnBaseZ - 0.02;
+  if (refs.powerMat) refs.powerMat.emissiveIntensity = 1.2;
+  refs.pressTimer = setTimeout(() => {
+    refs.powerBtn.position.z = refs.powerBtnBaseZ;
+    refs.pressTimer = null;
+    syncStirrer3DVisuals(stirrer);
+  }, 180);
+}
+
+// v2.14.22 — hover feedback for stirrer on-object controls: pointer cursor
+// + tooltip + emissive lift, mirroring updateScaleButtonHover. Returns
+// true when a stirrer control is hovered (caller then skips scale hover).
+let lastStirrerHover = { record: null, ctrl: null };
+function updateStirrerControlHover(hovered, evt) {
+  const ctrl = hovered?.hitObject?.userData?.stirrerControl || null;
+  const record = hovered?.record;
+  const active = !!(ctrl && record?.type === "stirrer");
+  if (lastStirrerHover.ctrl && (!active || lastStirrerHover.ctrl !== ctrl || lastStirrerHover.record !== record)) {
+    if (lastStirrerHover.record) syncStirrer3DVisuals(lastStirrerHover.record);
+  }
+  lastStirrerHover = { record: active ? record : null, ctrl: active ? ctrl : null };
+  if (!active) return false;
+  updateScaleButtonHover(null, evt); // restore any lit balance button first
+  const refs = record.group?.userData?.stirrerRefs;
+  if (ctrl === "power" && refs?.powerMat) refs.powerMat.emissiveIntensity = 1.0;
+  if (ctrl === "dimmer" && refs?.knobFaceMat) refs.knobFaceMat.emissiveIntensity = 0.6;
+  if (!scaleBtnTooltipEl) {
+    scaleBtnTooltipEl = document.createElement("div");
+    scaleBtnTooltipEl.id = "scale-btn-tooltip";
+    scaleBtnTooltipEl.style.display = "none";
+    document.body.appendChild(scaleBtnTooltipEl);
+  }
+  scaleBtnTooltipEl.textContent = ctrl === "power"
+    ? (record.stirrerState?.on ? "Stirrer power — click to stop" : "Stirrer power — click to start")
+    : `Speed knob — drag up/down · ${record.stirrerState?.rpm ?? STIRRER_RPM_DEFAULT} RPM`;
+  scaleBtnTooltipEl.style.display = "block";
+  scaleBtnTooltipEl.style.left = `${(evt?.clientX || 0) + 14}px`;
+  scaleBtnTooltipEl.style.top = `${(evt?.clientY || 0) + 16}px`;
+  if (renderer?.domElement) renderer.domElement.style.cursor = "pointer";
+  return true;
+}
+
 function populateBalanceControls() {
   const unitSel = $("#balance-unit-select");
   if (unitSel && unitSel.options.length === 0) {
@@ -6872,9 +7107,143 @@ function createGasLabelTexture(symbol) {
   return tex;
 }
 
-// ── v2.14.7 — Magnetic Stirrer 3D model: a flat steel plate on a low
-// body. plateTopY is where a mounted vessel sits. The stir bar itself
-// lives on the vessel (syncStirBarForVessel), not on the plate.
+// ── v2.14.22 — Magnetic Stirrer 3D model, rebuilt to match the lab:
+// light silver-enamel body (the balance's sibling, like a real IKA-style
+// stir plate), white ceramic top with printed guide rings, a graphite
+// front console carrying a CLICKABLE power button, status LED and a
+// draggable speed knob (burner control pattern), and a rotating spinner
+// layer on the plate — mint arc wedge + direction arrow locked to the
+// stir-bar angle, so the user SEES it spinning even with no vessel on it.
+// plateTopY is where a mounted vessel sits; the stir bar itself lives on
+// the vessel (syncStirBarForVessel), not on the plate.
+
+// Knob pointer angle: -135° at 200 RPM .. +135° at 1200 RPM, clockwise
+// viewed from the front (same tick language as the burner dial).
+function stirrerKnobRotationZ(rpm) {
+  const frac = Math.min(1, Math.max(0,
+    ((Number(rpm) || STIRRER_RPM_DEFAULT) - STIRRER_RPM_MIN) / (STIRRER_RPM_MAX - STIRRER_RPM_MIN)));
+  return -THREE.MathUtils.degToRad(-135 + frac * 270);
+}
+
+// Ceramic top print: concentric guide rings + centre cross (canvas, like
+// the balance LCD / burner OLED prints). Cap UVs map the circle into the
+// texture, so rings drawn here land centred on the plate.
+function createStirrerTopTexture(preset) {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 512;
+  const x = c.getContext("2d");
+  if (!x) return null;
+  x.fillStyle = "#f4f6f8";
+  x.fillRect(0, 0, 512, 512);
+  const cx = 256, cy = 256;
+  const ring = (r, style, w) => {
+    x.beginPath();
+    x.arc(cx, cy, r, 0, Math.PI * 2);
+    x.strokeStyle = style;
+    x.lineWidth = w;
+    x.stroke();
+  };
+  ring(240, "#94a3b8", 4);
+  ring(222, "rgba(16,185,129,0.55)", 6);
+  ring(196, "#cbd5e1", 3);
+  ring(152, "#94a3b8", 3);
+  ring(108, "#cbd5e1", 3);
+  ring(64, "#94a3b8", 3);
+  x.strokeStyle = "#94a3b8";
+  x.lineWidth = 3;
+  x.beginPath();
+  x.moveTo(cx - 34, cy); x.lineTo(cx + 34, cy);
+  x.moveTo(cx, cy - 34); x.lineTo(cx, cy + 34);
+  x.stroke();
+  x.fillStyle = "#64748b";
+  x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
+  x.textAlign = "center";
+  x.textBaseline = "middle";
+  // Cap UV: canvas top edge lands on the plate's front rim, so print the
+  // size rotated 180° to read upright for the user standing at the bench.
+  x.save();
+  x.translate(cx, 108);
+  x.rotate(Math.PI);
+  x.fillText(`${preset.diameterMm} mm`, 0, 0);
+  x.restore();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Graphite console print: brand + control labels. The console is a curved
+// arc segment (theta -1.02..+1.02 rad, 0 = front centre); canvas x maps
+// linearly to theta, so label x positions are computed from the same
+// angles the 3D controls mount at (power -0.30, LED +0.02, knob +0.34).
+function createStirrerConsoleTexture() {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 256;
+  const x = c.getContext("2d");
+  if (!x) return null;
+  const grad = x.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, "#182130");
+  grad.addColorStop(1, "#0c1119");
+  x.fillStyle = grad;
+  x.fillRect(0, 0, 1024, 256);
+  x.fillStyle = "rgba(128,207,172,0.55)";
+  x.fillRect(0, 8, 1024, 3);
+  x.fillRect(0, 245, 1024, 3);
+  const uOf = theta => ((theta + 1.02) / 2.04) * 1024;
+  x.textAlign = "center";
+  x.textBaseline = "middle";
+  try { x.letterSpacing = "5px"; } catch {}
+  x.fillStyle = "#e2e8f0";
+  x.font = "bold 42px ui-sans-serif, system-ui, sans-serif";
+  x.fillText("MAGNETIC STIRRER", 400, 38);
+  try { x.letterSpacing = "2px"; } catch {}
+  x.fillStyle = "#94a3b8";
+  x.font = "bold 23px ui-sans-serif, system-ui, sans-serif";
+  x.fillText("SPEED 200–1200 RPM · STIR ONLY", 400, 70);
+  x.fillStyle = "#a7f3d0";
+  x.font = "bold 27px ui-sans-serif, system-ui, sans-serif";
+  x.fillText("POWER", uOf(-0.30), 216);
+  x.fillStyle = "#cbd5e1";
+  x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
+  x.fillText("200", uOf(0.34) - 108, 192);
+  x.fillText("1200", uOf(0.34) + 108, 192);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+// Power symbol printed on the button face (mint on transparent, toneMapped
+// false like the balance button labels so it reads under the key light).
+function createStirrerPowerSymbolTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 192;
+  const x = c.getContext("2d");
+  if (!x) return null;
+  x.clearRect(0, 0, 256, 192);
+  x.strokeStyle = "#a7f3d0";
+  x.lineWidth = 17;
+  x.lineCap = "round";
+  x.beginPath();
+  x.arc(128, 104, 52, -Math.PI * 0.32, Math.PI * 1.32);
+  x.stroke();
+  x.beginPath();
+  x.moveTo(128, 34);
+  x.lineTo(128, 96);
+  x.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
 function create3DStirrerGroup(preset, id) {
   const group = new THREE.Group();
   group.name = `Magnetic Stirrer ${id} · ${preset.label}`;
@@ -6882,52 +7251,225 @@ function create3DStirrerGroup(preset, id) {
   group.userData.apparatusType = "stirrer";
   group.userData.capacityMl = preset.capacityMl;
 
-  const rBase = (preset.diameterMm / 2) * SCALE_FACTOR;
-  const bodyH = Math.max(0.4, preset.heightMm * SCALE_FACTOR * 0.85);
-  const plateTopY = bodyH + 0.06;
+  const R = (preset.diameterMm / 2) * SCALE_FACTOR; // plate radius (220 mm → 1.32)
+  const H = Math.max(0.4, preset.heightMm * SCALE_FACTOR * 0.85);
+  const plateTopY = H + 0.11;
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.75 });
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(rBase, rBase * 1.06, bodyH, 48), bodyMat);
-  body.position.y = bodyH / 2;
+  // Lab material language (balance + burner siblings).
+  const enamelMat = new THREE.MeshStandardMaterial({ color: 0xdde3ea, metalness: 0.35, roughness: 0.38 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.42 });
+  const graphiteMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.42, roughness: 0.44 });
+  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.86, roughness: 0.22 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
+  const powerMat = new THREE.MeshStandardMaterial({ color: 0x065f46, emissive: 0x10b981, emissiveIntensity: 0.18, roughness: 0.42 });
+  const knobFaceMat = new THREE.MeshStandardMaterial({ color: 0x1b212a, emissive: 0x10b981, emissiveIntensity: 0.08, metalness: 0.58, roughness: 0.36 });
+
+  // Plinth + emerald brand ring: grounds the instrument on the bench.
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.04, R * 1.09, 0.09, 64), plinthMat);
+  plinth.position.y = 0.045;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  group.add(plinth);
+  const brandRing = new THREE.Mesh(new THREE.TorusGeometry(R * 1.045, 0.014, 10, 72), accentMat);
+  brandRing.rotation.x = Math.PI / 2;
+  brandRing.position.y = 0.095;
+  group.add(brandRing);
+
+  // Light enamel body.
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.99, R * 1.05, H, 64), enamelMat);
+  body.position.y = 0.05 + H / 2;
   body.castShadow = true;
   body.receiveShadow = true;
-  body.userData.beakerId = id;
   group.add(body);
 
-  const plateMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.9 });
-  const plate = new THREE.Mesh(new THREE.CylinderGeometry(rBase * 0.96, rBase * 0.96, 0.06, 48), plateMat);
-  plate.position.y = bodyH + 0.03;
-  plate.userData.beakerId = id;
+  // Brushed-steel shoulder collar under the plate.
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.0, R * 1.0, 0.035, 64), brushedSteel);
+  collar.position.y = 0.05 + H - 0.008;
+  group.add(collar);
+
+  // White ceramic top plate with printed guide rings.
+  const topTex = createStirrerTopTexture(preset);
+  const ceramicSide = new THREE.MeshStandardMaterial({ color: 0xe8edf2, metalness: 0.08, roughness: 0.34 });
+  const ceramicTop = new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: topTex || null, metalness: 0.05, roughness: 0.32
+  });
+  const plate = new THREE.Mesh(
+    new THREE.CylinderGeometry(R * 0.97, R * 0.97, 0.06, 64),
+    [ceramicSide, ceramicTop, plinthMat]
+  );
+  plate.position.y = plateTopY - 0.03;
+  plate.castShadow = true;
+  plate.receiveShadow = true;
   group.add(plate);
 
-  // Front knob + status LED (LED colour follows on/off in syncStirrer3DVisuals).
-  const knob = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.09, 0.09, 0.07, 24),
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 })
+  // ── Psychology spinner layer: mint arc wedge + direction arrow + hub,
+  // rotating with the stir bar (one shared angle in tickMixing). The
+  // translucent blur ring fades in with visible speed so fast rotation
+  // reads as fast instead of strobing. ──
+  const spinner = new THREE.Group();
+  spinner.position.y = plateTopY + 0.006;
+  const wedgeMat = new THREE.MeshBasicMaterial({
+    color: 0x0ea371, transparent: true, opacity: 0.88,
+    side: THREE.DoubleSide, depthWrite: false
+  });
+  const wedge = new THREE.Mesh(new THREE.RingGeometry(R * 0.52, R * 0.93, 48, 1, 0, 1.05), wedgeMat);
+  wedge.rotation.x = -Math.PI / 2;
+  wedge.renderOrder = 3;
+  spinner.add(wedge);
+  // Arrowhead at the wedge's leading edge, pointing along the motion.
+  const arrowShape = new THREE.Shape();
+  const aC = 1.05, aR = R * 0.80;
+  const cxp = Math.cos(aC) * aR, cyp = Math.sin(aC) * aR;
+  const tx = -Math.sin(aC), ty = Math.cos(aC);   // tangent (direction of travel)
+  const nx = Math.cos(aC), ny = Math.sin(aC);    // radial
+  arrowShape.moveTo(cxp + tx * 0.15, cyp + ty * 0.15);
+  arrowShape.lineTo(cxp - tx * 0.09 + nx * 0.10, cyp - ty * 0.09 + ny * 0.10);
+  arrowShape.lineTo(cxp - tx * 0.09 - nx * 0.10, cyp - ty * 0.09 - ny * 0.10);
+  arrowShape.closePath();
+  const arrow = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), wedgeMat);
+  arrow.rotation.x = -Math.PI / 2;
+  arrow.renderOrder = 3;
+  spinner.add(arrow);
+  const hub = new THREE.Mesh(new THREE.CircleGeometry(R * 0.10, 32), wedgeMat);
+  hub.rotation.x = -Math.PI / 2;
+  hub.renderOrder = 3;
+  spinner.add(hub);
+  group.add(spinner);
+
+  const blurMat = new THREE.MeshBasicMaterial({
+    color: COLOR_MINT, transparent: true, opacity: 0,
+    side: THREE.DoubleSide, depthWrite: false
+  });
+  const blurDisc = new THREE.Mesh(new THREE.RingGeometry(R * 0.48, R * 0.95, 64), blurMat);
+  blurDisc.rotation.x = -Math.PI / 2;
+  blurDisc.position.y = plateTopY + 0.004;
+  blurDisc.renderOrder = 2;
+  group.add(blurDisc);
+
+  // Emerald LED ring at the plate rim — pulses while running (tickMixing).
+  const ledRingMat = new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.16, depthWrite: false });
+  const ledRing = new THREE.Mesh(new THREE.TorusGeometry(R * 0.985, 0.013, 10, 72), ledRingMat);
+  ledRing.rotation.x = Math.PI / 2;
+  ledRing.position.y = plateTopY - 0.015;
+  ledRing.renderOrder = 2;
+  group.add(ledRing);
+
+  // ── Graphite front console (curved arc segment) with printed labels ──
+  const consoleH = H * 0.70;
+  const consoleY = 0.05 + H * 0.47;
+  const consoleTex = createStirrerConsoleTexture();
+  const consoleMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: consoleTex || null,
+    metalness: 0.42, roughness: 0.44, side: THREE.DoubleSide
+  });
+  if (!consoleTex) consoleMat.color.setHex(0x111827);
+  const consoleArc = new THREE.Mesh(
+    new THREE.CylinderGeometry(R * 1.025, R * 1.065, consoleH, 64, 1, true, -1.02, 2.04),
+    consoleMat
   );
-  knob.rotation.x = Math.PI / 2;
-  knob.position.set(0, bodyH * 0.45, rBase * 1.02);
-  knob.userData.beakerId = id;
-  group.add(knob);
+  consoleArc.position.y = consoleY;
+  consoleArc.castShadow = true;
+  group.add(consoleArc);
 
+  // Mount a control group on the console arc: theta 0 = front centre,
+  // local +z points radially outward.
+  const mountOnConsole = (theta) => {
+    const g = new THREE.Group();
+    const rMount = R * 1.04;
+    g.position.set(Math.sin(theta) * rMount, consoleY, Math.cos(theta) * rMount);
+    g.rotation.y = theta;
+    group.add(g);
+    return g;
+  };
+  const tagControl = (mesh, ctrl) => { mesh.userData.stirrerControl = ctrl; return mesh; };
+
+  // Power button (clickable): steel collar + emerald rocker + printed
+  // power symbol + oversized invisible hit proxy (burner pattern).
+  const powerMount = mountOnConsole(-0.30);
+  const powerCollar = tagControl(new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.19, 0.022), brushedSteel), "power");
+  powerCollar.position.z = -0.008;
+  powerMount.add(powerCollar);
+  const powerBtn = tagControl(new THREE.Mesh(createChamferBoxGeometry(0.21, 0.155, 0.055, 0.01), powerMat), "power");
+  powerBtn.position.z = 0.028;
+  powerBtn.castShadow = true;
+  powerMount.add(powerBtn);
+  const powerSymTex = createStirrerPowerSymbolTexture();
+  if (powerSymTex) {
+    const sym = tagControl(new THREE.Mesh(
+      new THREE.PlaneGeometry(0.15, 0.112),
+      new THREE.MeshBasicMaterial({ map: powerSymTex, transparent: true, toneMapped: false })
+    ), "power");
+    sym.position.z = 0.058;
+    powerMount.add(sym);
+  }
+  const powerHit = tagControl(new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.28, 0.20),
+    new THREE.MeshBasicMaterial({ visible: false })
+  ), "power");
+  powerHit.position.z = 0.04;
+  powerMount.add(powerHit);
+
+  // Status LED with steel bezel (colour follows on/off in sync).
+  const ledMount = mountOnConsole(0.02);
+  const ledBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.03, 24), brushedSteel);
+  ledBezel.rotation.x = Math.PI / 2;
+  ledMount.add(ledBezel);
   const ledMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.3, metalness: 0.2, emissive: 0x000000 });
-  const led = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), ledMat);
-  led.position.set(rBase * 0.55, bodyH * 0.45, rBase * 0.98);
-  led.userData.beakerId = id;
-  group.add(led);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.042, 16, 12), ledMat);
+  led.position.z = 0.022;
+  ledMount.add(led);
 
+  // Speed knob (draggable dimmer): tick ring + brushed-steel knob with
+  // graphite face and mint pointer; knobSpin rotation mirrors RPM.
+  const knobMount = mountOnConsole(0.34);
+  for (let i = 0; i < 7; i++) {
+    const a = THREE.MathUtils.degToRad(-135 + (270 * i) / 6);
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.032, 0.012), brushedSteel);
+    tick.position.set(Math.sin(a) * 0.152, Math.cos(a) * 0.152, 0.006);
+    tick.rotation.z = -a;
+    knobMount.add(tick);
+  }
+  const knobSpin = new THREE.Group();
+  knobSpin.position.z = 0.03;
+  knobSpin.rotation.z = stirrerKnobRotationZ(STIRRER_RPM_DEFAULT);
+  knobMount.add(knobSpin);
+  const knobBody = tagControl(new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.118, 0.075, 36), brushedSteel), "dimmer");
+  knobBody.rotation.x = Math.PI / 2;
+  knobBody.castShadow = true;
+  knobSpin.add(knobBody);
+  const knobFace = tagControl(new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.086, 0.082, 36), knobFaceMat), "dimmer");
+  knobFace.rotation.x = Math.PI / 2;
+  knobSpin.add(knobFace);
+  const knobPointer = tagControl(new THREE.Mesh(
+    new THREE.BoxGeometry(0.018, 0.062, 0.026),
+    new THREE.MeshStandardMaterial({ color: 0x80cfac, emissive: 0x10b981, emissiveIntensity: 0.5, roughness: 0.35 })
+  ), "dimmer");
+  knobPointer.position.set(0, 0.058, 0.045);
+  knobSpin.add(knobPointer);
+  const knobHit = tagControl(new THREE.Mesh(
+    new THREE.CylinderGeometry(0.20, 0.20, 0.22, 24),
+    new THREE.MeshBasicMaterial({ visible: false })
+  ), "dimmer");
+  knobHit.rotation.x = Math.PI / 2;
+  knobHit.position.z = 0.04;
+  knobMount.add(knobHit);
+
+  // Selection ring (unchanged language).
   const ringMat = new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.scale.set(rBase * 1.15, rBase * 1.15, 1);
+  ring.scale.set(R * 1.15, R * 1.15, 1);
   ring.position.y = 0.006;
   ring.visible = false;
   ring.renderOrder = 1;
-  ring.userData.beakerId = id;
   ring.userData.isHighlightRing = true;
   group.add(ring);
 
-  group.userData.stirrerRefs = { plateTopY, ledMat };
+  group.userData.stirrerRefs = {
+    plateTopY, ledMat, powerMat, knobFaceMat, knobSpin,
+    spinner, blurMat, ledRingMat,
+    powerBtn, powerBtnBaseZ: powerBtn.position.z, pressTimer: null
+  };
   group.traverse(child => {
     if (child.isMesh) {
       child.userData.beakerId = id;
@@ -8339,6 +8881,8 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
       ? {
           on: false,
           rpm: STIRRER_RPM_DEFAULT,
+          rpmCurrent: 0, // v2.14.22 — inertia speed the plate/bar/hum follow
+          angle: 0,      // v2.14.22 — shared spinner + stir-bar angle
           plateTopY: group.userData?.stirrerRefs?.plateTopY ?? 0.56
         }
       : null,
@@ -8645,6 +9189,7 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
     }
   }
   if (item.type === "stirrer") {
+    stopStirrerHum(id); // v2.14.22 — hum teardown on recycle / storage
     const mounted = getVesselMountedOnStirrer(id);
     if (mounted) {
       mounted.mountedOnStirrerId = null;
@@ -8720,6 +9265,7 @@ function returnApparatusToStorage(id) {
     }
   }
   if (item.type === "stirrer") {
+    stopStirrerHum(id); // v2.14.22 — hum teardown on recycle / storage
     const mounted = getVesselMountedOnStirrer(id);
     if (mounted) {
       mounted.mountedOnStirrerId = null;
@@ -8926,7 +9472,7 @@ function togglePipetteTool(forceState) {
     // v2.12 — first-use hint (floating bar removed; dose + buttons live in the dock)
     if (!previousActive && !pipetteFirstUseToastShown) {
       pipetteFirstUseToastShown = true;
-      showToast("Dropper: Left-click a vessel to Pick · Right-click to Drop · Shift+Right-click to place inside", 4200);
+      showToast("Dropper: Left-click a vessel to Pick · Right-click to Drop · Keys: P = Pick, D = Drop", 4200);
     }
   } else {
     isPipetteHeld = false;
@@ -11582,6 +12128,41 @@ function onPointerDown(evt) {
     return;
   }
 
+  // Interactive 3D controls on the Magnetic Stirrer (v2.14.22): power
+  // button + speed knob on the front console, mirroring the burner
+  // pattern. Selection already happened above, so the dock primary is
+  // this stirrer and dock + object stay in agreement. Return before any
+  // drag session so a control grab never drags the stirrer/vessel.
+  if (record.type === "stirrer" && hitObject?.userData?.stirrerControl && record.stirrerState) {
+    const ctrl = hitObject.userData.stirrerControl;
+    if (ctrl === "power") {
+      pressStirrerPowerButton(record);
+      record.stirrerState.on = !record.stirrerState.on;
+      if (record.stirrerState.on) startStirrerHum(record);
+      syncStirrer3DVisuals(record);
+      syncStirrerControlRoomUI();
+      showToast(record.stirrerState.on
+        ? `Magnetic Stirrer ${record.id} stirring at ${record.stirrerState.rpm} RPM`
+        : `Magnetic Stirrer ${record.id} stopped`);
+      return;
+    }
+    if (ctrl === "dimmer") {
+      activeDragSession = {
+        toolType: "stirrer_dimmer",
+        id: record.id,
+        pointerId: evt.pointerId,
+        startY: evt.clientY,
+        startRpm: record.stirrerState.rpm,
+        moved: false
+      };
+      syncOrbitInteractionLock();
+      try {
+        renderer.domElement.setPointerCapture(evt.pointerId);
+      } catch {}
+      return;
+    }
+  }
+
   const baseY = getVesselBaseY(record);
   const rawHitY = Number.isFinite(point?.y) ? Math.min(point.y, baseY + 0.35) : baseY;
   const dragCap = createDragPlaneCapture(evt, rawHitY, record.position.x, record.position.z, baseY);
@@ -11629,6 +12210,25 @@ function updatePointerInteractions(evt) {
       defaultBurnerSettings.intensity = nextIntensity;
       syncBurner3DVisuals(burner, simTimeSec);
       syncBurnerControlRoomUI();
+      activeDragSession.moved = true;
+    }
+    return;
+  }
+
+  // 0b. SPEED KNOB DRAG ON MAGNETIC STIRRER (v2.14.22): vertical drag,
+  // up = faster. 1000 RPM range over ~250 px, snapped to 10 RPM; knob
+  // pointer, dock slider/badge/readout all follow the hand live.
+  if (activeDragSession && activeDragSession.toolType === "stirrer_dimmer") {
+    const stirrer = activeApparatusMap.get(activeDragSession.id);
+    if (stirrer?.stirrerState) {
+      const dy = evt.clientY - activeDragSession.startY;
+      const nextRpm = Math.min(STIRRER_RPM_MAX, Math.max(STIRRER_RPM_MIN,
+        Math.round((activeDragSession.startRpm - dy * 4) / 10) * 10));
+      if (nextRpm !== stirrer.stirrerState.rpm) {
+        stirrer.stirrerState.rpm = nextRpm;
+        syncStirrer3DVisuals(stirrer);
+        syncStirrerControlRoomUI();
+      }
       activeDragSession.moved = true;
     }
     return;
@@ -12153,7 +12753,7 @@ function updatePointerInteractions(evt) {
   lastHoverRaycastMs = nowMs;
   const hovered = findApparatusUnderPointer(evt);
   $("#scene")?.classList.toggle("is-hovered", !!hovered);
-  updateScaleButtonHover(hovered, evt);
+  if (!updateStirrerControlHover(hovered, evt)) updateScaleButtonHover(hovered, evt);
 }
 
 function onPointerUp(evt) {
@@ -12164,6 +12764,13 @@ function onPointerUp(evt) {
   } catch {}
 
   $("#scene")?.classList.remove("is-dragging", "is-hovered");
+
+  // 0b. Stirrer Speed Knob Drag Finished (v2.14.22)
+  if (activeDragSession.toolType === "stirrer_dimmer") {
+    activeDragSession = null;
+    syncOrbitInteractionLock();
+    return;
+  }
 
   // 0. Burner Rotary Dimmer Dial Drag Finished
   if (activeDragSession.toolType === "burner_dimmer") {
@@ -13385,6 +13992,7 @@ function bindEventListeners() {
     const stirrer = getPrimaryStirrer();
     if (!stirrer) { showToast("Add a Magnetic Stirrer to the bench first"); return; }
     stirrer.stirrerState.on = !stirrer.stirrerState.on;
+    if (stirrer.stirrerState.on) startStirrerHum(stirrer);
     syncStirrerControlRoomUI();
     showToast(stirrer.stirrerState.on
       ? `Magnetic Stirrer ${stirrer.id} stirring at ${stirrer.stirrerState.rpm} RPM`
@@ -13450,10 +14058,9 @@ function bindEventListeners() {
 
   // Direct Spatial Keyboard Controls:
   // - [R] key: Smooth in-place turntable rotation of selected apparatus (Shift+R for reverse)
-  // - [Space]: Quick Pick liquid from target/selected container
-  // - [Shift+Space]: Quick Drop liquid into target/selected container
+  // - [Space] / [P]: Quick Pick liquid from target/selected container
+  // - [Shift+Space] / [D]: Quick Drop liquid into target/selected container
   // - [Delete] / [Backspace]: Kick selected apparatus to Recycle Bin
-  // - [P]: Toggle Pipette Dropper Tool
   on(window, "keydown", evt => {
     const activeEl = document.activeElement;
     const isInputActive = ["INPUT", "SELECT", "TEXTAREA"].includes(activeEl?.tagName);
@@ -13617,10 +14224,21 @@ function bindEventListeners() {
       }
     }
 
-    // Key 'P' hotkey toggles Pipette Tool!
-    if (evt.key === "p" || evt.key === "P") {
+    // v2.14.22 — 'P' = dropper PICK, 'D' = dropper DROP (Abuzer directed):
+    // the exact same functions as Space / Shift+Space. This replaces P's
+    // old dropper-tool toggle — executeDirectPick auto-activates the
+    // dropper, so one press still puts it in hand and picks; tool-off
+    // stays on Escape / Backspace / the dock card. After the input guard
+    // above, so typing p/d in dock fields never triggers pick/drop.
+    // Repeat-guarded: holding the key must not machine-gun picks.
+    if ((evt.key === "p" || evt.key === "P" || evt.code === "KeyP") && !isPlacementActive) {
       evt.preventDefault();
-      togglePipetteTool();
+      if (!evt.repeat) executeDirectPick();
+      return;
+    }
+    if ((evt.key === "d" || evt.key === "D" || evt.code === "KeyD") && !isPlacementActive) {
+      evt.preventDefault();
+      if (!evt.repeat) executeDirectDrop();
       return;
     }
 
@@ -13739,6 +14357,13 @@ function bindEventListeners() {
     labSoundOn = !labSoundOn;
     try { localStorage.setItem("lab_sound_on", labSoundOn ? "1" : "0"); } catch {}
     syncSoundBtn();
+    // v2.14.22 — continuous stirrer hums follow the mute immediately;
+    // unmuting is a user gesture, so running stirrers may start humming.
+    if (labSoundOn) {
+      for (const st of getActiveStirrers()) if (st.stirrerState?.on) startStirrerHum(st);
+    } else {
+      stopAllStirrerHums();
+    }
     showToast(labSoundOn ? "Lab sounds on" : "Lab sounds muted");
   });
 
@@ -14645,11 +15270,12 @@ function renderLoop() {
   updateDroplets();
   updateDropletFx(); // v2.14.15 — ripple ring + specks after a droplet lands
   updateGlassShards(); // v2.11 — 10 s shard lifetime, fade 8→10 s
-  tickMixing(dt); // v2.14.7 — hand shake + magnetic stirrer (real time)
+  tickMixing(dt, simDt); // shake = real time; stirrer = lab time (v2.14.22)
   renderer?.render(scene, camera);
 }
 
 function disposeLabStage() {
+  stopAllStirrerHums(); // v2.14.22 — no hum outlives the stage
   cancelCameraAnimation();
   if (animFrameId) {
     cancelAnimationFrame(animFrameId);
