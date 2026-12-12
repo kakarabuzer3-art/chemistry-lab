@@ -57,10 +57,10 @@ export const legacyMarkup = `<main class="app-shell">
         </div>
       </div>
 
-      <!-- Mini pH Meter HUD (v2.15 — thermometer twin, same corner; only one HUD at a time) -->
+      <!-- Mini pH Meter HUD (v2.15.1 — visible ONLY while probe is dipped; park/✕/other tool closes it) -->
       <div class="ph-floating-hud" id="ph-hud" hidden aria-live="polite">
         <div class="ph-hud-top-row">
-          <span class="ph-hud-chip">pH METER</span>
+          <span class="ph-hud-chip">pH METER · LIVE</span>
           <button class="telemetry-chassis-exit" id="ph-exit-btn" type="button" title="Close Display (Esc or Backspace)">✕</button>
         </div>
         <div class="ph-hero-row">
@@ -68,12 +68,13 @@ export const legacyMarkup = `<main class="app-shell">
           <div class="ph-hero-meta">
             <strong id="ph-zone-label">DIP PROBE IN LIQUID</strong>
             <span id="ph-target-label">No vessel selected</span>
+            <span class="ph-hplus" id="ph-hplus-label">No liquid — no reading</span>
           </div>
         </div>
         <div class="ph-scale" aria-hidden="true">
           <span class="ph-scale-marker" id="ph-scale-marker"></span>
         </div>
-        <div class="ph-scale-ticks" aria-hidden="true"><span>0 ACID</span><span>7 NEUTRAL</span><span>14 BASE</span></div>
+        <div class="ph-scale-ticks" aria-hidden="true"><span>0 ACID</span><span>3</span><span>7 NEUTRAL</span><span>11</span><span>14 BASE</span></div>
         <div class="ph-hud-note" id="ph-liquid-label">Click a vessel to dip the probe</div>
       </div>
 
@@ -186,7 +187,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.15 · 2026-12-12</span>
+              <span class="version-text">v2.15.1 · 2026-12-12</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>

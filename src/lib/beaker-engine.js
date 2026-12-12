@@ -722,6 +722,9 @@ let phMeterBenchRotZ = 0.12;
 let phMeter3DGroup = null;
 let phMeterSensorMesh = null;
 let phMeterScreenMesh = null;
+let phScreenCanvas = null;      // v2.15.1 — live pH digits on the head screen
+let phScreenTexture = null;
+let phScreenLastText = "";
 let phMeterTargetApparatus = null;
 let currentMeasuredPh = null;
 
@@ -4824,13 +4827,19 @@ function tickMixing(dt, simDt = dt) {
     }
     const vessel = getVesselMountedOnStirrer(st.id);
     if (vessel) syncStirBarForVessel(vessel);
-    // Rotation: true angle on lab time at the established 0.25× visual
-    // speed, with a visible-speed cap (45 rad/s of real time) so 50× time
-    // reads as very fast instead of strobing backwards. The plate spinner
-    // and the vessel stir bar share ONE angle — the magnetic coupling is
-    // visible, and the spinner turns even with no vessel mounted.
-    const visRadPerLabSec = state.rpmCurrent * Math.PI * 2 / 60 * 0.25;
-    const inc = Math.min(visRadPerLabSec * simDt, 45 * dt);
+    // Rotation (v2.15.1 — visibility fix): the old 0.25× visual speed spun
+    // the broad wedge at 5 rev/s at 1200 RPM (30°/frame at 60 fps) with
+    // only ~0.15 blur opacity, so with a beaker mounted the protruding
+    // sector strobed and read as a static green flag — Abuzer reported
+    // "ON but top layer not rotating". Visible speed is now 0.125× true
+    // (200 RPM ≈ 0.42 rev/s, 600 ≈ 1.25, 1200 ≈ 2.5): still strictly
+    // proportional to RPM and lab time, but the comet marker's orbit is
+    // trackable by eye at every setting. Cap keeps 50× time from
+    // strobing backwards; the blur disc is only a supplement.
+    // The plate spinner and the vessel stir bar share ONE angle — the
+    // magnetic coupling is visible, with or without a vessel mounted.
+    const visRadPerLabSec = state.rpmCurrent * Math.PI * 2 / 60 * 0.125;
+    const inc = Math.min(visRadPerLabSec * simDt, 28 * dt);
     state.angle = (state.angle + inc) % (Math.PI * 2);
     const refs = st.group?.userData?.stirrerRefs;
     if (refs?.spinner) refs.spinner.rotation.y = state.angle;
@@ -4838,7 +4847,11 @@ function tickMixing(dt, simDt = dt) {
     if (bar) bar.rotation.y = state.angle;
     if (refs?.blurMat) {
       const visRadPerRealSec = visRadPerLabSec * Math.max(0, timeScale);
-      refs.blurMat.opacity = Math.min(0.4, Math.max(0, (visRadPerRealSec - 18) / 90));
+      refs.blurMat.opacity = Math.min(0.32, Math.max(0, (visRadPerRealSec - 10) / 60));
+    }
+    // Read-only verification hook (probe samples the live spinner angle).
+    if (typeof window !== "undefined") {
+      window.__labStirrer = { id: st.id, on: !!state.on, rpm: state.rpm, rpmCurrent: state.rpmCurrent, angle: state.angle };
     }
     if (refs?.ledRingMat) {
       // Pulse phase on lab time: freezes when paused, like everything else.
@@ -4861,7 +4874,7 @@ function tickMixing(dt, simDt = dt) {
   }
 }
 
-// White stir bar inside the vessel: created when the vessel sits on a
+// Mint stir bar inside the vessel: created when the vessel sits on a
 // stirrer, removed when it leaves (or is empty). Spun by tickMixing.
 function syncStirBarForVessel(item) {
   if (!item || !item.group) return;
@@ -4871,7 +4884,7 @@ function syncStirBarForVessel(item) {
     const barLen = Math.max(0.12, Math.min(0.55, (item.preset.diameterMm / 2) * SCALE_FACTOR * 1.1));
     const geo = new THREE.CapsuleGeometry(0.035, barLen, 4, 12);
     geo.rotateZ(Math.PI / 2); // lie flat on the vessel bottom
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.05 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0x9fe8c8, emissive: 0x0ea371, emissiveIntensity: 0.25, roughness: 0.35, metalness: 0.05 });
     const bar = new THREE.Mesh(geo, mat);
     bar.name = "StirBar";
     bar.position.y = Math.max(0.03, hW * 0.075);
@@ -7277,12 +7290,15 @@ function createGasLabelTexture(symbol) {
 }
 
 // ── v2.14.22 — Magnetic Stirrer 3D model, rebuilt to match the lab:
-// light silver-enamel body (the balance's sibling, like a real IKA-style
-// stir plate), white ceramic top with printed guide rings, a graphite
+// deep teal-blue enamel body (v2.15.1 recolour — Abuzer dislikes black
+// and white; palette researched: blue = trust/focus, teal = innovation,
+// IKA's iconic stirrer blue, lab horizon #124a66 + mint accents),
+// soft blue-grey ceramic top with printed guide rings, a slate-blue
 // front console carrying a CLICKABLE power button, status LED and a
 // draggable speed knob (burner control pattern), and a rotating spinner
-// layer on the plate — mint arc wedge + direction arrow locked to the
-// stir-bar angle, so the user SEES it spinning even with no vessel on it.
+// layer on the plate — segmented ring + orbiting comet marker + direction
+// arrow locked to the stir-bar angle, so the user SEES it spinning even
+// with no vessel on it.
 // plateTopY is where a mounted vessel sits; the stir bar itself lives on
 // the vessel (syncStirBarForVessel), not on the plate.
 
@@ -7303,7 +7319,7 @@ function createStirrerTopTexture(preset) {
   c.height = 512;
   const x = c.getContext("2d");
   if (!x) return null;
-  x.fillStyle = "#f4f6f8";
+  x.fillStyle = "#87aec4";
   x.fillRect(0, 0, 512, 512);
   const cx = 256, cy = 256;
   const ring = (r, style, w) => {
@@ -7313,19 +7329,19 @@ function createStirrerTopTexture(preset) {
     x.lineWidth = w;
     x.stroke();
   };
-  ring(240, "#94a3b8", 4);
-  ring(222, "rgba(16,185,129,0.55)", 6);
-  ring(196, "#cbd5e1", 3);
-  ring(152, "#94a3b8", 3);
-  ring(108, "#cbd5e1", 3);
-  ring(64, "#94a3b8", 3);
-  x.strokeStyle = "#94a3b8";
+  ring(240, "#5b87a0", 4);
+  ring(222, "rgba(14,163,113,0.65)", 6);
+  ring(196, "#7ba7bd", 3);
+  ring(152, "#5b87a0", 3);
+  ring(108, "#7ba7bd", 3);
+  ring(64, "#5b87a0", 3);
+  x.strokeStyle = "#5b87a0";
   x.lineWidth = 3;
   x.beginPath();
   x.moveTo(cx - 34, cy); x.lineTo(cx + 34, cy);
   x.moveTo(cx, cy - 34); x.lineTo(cx, cy + 34);
   x.stroke();
-  x.fillStyle = "#64748b";
+  x.fillStyle = "#33566e";
   x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.textAlign = "center";
   x.textBaseline = "middle";
@@ -7342,7 +7358,7 @@ function createStirrerTopTexture(preset) {
   return tex;
 }
 
-// Graphite console print: brand + control labels. The console is a curved
+// Slate-blue console print: brand + control labels. The console is a curved
 // arc segment (theta -1.02..+1.02 rad, 0 = front centre); canvas x maps
 // linearly to theta, so label x positions are computed from the same
 // angles the 3D controls mount at (power -0.30, LED +0.02, knob +0.34).
@@ -7353,8 +7369,8 @@ function createStirrerConsoleTexture() {
   const x = c.getContext("2d");
   if (!x) return null;
   const grad = x.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, "#182130");
-  grad.addColorStop(1, "#0c1119");
+  grad.addColorStop(0, "#33566e");
+  grad.addColorStop(1, "#22455c");
   x.fillStyle = grad;
   x.fillRect(0, 0, 1024, 256);
   x.fillStyle = "rgba(128,207,172,0.55)";
@@ -7364,17 +7380,17 @@ function createStirrerConsoleTexture() {
   x.textAlign = "center";
   x.textBaseline = "middle";
   try { x.letterSpacing = "5px"; } catch {}
-  x.fillStyle = "#e2e8f0";
+  x.fillStyle = "#eaf6fb";
   x.font = "bold 42px ui-sans-serif, system-ui, sans-serif";
   x.fillText("MAGNETIC STIRRER", 400, 38);
   try { x.letterSpacing = "2px"; } catch {}
-  x.fillStyle = "#94a3b8";
+  x.fillStyle = "#bcd9e8";
   x.font = "bold 23px ui-sans-serif, system-ui, sans-serif";
   x.fillText("SPEED 200–1200 RPM · STIR ONLY", 400, 70);
   x.fillStyle = "#a7f3d0";
   x.font = "bold 27px ui-sans-serif, system-ui, sans-serif";
   x.fillText("POWER", uOf(-0.30), 216);
-  x.fillStyle = "#cbd5e1";
+  x.fillStyle = "#d7ecf5";
   x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.fillText("200", uOf(0.34) - 108, 192);
   x.fillText("1200", uOf(0.34) + 108, 192);
@@ -7424,14 +7440,15 @@ function create3DStirrerGroup(preset, id) {
   const H = Math.max(0.4, preset.heightMm * SCALE_FACTOR * 0.85);
   const plateTopY = H + 0.11;
 
-  // Lab material language (balance + burner siblings).
-  const enamelMat = new THREE.MeshStandardMaterial({ color: 0xdde3ea, metalness: 0.35, roughness: 0.38 });
-  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.42 });
-  const graphiteMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.42, roughness: 0.44 });
-  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.86, roughness: 0.22 });
+  // Lab material language (v2.15.1 psychology palette — no black/white:
+  // deep teal-blue enamel = trust/focus, slate-blue console, soft
+  // blue-grey ceramic, mint/emerald accents on the lab horizon #124a66).
+  const enamelMat = new THREE.MeshStandardMaterial({ color: 0x175d75, metalness: 0.28, roughness: 0.34 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x2c4a63, metalness: 0.45, roughness: 0.42 });
+  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xb8ccd8, metalness: 0.86, roughness: 0.22 });
   const accentMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
   const powerMat = new THREE.MeshStandardMaterial({ color: 0x065f46, emissive: 0x10b981, emissiveIntensity: 0.18, roughness: 0.42 });
-  const knobFaceMat = new THREE.MeshStandardMaterial({ color: 0x1b212a, emissive: 0x10b981, emissiveIntensity: 0.08, metalness: 0.58, roughness: 0.36 });
+  const knobFaceMat = new THREE.MeshStandardMaterial({ color: 0x2c4a63, emissive: 0x10b981, emissiveIntensity: 0.08, metalness: 0.5, roughness: 0.36 });
 
   // Plinth + emerald brand ring: grounds the instrument on the bench.
   const plinth = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.04, R * 1.09, 0.09, 64), plinthMat);
@@ -7444,7 +7461,7 @@ function create3DStirrerGroup(preset, id) {
   brandRing.position.y = 0.095;
   group.add(brandRing);
 
-  // Light enamel body.
+  // Deep teal-blue enamel body.
   const body = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.99, R * 1.05, H, 64), enamelMat);
   body.position.y = 0.05 + H / 2;
   body.castShadow = true;
@@ -7456,11 +7473,11 @@ function create3DStirrerGroup(preset, id) {
   collar.position.y = 0.05 + H - 0.008;
   group.add(collar);
 
-  // White ceramic top plate with printed guide rings.
+  // Soft blue-grey ceramic top plate with printed guide rings.
   const topTex = createStirrerTopTexture(preset);
-  const ceramicSide = new THREE.MeshStandardMaterial({ color: 0xe8edf2, metalness: 0.08, roughness: 0.34 });
+  const ceramicSide = new THREE.MeshStandardMaterial({ color: 0x8fb4c7, metalness: 0.08, roughness: 0.34 });
   const ceramicTop = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: topTex || null, metalness: 0.05, roughness: 0.32
+    color: 0x9fc3d8, map: topTex || null, metalness: 0.05, roughness: 0.32
   });
   const plate = new THREE.Mesh(
     new THREE.CylinderGeometry(R * 0.97, R * 0.97, 0.06, 64),
@@ -7471,35 +7488,73 @@ function create3DStirrerGroup(preset, id) {
   plate.receiveShadow = true;
   group.add(plate);
 
-  // ── Psychology spinner layer: mint arc wedge + direction arrow + hub,
-  // rotating with the stir bar (one shared angle in tickMixing). The
-  // translucent blur ring fades in with visible speed so fast rotation
-  // reads as fast instead of strobing. ──
+  // ── Psychology spinner layer (v2.15.1 redesign): the old broad wedge
+  // strobed into a static-looking flag at 1200 RPM and hid behind the
+  // vessel. Now, on the OUTER annulus (0.80R–0.97R, outside every vessel
+  // footprint, never clipping glass/liquid): a segmented tachometer ring
+  // (alternating teal/emerald arcs — texture the eye catches in peripheral
+  // vision), one bright orbiting comet marker with a fading trail (the
+  // asymmetric cue that makes direction + speed unmistakable), and a
+  // direction arrowhead at the comet head. All locked to the stir-bar
+  // angle in tickMixing; blur disc is only a supplement. ──
   const spinner = new THREE.Group();
-  spinner.position.y = plateTopY + 0.006;
-  const wedgeMat = new THREE.MeshBasicMaterial({
-    color: 0x0ea371, transparent: true, opacity: 0.88,
+  spinner.position.y = plateTopY + 0.014;
+  const segMatA = new THREE.MeshBasicMaterial({
+    color: 0x2dd4bf, transparent: true, opacity: 0.85,
     side: THREE.DoubleSide, depthWrite: false
   });
-  const wedge = new THREE.Mesh(new THREE.RingGeometry(R * 0.52, R * 0.93, 48, 1, 0, 1.05), wedgeMat);
-  wedge.rotation.x = -Math.PI / 2;
-  wedge.renderOrder = 3;
-  spinner.add(wedge);
-  // Arrowhead at the wedge's leading edge, pointing along the motion.
+  const segMatB = new THREE.MeshBasicMaterial({
+    color: 0x0e7490, transparent: true, opacity: 0.85,
+    side: THREE.DoubleSide, depthWrite: false
+  });
+  const SEGMENTS = 18;
+  for (let i = 0; i < SEGMENTS; i++) {
+    const seg = new THREE.Mesh(
+      new THREE.RingGeometry(R * 0.84, R * 0.96, 6, 1, (i / SEGMENTS) * Math.PI * 2, (Math.PI * 2 / SEGMENTS) * 0.62),
+      i % 2 ? segMatA : segMatB
+    );
+    seg.rotation.x = -Math.PI / 2;
+    seg.renderOrder = 3;
+    spinner.add(seg);
+  }
+  // Comet marker: bright raised head + fading trail dots behind it.
+  const cometR = R * 0.90;
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xa7f3d0, transparent: true, opacity: 1, depthWrite: false });
+  const cometHead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 20, 14), headMat);
+  cometHead.position.set(cometR, 0.035, 0);
+  cometHead.renderOrder = 4;
+  spinner.add(cometHead);
+  for (let i = 1; i <= 10; i++) {
+    const a = -i * 0.16;
+    const trailMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399, transparent: true, opacity: 0.75 * (1 - i / 12), depthWrite: false
+    });
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.05 * (1 - i / 16), 14, 10), trailMat);
+    dot.position.set(Math.cos(a) * cometR, 0.028, -Math.sin(a) * cometR);
+    dot.renderOrder = 4;
+    spinner.add(dot);
+  }
+  // Direction arrowhead just ahead of the comet head, pointing along travel.
+  // Spinner rotation.y increases counter-clockwise seen from above; in the
+  // spinner's local frame the head sits at angle 0 (+x) and travel is -z.
   const arrowShape = new THREE.Shape();
-  const aC = 1.05, aR = R * 0.80;
-  const cxp = Math.cos(aC) * aR, cyp = Math.sin(aC) * aR;
-  const tx = -Math.sin(aC), ty = Math.cos(aC);   // tangent (direction of travel)
-  const nx = Math.cos(aC), ny = Math.sin(aC);    // radial
-  arrowShape.moveTo(cxp + tx * 0.15, cyp + ty * 0.15);
-  arrowShape.lineTo(cxp - tx * 0.09 + nx * 0.10, cyp - ty * 0.09 + ny * 0.10);
-  arrowShape.lineTo(cxp - tx * 0.09 - nx * 0.10, cyp - ty * 0.09 - ny * 0.10);
+  arrowShape.moveTo(0.16, 0);
+  arrowShape.lineTo(-0.08, 0.10);
+  arrowShape.lineTo(-0.08, -0.10);
   arrowShape.closePath();
-  const arrow = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), wedgeMat);
+  const arrow = new THREE.Mesh(
+    new THREE.ShapeGeometry(arrowShape),
+    new THREE.MeshBasicMaterial({ color: 0x059669, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
+  );
   arrow.rotation.x = -Math.PI / 2;
+  arrow.rotation.z = Math.PI / 2; // shape +x -> local -z travel direction after flattening
+  arrow.position.set(cometR, 0.004, -0.20);
   arrow.renderOrder = 3;
   spinner.add(arrow);
-  const hub = new THREE.Mesh(new THREE.CircleGeometry(R * 0.10, 32), wedgeMat);
+  const hub = new THREE.Mesh(
+    new THREE.CircleGeometry(R * 0.07, 32),
+    new THREE.MeshBasicMaterial({ color: 0x0ea371, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+  );
   hub.rotation.x = -Math.PI / 2;
   hub.renderOrder = 3;
   spinner.add(hub);
@@ -7509,7 +7564,7 @@ function create3DStirrerGroup(preset, id) {
     color: COLOR_MINT, transparent: true, opacity: 0,
     side: THREE.DoubleSide, depthWrite: false
   });
-  const blurDisc = new THREE.Mesh(new THREE.RingGeometry(R * 0.48, R * 0.95, 64), blurMat);
+  const blurDisc = new THREE.Mesh(new THREE.RingGeometry(R * 0.80, R * 0.97, 64), blurMat);
   blurDisc.rotation.x = -Math.PI / 2;
   blurDisc.position.y = plateTopY + 0.004;
   blurDisc.renderOrder = 2;
@@ -7523,7 +7578,7 @@ function create3DStirrerGroup(preset, id) {
   ledRing.renderOrder = 2;
   group.add(ledRing);
 
-  // ── Graphite front console (curved arc segment) with printed labels ──
+  // ── Slate-blue front console (curved arc segment) with printed labels ──
   const consoleH = H * 0.70;
   const consoleY = 0.05 + H * 0.47;
   const consoleTex = createStirrerConsoleTexture();
@@ -7531,7 +7586,7 @@ function create3DStirrerGroup(preset, id) {
     color: 0xffffff, map: consoleTex || null,
     metalness: 0.42, roughness: 0.44, side: THREE.DoubleSide
   });
-  if (!consoleTex) consoleMat.color.setHex(0x111827);
+  if (!consoleTex) consoleMat.color.setHex(0x2c4a63);
   const consoleArc = new THREE.Mesh(
     new THREE.CylinderGeometry(R * 1.025, R * 1.065, consoleH, 64, 1, true, -1.02, 2.04),
     consoleMat
@@ -7589,7 +7644,7 @@ function create3DStirrerGroup(preset, id) {
   ledMount.add(led);
 
   // Speed knob (draggable dimmer): tick ring + brushed-steel knob with
-  // graphite face and mint pointer; knobSpin rotation mirrors RPM.
+  // slate-blue face and mint pointer; knobSpin rotation mirrors RPM.
   const knobMount = mountOnConsole(0.34);
   for (let i = 0; i < 7; i++) {
     const a = THREE.MathUtils.degToRad(-135 + (270 * i) / 6);
@@ -10403,63 +10458,137 @@ function initPhMeter3DModel() {
   phMeter3DGroup.name = "LaboratoryPhMeter";
   phMeter3DGroup.userData.beakerId = "phmeter";
 
-  const graphite = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.42, metalness: 0.35 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.82 });
-  const sensorMat = new THREE.MeshPhysicalMaterial({
-    color: 0x22c55e, roughness: 0.16, metalness: 0.05,
-    transparent: true, opacity: 0.88, emissive: 0x14532d, emissiveIntensity: 0.35
+  // v2.15.1 palette family (same as stirrer): deep teal-blue head,
+  // slate-blue accents, mint highlights, glass electrode — no black/white.
+  const tealBody = new THREE.MeshStandardMaterial({ color: 0x175d75, metalness: 0.28, roughness: 0.34 });
+  const slate = new THREE.MeshStandardMaterial({ color: 0x2c4a63, metalness: 0.45, roughness: 0.42 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb8ccd8, roughness: 0.24, metalness: 0.85 });
+  const mintMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.35, roughness: 0.35 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xbfe3f2, roughness: 0.08, metalness: 0.02,
+    transparent: true, opacity: 0.45
   });
+  const sensorMat = new THREE.MeshPhysicalMaterial({
+    color: 0x22c55e, roughness: 0.14, metalness: 0.05,
+    transparent: true, opacity: 0.92, emissive: 0x14532d, emissiveIntensity: 0.4
+  });
+
+  // Electrode bulb (zone-coloured sensor tip) + glass membrane stem with
+  // inner silver wire visible through the glass.
   phMeterSensorMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.03, 0.42, 32), sensorMat);
   phMeterSensorMesh.position.y = 0.24;
   phMeter3DGroup.add(phMeterSensorMesh);
 
-  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.052, 32, 20), sensorMat);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.056, 32, 20), sensorMat);
   tip.position.y = 0.045;
-  tip.scale.y = 1.25;
+  tip.scale.y = 1.3;
   phMeter3DGroup.add(tip);
 
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.92, 32), graphite);
+  const junction = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.011, 10, 32), mintMat);
+  junction.rotation.x = Math.PI / 2;
+  junction.position.y = 0.47;
+  phMeter3DGroup.add(junction);
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.92, 32), glassMat);
   stem.position.y = 0.86;
   phMeter3DGroup.add(stem);
 
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.09, 32), steel);
-  collar.position.y = 1.34;
+  const innerWire = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.86, 12), steel);
+  innerWire.position.y = 0.86;
+  phMeter3DGroup.add(innerWire);
+
+  // Printed label band around the stem.
+  const labelCanvas = document.createElement("canvas");
+  labelCanvas.width = 512;
+  labelCanvas.height = 96;
+  const lx = labelCanvas.getContext("2d");
+  if (lx) {
+    lx.fillStyle = "#175d75";
+    lx.fillRect(0, 0, 512, 96);
+    lx.fillStyle = "#a7f3d0";
+    lx.font = "bold 44px ui-sans-serif, system-ui, sans-serif";
+    lx.textAlign = "center";
+    lx.textBaseline = "middle";
+    lx.fillText("pH ELECTRODE · 0–14", 256, 50);
+    const labelTex = new THREE.CanvasTexture(labelCanvas);
+    labelTex.colorSpace = THREE.SRGBColorSpace;
+    labelTex.anisotropy = 4;
+    const label = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.054, 0.054, 0.16, 32, 1, true),
+      new THREE.MeshStandardMaterial({ map: labelTex, roughness: 0.4, metalness: 0.1 })
+    );
+    label.position.y = 1.08;
+    phMeter3DGroup.add(label);
+  }
+
+  // Grip rings above the label.
+  for (let i = 0; i < 3; i++) {
+    const grip = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.013, 10, 32), i === 1 ? mintMat : slate);
+    grip.rotation.x = Math.PI / 2;
+    grip.position.y = 1.22 + i * 0.055;
+    phMeter3DGroup.add(grip);
+  }
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.09, 32), steel);
+  collar.position.y = 1.4;
   phMeter3DGroup.add(collar);
 
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.52, 0.13), graphite);
-  head.position.y = 1.66;
+  // Head: chamfered teal body + mint cap + slate screen bezel + live
+  // canvas screen (exact pH digits drawn by updatePhHud, cached).
+  const head = new THREE.Mesh(createChamferBoxGeometry(0.4, 0.54, 0.14, 0.03), tealBody);
+  head.position.y = 1.7;
+  head.castShadow = true;
   phMeter3DGroup.add(head);
 
-  const screenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-  phMeterScreenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.29, 0.2), screenMat);
-  phMeterScreenMesh.position.set(0, 1.76, 0.068);
-  phMeter3DGroup.add(phMeterScreenMesh);
+  const cap = new THREE.Mesh(createChamferBoxGeometry(0.34, 0.07, 0.12, 0.02), mintMat);
+  cap.position.y = 2.0;
+  phMeter3DGroup.add(cap);
 
+  const bezel = new THREE.Mesh(createChamferBoxGeometry(0.33, 0.26, 0.02, 0.01), slate);
+  bezel.position.set(0, 1.8, 0.072);
+  phMeter3DGroup.add(bezel);
+
+  phScreenCanvas = document.createElement("canvas");
+  phScreenCanvas.width = 256;
+  phScreenCanvas.height = 176;
+  phScreenTexture = new THREE.CanvasTexture(phScreenCanvas);
+  phScreenTexture.colorSpace = THREE.SRGBColorSpace;
+  phScreenTexture.generateMipmaps = false;
+  phScreenTexture.minFilter = THREE.LinearFilter;
+  phScreenTexture.magFilter = THREE.LinearFilter;
+  phScreenLastText = "";
+  const screenMat = new THREE.MeshBasicMaterial({ map: phScreenTexture, toneMapped: false });
+  phMeterScreenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.206), screenMat);
+  phMeterScreenMesh.position.set(0, 1.8, 0.092);
+  phMeter3DGroup.add(phMeterScreenMesh);
+  drawPhScreen(null, "#4ade80");
+
+  const btnColors = [0x2dd4bf, 0x10b981, 0x5b87a0];
   for (let i = -1; i <= 1; i++) {
     const btn = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.032, 0.032, 0.018, 24),
-      new THREE.MeshStandardMaterial({ color: i === 0 ? 0x22c55e : 0x475569, roughness: 0.35, metalness: 0.25 })
+      new THREE.CylinderGeometry(0.034, 0.034, 0.02, 24),
+      new THREE.MeshStandardMaterial({ color: btnColors[i + 1], roughness: 0.32, metalness: 0.25, emissive: btnColors[i + 1], emissiveIntensity: 0.18 })
     );
     btn.rotation.x = Math.PI / 2;
-    btn.position.set(i * 0.105, 1.52, 0.072);
+    btn.position.set(i * 0.11, 1.54, 0.076);
     phMeter3DGroup.add(btn);
   }
 
   const cableCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.16, 1.88, 0),
-    new THREE.Vector3(0.34, 1.62, -0.05),
-    new THREE.Vector3(0.3, 1.18, -0.08),
-    new THREE.Vector3(0.08, 0.92, -0.03),
+    new THREE.Vector3(0.17, 1.94, 0),
+    new THREE.Vector3(0.36, 1.66, -0.05),
+    new THREE.Vector3(0.32, 1.2, -0.08),
+    new THREE.Vector3(0.09, 0.94, -0.03),
   ]);
   const cable = new THREE.Mesh(
     new THREE.TubeGeometry(cableCurve, 32, 0.018, 10, false),
-    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55, metalness: 0.1 })
+    new THREE.MeshStandardMaterial({ color: 0x33566e, roughness: 0.55, metalness: 0.1 })
   );
   phMeter3DGroup.add(cable);
 
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(0.3, 0.012, 10, 64),
-    new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.85, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.85, depthWrite: false })
   );
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.012;
@@ -10467,11 +10596,42 @@ function initPhMeter3DModel() {
   ring.userData.isHighlightRing = true;
   phMeter3DGroup.add(ring);
 
+  phMeter3DGroup.traverse(child => { if (child.isMesh) child.frustumCulled = false; });
   phMeter3DGroup.scale.setScalar(0.82);
   phMeter3DGroup.position.copy(phMeterBenchPos);
   phMeter3DGroup.rotation.z = phMeterBenchRotZ;
   phMeter3DGroup.visible = false;
   scene.add(phMeter3DGroup);
+}
+
+// Live digits on the pH head screen (v2.15.1). Cached: redraws only when
+// the displayed text/colour changes, so per-frame HUD sync stays cheap.
+function drawPhScreen(ph, colorHex) {
+  if (!phScreenCanvas || !phScreenTexture) return;
+  const text = ph == null ? "--.-" : ph.toFixed(2);
+  const key = `${text}|${colorHex}`;
+  if (key === phScreenLastText) return;
+  phScreenLastText = key;
+  const x = phScreenCanvas.getContext("2d");
+  if (!x) return;
+  const grad = x.createLinearGradient(0, 0, 0, 176);
+  grad.addColorStop(0, "#0f3247");
+  grad.addColorStop(1, "#16425c");
+  x.fillStyle = grad;
+  x.fillRect(0, 0, 256, 176);
+  x.fillStyle = "#a7f3d0";
+  x.font = "bold 26px ui-monospace, monospace";
+  x.textAlign = "left";
+  x.textBaseline = "middle";
+  x.fillText("pH", 18, 30);
+  x.fillStyle = colorHex;
+  x.font = "900 84px ui-monospace, SFMono-Regular, Consolas, monospace";
+  x.textAlign = "center";
+  x.fillText(text, 128, 104);
+  x.fillStyle = "rgba(188,217,232,0.85)";
+  x.font = "bold 19px ui-monospace, monospace";
+  x.fillText(ph == null ? "DIP PROBE" : "LIVE READING", 128, 156);
+  phScreenTexture.needsUpdate = true;
 }
 
 function getPhProbeTarget() {
@@ -10484,8 +10644,16 @@ function getPhProbeTarget() {
 function updatePhHud() {
   const hud = $("#ph-hud");
   if (!hud) return;
-  hud.hidden = !isPhMeterToolActive;
-  if (!isPhMeterToolActive) return;
+  // v2.15.1 (Abuzer): the display shows ONLY while the probe is dipped in
+  // a vessel. Parked on the bench, held in hand, another tool taking over,
+  // or the ✕ close (togglePhMeterTool(false)) all hide it so the lab is
+  // clear — thermometer-HUD pattern, stricter: dipped-only, not held.
+  const dipped = isPhMeterToolActive && Boolean(phMeterMountedContainerId);
+  hud.hidden = !dipped;
+  if (!dipped) {
+    drawPhScreen(null, "#4ade80");
+    return;
+  }
   const target = getPhProbeTarget();
   const valueEl = $("#ph-value-display");
   const zoneEl = $("#ph-zone-label");
@@ -10518,12 +10686,25 @@ function updatePhHud() {
       : "Click a vessel with liquid to dip the probe";
   }
   if (markerEl) markerEl.style.left = `${ph == null ? 50 : (ph / 14) * 100}%`;
+  const hplusEl = $("#ph-hplus-label");
+  if (hplusEl) {
+    // Exact derived point: [H+] = 10^-pH mol/L (honest, from the reading).
+    if (ph == null) {
+      hplusEl.textContent = "No liquid — no reading";
+    } else {
+      const exp = Math.floor(-ph);
+      const mantissa = Math.pow(10, -ph - exp);
+      const supers = { "-": "⁻", "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹" };
+      const expText = String(exp).split("").map(ch => supers[ch] || ch).join("");
+      hplusEl.textContent = `[H⁺] = ${mantissa.toFixed(1)}×10${expText} M`;
+    }
+  }
   const color = new THREE.Color(zone.colorHex);
   if (phMeterSensorMesh?.material) {
     phMeterSensorMesh.material.color.copy(color);
     phMeterSensorMesh.material.emissive?.copy(color).multiplyScalar(0.28);
   }
-  if (phMeterScreenMesh?.material) phMeterScreenMesh.material.color.copy(color);
+  drawPhScreen(ph, zone.colorHex);
   const card = $("#card-ph");
   card?.classList.toggle("is-active", isPhMeterToolActive);
 }
@@ -12400,6 +12581,7 @@ function onPointerDown(evt) {
       evt.stopImmediatePropagation();
       isPhMeterHeld = true;
       phMeterMountedContainerId = null;
+      updatePhHud(); // v2.15.1 — picked up = not dipped = display closes
       showToast("pH Meter in hand — click a vessel with liquid to dip the probe");
       syncOrbitInteractionLock();
       selectApparatus("phmeter", { focus: false });
