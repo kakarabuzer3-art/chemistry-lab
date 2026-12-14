@@ -2206,8 +2206,12 @@ function buildRoundFlaskModelAssets(preset, camera, renderer) {
   return assets;
 }
 
-// v2.15.3 — swirl streak texture: spiral arcs + bubble specks on
-// transparency, tinted per-liquid at runtime. One shared canvas texture.
+// v2.15.4 — foam spiral texture: Abuzer still could not see rotation at
+// 1200 RPM — the v2.15.3 streaks were thin, low-alpha and tinted toward
+// the liquid colour, so white-on-light-blue vanished at a bench camera
+// angle. Now: two thick, unequal, near-opaque WHITE foam arms (asymmetry
+// defeats strobing) + one bright foam blob + dense bubble specks, drawn
+// pure white with no liquid tint. One shared canvas texture.
 let swirlStreakTexture = null;
 function getSwirlStreakTexture() {
   if (swirlStreakTexture || typeof document === "undefined") return swirlStreakTexture;
@@ -2216,36 +2220,85 @@ function getSwirlStreakTexture() {
     c.width = c.height = 256;
     const ctx = c.getContext("2d");
     const cx = 128, cy = 128;
-    // Spiral streaks: each arc sweeps as radius grows, like real swirl lines.
-    for (let i = 0; i < 30; i++) {
-      const r0 = 14 + Math.random() * 104;
-      const a0 = Math.random() * Math.PI * 2;
-      const sweep = 0.7 + Math.random() * 1.5;
-      ctx.beginPath();
-      for (let t = 0; t <= 1.0001; t += 0.08) {
-        const r = r0 + t * 16;
-        const a = a0 + t * sweep;
-        const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
-        if (t === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    ctx.lineCap = "round";
+    // Two foam arms: logarithmic spirals, deliberately unequal in sweep,
+    // width and alpha so the pattern has no rotational symmetry to strobe.
+    const arm = (a0, sweep, width, alpha) => {
+      for (const [wMul, aMul] of [[1.9, 0.35], [1, 1]]) {
+        ctx.beginPath();
+        for (let t = 0; t <= 1.0001; t += 0.02) {
+          const r = 10 + t * 112;
+          const a = a0 + t * sweep;
+          const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+          if (t === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = `rgba(255,255,255,${alpha * aMul})`;
+        ctx.lineWidth = width * wMul;
+        ctx.stroke();
       }
-      ctx.strokeStyle = `rgba(255,255,255,${0.16 + Math.random() * 0.4})`;
-      ctx.lineWidth = 1.4 + Math.random() * 3.2;
-      ctx.lineCap = "round";
-      ctx.stroke();
-    }
-    // Bubble specks caught in the swirl.
-    for (let i = 0; i < 150; i++) {
-      const r = Math.sqrt(Math.random()) * 120;
+    };
+    arm(0.4, 3.6, 13, 0.95);
+    arm(0.4 + Math.PI * 0.92, 2.5, 9, 0.8);
+    // Bright foam blob riding one arm — the asymmetric marker the eye locks on.
+    const ba = 0.4 + 0.72 * 3.6, br = 10 + 0.72 * 112;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(ba) * br, cy + Math.sin(ba) * br, 15, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,0.98)";
+    ctx.fill();
+    // Dense bubble specks caught in the swirl.
+    for (let i = 0; i < 260; i++) {
+      const r = Math.sqrt(Math.random()) * 122;
       const a = Math.random() * Math.PI * 2;
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 0.8 + Math.random() * 2.1, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(255,255,255,${0.25 + Math.random() * 0.55})`;
+      ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1 + Math.random() * 2.8, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,255,255,${0.45 + Math.random() * 0.55})`;
       ctx.fill();
     }
     swirlStreakTexture = new THREE.CanvasTexture(c);
     swirlStreakTexture.colorSpace = THREE.SRGBColorSpace;
   } catch { swirlStreakTexture = null; }
   return swirlStreakTexture;
+}
+
+// v2.15.4 — liquid side-wall swirl texture: diagonal white streaks that
+// rotate around the vessel wall while stirring, so motion reads from a
+// side/bench angle too, not only looking down at the surface.
+let wallSwirlTexture = null;
+function getWallSwirlTexture() {
+  if (wallSwirlTexture || typeof document === "undefined") return wallSwirlTexture;
+  try {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 128;
+    const ctx = c.getContext("2d");
+    ctx.lineCap = "round";
+    for (let i = 0; i < 26; i++) {
+      const x0 = Math.random() * 256;
+      const y0 = 18 + Math.random() * 92;
+      const len = 34 + Math.random() * 60;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + len, y0 - len * 0.38);
+      ctx.strokeStyle = `rgba(255,255,255,${0.35 + Math.random() * 0.5})`;
+      ctx.lineWidth = 2.5 + Math.random() * 4.5;
+      ctx.stroke();
+      // Wrap copy so the cylinder seam never shows a cut streak.
+      ctx.beginPath();
+      ctx.moveTo(x0 - 256, y0);
+      ctx.lineTo(x0 - 256 + len, y0 - len * 0.38);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 120; i++) {
+      ctx.beginPath();
+      ctx.arc(Math.random() * 256, Math.random() * 128, 0.8 + Math.random() * 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,255,255,${0.4 + Math.random() * 0.6})`;
+      ctx.fill();
+    }
+    wallSwirlTexture = new THREE.CanvasTexture(c);
+    wallSwirlTexture.colorSpace = THREE.SRGBColorSpace;
+    wallSwirlTexture.wrapS = THREE.RepeatWrapping;
+    wallSwirlTexture.repeat.set(2, 1);
+  } catch { wallSwirlTexture = null; }
+  return wallSwirlTexture;
 }
 
 // --- LIQUID SIMULATION & CAPILLARY CONCAVE MENISCUS GEOMETRY ---
@@ -2535,14 +2588,35 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     const swirl = new THREE.Mesh(swirlGeo, swirlMat);
     swirl.name = "LiquidSwirlDisc";
     const swirlR = (layerTopY != null && layerR > 0 ? layerR : layerBaseR) * 0.99;
-    const swirlY = (layerTopY != null ? layerTopY : layerBaseY) + 0.004;
+    const swirlY = (layerTopY != null ? layerTopY : layerBaseY) + 0.012;
     swirl.scale.set(swirlR, 1, swirlR);
     swirl.position.y = swirlY;
-    swirl.renderOrder = 2.7;
+    swirl.renderOrder = 2.75;
     swirl.visible = false;
     swirl.frustumCulled = false;
     liquidGroup.add(swirl);
     liquidGroup.userData.swirl = { mesh: swirl, mat: swirlMat, frac: Float32Array.from(sfrac) };
+
+    // v2.15.4 — side-wall swirl band: diagonal streaks rotating around the
+    // liquid wall so stirring reads from a bench/side angle (Abuzer's
+    // camera), where the surface ellipse is too thin to show the funnel.
+    // Top-aligned, 70% of liquid depth, radius inside every vessel taper.
+    const wallH = Math.max(0.02, surfH * 0.7);
+    const wallMat = new THREE.MeshBasicMaterial({
+      map: getWallSwirlTexture(), transparent: true, opacity: 0,
+      depthWrite: false, side: THREE.DoubleSide
+    });
+    const wall = new THREE.Mesh(
+      new THREE.CylinderGeometry(layerBaseR * 0.97, layerBaseR * 0.94, wallH, 48, 1, true),
+      wallMat
+    );
+    wall.name = "LiquidWallSwirl";
+    wall.position.y = layerBaseY - wallH / 2 - 0.004;
+    wall.renderOrder = 2.72;
+    wall.visible = false;
+    wall.frustumCulled = false;
+    liquidGroup.add(wall);
+    liquidGroup.userData.wallSwirl = { mesh: wall, mat: wallMat };
   }
 
   // v2.14.17 — hide the group whenever the main volume is 0, even if a layer
@@ -2620,8 +2694,18 @@ function ensureStirrerHumNode(st) {
     harm.type = "sine";
     harm.frequency.setValueAtTime(110, ctx.currentTime);
     const harmGain = ctx.createGain();
-    harmGain.gain.setValueAtTime(0.32, ctx.currentTime);
+    harmGain.gain.setValueAtTime(0.5, ctx.currentTime);
     harm.connect(harmGain).connect(master);
+
+    // v2.15.4 — 3rd harmonic: a 55–130 Hz fundamental is nearly inaudible
+    // on laptop speakers (Abuzer heard nothing); energy at 2×/3× (up to
+    // 390 Hz) is what small speakers actually reproduce.
+    const harm3 = ctx.createOscillator();
+    harm3.type = "triangle";
+    harm3.frequency.setValueAtTime(165, ctx.currentTime);
+    const harm3Gain = ctx.createGain();
+    harm3Gain.gain.setValueAtTime(0.22, ctx.currentTime);
+    harm3.connect(harm3Gain).connect(master);
 
     if (!stirrerNoiseBuffer) {
       const len = Math.floor(ctx.sampleRate * 1.5);
@@ -2648,8 +2732,9 @@ function ensureStirrerHumNode(st) {
 
     osc.start();
     harm.start();
+    harm3.start();
     noise.start();
-    const node = { osc, harm, noise, noiseFilter, noiseGain, master, analyser, lastSyncMs: 0 };
+    const node = { osc, harm, harm3, noise, noiseFilter, noiseGain, master, analyser, lastSyncMs: 0 };
     stirrerHumNodes.set(st.id, node);
     return node;
   } catch { return null; }
@@ -2659,7 +2744,33 @@ function ensureStirrerHumNode(st) {
 function startStirrerHum(st) {
   if (!st?.stirrerState?.on) return;
   const node = ensureStirrerHumNode(st);
+  // v2.15.4 — guarantee the context is actually running on the start
+  // gesture (a suspended context = silent stirrer with no visible reason).
+  if (labAudioCtx && labAudioCtx.state !== "running") {
+    labAudioCtx.resume().catch(() => {});
+  }
   if (node) updateStirrerHumParams(st, getVesselMountedOnStirrer(st.id), true);
+}
+
+// v2.15.4 — first-gesture unlock: if a stirrer was restored ON from saved
+// state (no start gesture ever happened), the first click/keypress
+// anywhere resumes the context and starts its hum. Registered once.
+let stirrerAudioUnlockArmed = false;
+function armStirrerAudioUnlock() {
+  if (stirrerAudioUnlockArmed || typeof document === "undefined") return;
+  stirrerAudioUnlockArmed = true;
+  const unlock = () => {
+    if (labAudioCtx && labAudioCtx.state !== "running") {
+      labAudioCtx.resume().catch(() => {});
+    }
+    if (isLabSoundOn()) {
+      for (const st of getActiveStirrers()) {
+        if (st.stirrerState?.on) startStirrerHum(st);
+      }
+    }
+  };
+  document.addEventListener("pointerdown", unlock, { passive: true });
+  document.addEventListener("keydown", unlock);
 }
 
 function updateStirrerHumParams(st, vessel, force = false) {
@@ -2677,17 +2788,19 @@ function updateStirrerHumParams(st, vessel, force = false) {
   const freq = Math.min(450, Math.max(28, baseFreq * (paused ? 1 : timeFactor)));
   node.osc.frequency.setTargetAtTime(freq, t, 0.12);
   node.harm.frequency.setTargetAtTime(freq * 2, t, 0.12);
+  if (node.harm3) node.harm3.frequency.setTargetAtTime(freq * 3, t, 0.12);
   const spinFactor = Math.min(1, rpmCur / 150);
   const audible = !paused && isLabSoundOn() && (state.on || rpmCur > 20);
-  // v2.15.3 — clearly audible real-world level (was peak ~0.065, too quiet
-  // to notice): motor 0.05→0.18 and liquid swirl 0.02→0.095 across
-  // 200→1200 RPM, pitch rising with speed, spin ramps via rpmCurrent.
-  const gain = audible ? (0.05 + 0.13 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
+  // v2.15.4 — guaranteed-audible level (Abuzer heard nothing at v2.15.3's
+  // 0.18 peak of mostly sub-150 Hz energy): motor 0.07→0.26 and liquid
+  // swirl 0.03→0.14 across 200→1200 RPM, harmonics carry it on laptop
+  // speakers, pitch rising with speed, spin ramps via rpmCurrent.
+  const gain = audible ? (0.07 + 0.19 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
   node.master.gain.setTargetAtTime(gain, t, 0.15);
   const loaded = !!(vessel && (vessel.liquid?.volumeMl ?? 0) > 0);
-  const swirl = audible && loaded ? (0.02 + 0.075 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
+  const swirl = audible && loaded ? (0.03 + 0.11 * (rpmCur / STIRRER_RPM_MAX)) * spinFactor : 0;
   node.noiseGain.gain.setTargetAtTime(swirl, t, 0.2);
-  node.noiseFilter.frequency.setTargetAtTime(350 + 650 * (rpmCur / STIRRER_RPM_MAX), t, 0.2);
+  node.noiseFilter.frequency.setTargetAtTime(500 + 900 * (rpmCur / STIRRER_RPM_MAX), t, 0.2);
   // Read-only verification hook: measured output RMS via the analyser tap.
   if (typeof window !== "undefined" && node.analyser) {
     if (!node._rmsBuf) node._rmsBuf = new Uint8Array(node.analyser.fftSize);
@@ -2696,7 +2809,9 @@ function updateStirrerHumParams(st, vessel, force = false) {
     for (let i = 0; i < node._rmsBuf.length; i++) { const v = (node._rmsBuf[i] - 128) / 128; sum += v * v; }
     window.__labStirrerAudio = {
       gain, swirlGain: swirl, freq, rpmCurrent: rpmCur,
-      rms: Math.sqrt(sum / node._rmsBuf.length)
+      rms: Math.sqrt(sum / node._rmsBuf.length),
+      ctxState: labAudioCtx ? labAudioCtx.state : null,
+      soundOn: isLabSoundOn()
     };
   }
 }
@@ -2731,6 +2846,7 @@ function stopStirrerHum(id) {
     const stopAt = t + 0.25;
     node.osc.stop(stopAt);
     node.harm.stop(stopAt);
+    if (node.harm3) node.harm3.stop(stopAt);
     node.noise.stop(stopAt);
     setTimeout(() => { try { node.master.disconnect(); } catch {} }, 400);
   } catch {}
@@ -2738,6 +2854,46 @@ function stopStirrerHum(id) {
 
 function stopAllStirrerHums() {
   for (const id of [...stirrerHumNodes.keys()]) stopStirrerHum(id);
+  // Keep the verification hook truthful after a mute teardown.
+  if (typeof window !== "undefined" && window.__labStirrerAudio) {
+    window.__labStirrerAudio = {
+      ...window.__labStirrerAudio, gain: 0, swirlGain: 0, rms: 0,
+      soundOn: isLabSoundOn(),
+      ctxState: labAudioCtx ? labAudioCtx.state : null
+    };
+  }
+}
+
+// v2.15.4 — one shared sound toggle for the header icon AND the stirrer
+// panel chip, so a saved mute is always visible where the user starts
+// stirring (Abuzer heard no sound and had no visible reason why).
+function syncLabSoundUI() {
+  const soundBtn = $("#lab-sound-toggle");
+  if (soundBtn) {
+    soundBtn.setAttribute("aria-pressed", String(!labSoundOn));
+    soundBtn.setAttribute("aria-label", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
+    soundBtn.setAttribute("title", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
+    soundBtn.textContent = labSoundOn ? "🔊" : "🔇";
+  }
+  const chip = $("#stirrer-sound-chip");
+  if (chip) {
+    chip.textContent = labSoundOn ? "🔊 Sound: On" : "🔇 Sound: Off — tap to unmute";
+    chip.setAttribute("aria-pressed", String(labSoundOn));
+    chip.classList.toggle("is-off", !labSoundOn);
+  }
+}
+function toggleLabSound() {
+  labSoundOn = !labSoundOn;
+  try { localStorage.setItem("lab_sound_on", labSoundOn ? "1" : "0"); } catch {}
+  syncLabSoundUI();
+  // Continuous stirrer hums follow the mute immediately; unmuting is a
+  // user gesture, so running stirrers may start humming right away.
+  if (labSoundOn) {
+    for (const st of getActiveStirrers()) if (st.stirrerState?.on) startStirrerHum(st);
+  } else {
+    stopAllStirrerHums();
+  }
+  showToast(labSoundOn ? "Lab sounds on" : "Lab sounds muted");
 }
 
 function playLabImpactSound(kind = "glass_metal") {
@@ -4968,10 +5124,19 @@ function applyVortex(item, depth, swirlAngle = 0, swirlOpacity = 0) {
     if (show) {
       ud.swirl.mesh.rotation.y = swirlAngle;
       ud.swirl.mat.opacity = swirlOpacity;
-      if (_swirlTint && item.liquid.color) {
-        _swirlTint.copy(item.liquid.color).lerp(_swirlWhite, 0.62);
-        ud.swirl.mat.color.copy(_swirlTint);
-      }
+      // v2.15.4 — foam stays pure white: tinting toward the liquid colour
+      // (v2.15.3) made it vanish against light-blue liquid.
+      ud.swirl.mat.color.setHex(0xffffff);
+    }
+  }
+  // v2.15.4 — side-wall streaks rotate with the swirl (same direction,
+  // slightly slower than the surface foam, like real wall shear).
+  if (ud.wallSwirl) {
+    const show = swirlOpacity > 0.02;
+    ud.wallSwirl.mesh.visible = show;
+    if (show) {
+      ud.wallSwirl.mesh.rotation.y = swirlAngle * 0.85;
+      ud.wallSwirl.mat.opacity = Math.min(0.85, swirlOpacity * 0.8);
     }
   }
 }
@@ -5058,9 +5223,9 @@ function tickMixing(dt, simDt = dt) {
     // speed so the bar's rotation reads through the liquid at every RPM.
     if (bar?.userData?.ghostMats) {
       const amp = Math.min(1, state.rpmCurrent / 900);
-      bar.userData.ghostMats[0].opacity = 0.38 * amp;
-      bar.userData.ghostMats[1].opacity = 0.20 * amp;
-      if (bar.userData.blurMat) bar.userData.blurMat.opacity = 0.26 * amp;
+      bar.userData.ghostMats[0].opacity = 0.55 * amp;
+      bar.userData.ghostMats[1].opacity = 0.32 * amp;
+      if (bar.userData.blurMat) bar.userData.blurMat.opacity = 0.34 * amp;
     }
     // v2.15.3 — liquid vortex + swirl: depth follows the inertia rpmCurrent
     // (smooth spin-up/down, frozen when paused since rpmCurrent freezes).
@@ -5068,13 +5233,18 @@ function tickMixing(dt, simDt = dt) {
     // liquid depth so low volumes never expose the vessel bottom.
     let vortexDepth = 0;
     if (state.swirlAngle == null) state.swirlAngle = 0;
-    state.swirlAngle = (state.swirlAngle + inc * 0.55) % (Math.PI * 2);
+    // v2.15.4 — foam rotates at 0.4× the bar's visible speed (~1 rev/s at
+    // 1200 RPM): fast enough to read as violent stirring, slow enough that
+    // the asymmetric foam arms never strobe into a static pattern.
+    state.swirlAngle = (state.swirlAngle + inc * 0.4) % (Math.PI * 2);
     if (vessel?.liquid && (vessel.liquid.volumeMl ?? 0) > 0) {
       const ud = vessel.liquid.meshGroup?.userData;
-      const depthMax = Math.min(0.58 * (ud?.surfR ?? 0.4), 0.62 * (ud?.surfH ?? 0.2));
-      vortexDepth = depthMax * Math.pow(Math.min(1, state.rpmCurrent / STIRRER_RPM_MAX), 1.15);
+      // v2.15.4 — deeper funnel (was 0.58R/0.62H): at Abuzer's bench angle
+      // the surface ellipse is thin, so the dip must be dramatic to read.
+      const depthMax = Math.min(0.85 * (ud?.surfR ?? 0.4), 0.78 * (ud?.surfH ?? 0.2));
+      vortexDepth = depthMax * Math.pow(Math.min(1, state.rpmCurrent / STIRRER_RPM_MAX), 1.0);
       const swirlOpacity = state.rpmCurrent > 25
-        ? 0.32 + 0.53 * Math.min(1, state.rpmCurrent / STIRRER_RPM_MAX)
+        ? 0.55 + 0.45 * Math.min(1, state.rpmCurrent / STIRRER_RPM_MAX)
         : 0;
       applyVortex(vessel, vortexDepth, state.swirlAngle, swirlOpacity);
     }
@@ -5132,7 +5302,9 @@ function syncStirBarForVessel(item) {
     grp.name = "StirBar";
     grp.position.y = Math.max(0.035, hW * 0.075);
     grp.userData.isStirBar = true;
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf5c542, emissive: 0xd99a16, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.05 });
+    // v2.15.4 — real stir bars are white PTFE; white reads best through
+    // blue liquid. Gold ghost trail keeps the rotation direction obvious.
+    const mat = new THREE.MeshStandardMaterial({ color: 0xf5f2ea, emissive: 0xffffff, emissiveIntensity: 0.38, roughness: 0.3, metalness: 0.05 });
     grp.add(new THREE.Mesh(geo, mat));
     const ghostMats = [];
     for (const lag of [0.55, 1.1]) {
@@ -5167,8 +5339,8 @@ function syncStirrer3DVisuals(stirrer) {
   const state = stirrer.stirrerState || {};
   const on = !!state.on;
   if (refs.ledMat) {
-    refs.ledMat.color.setHex(on ? 0xf5c542 : 0x6b5a8f);
-    if (refs.ledMat.emissive) refs.ledMat.emissive.setHex(on ? 0xd99a16 : 0x1a1030);
+    refs.ledMat.color.setHex(on ? 0xffd34d : 0x3a434e);
+    if (refs.ledMat.emissive) refs.ledMat.emissive.setHex(on ? 0xe8a91c : 0x0d1117);
   }
   // v2.14.22 — on-object controls mirror state: power button glow and the
   // speed knob pointer angle, so dock slider, presets and the 3D knob
@@ -5213,6 +5385,7 @@ function syncStirrerControlRoomUI() {
       : "No vessel on the plate — drag a vessel onto it";
   }
   if (stirrer) syncStirrer3DVisuals(stirrer);
+  syncLabSoundUI(); // v2.15.4 — sound chip always shows the true mute state
 }
 
 function updateApparatusLiquid(item) {
@@ -7556,16 +7729,14 @@ function createGasLabelTexture(symbol) {
   return tex;
 }
 
-// ── v2.14.22 — Magnetic Stirrer 3D model, rebuilt to match the lab:
-// royal violet enamel body (v2.15.2 recolour — Abuzer chose Royal Violet:
-// the v2.15.1 teal blended with the lab floor and water; violet + warm
-// gold accent stands clear of both, no black, no white),
-// soft lavender-grey ceramic top with printed guide rings, a deep-violet
-// front console carrying a CLICKABLE power button, status LED and a
-// draggable speed knob (burner control pattern), and a rotating spinner
-// layer on the plate — segmented ring + orbiting comet marker + direction
-// arrow locked to the stir-bar angle, so the user SEES it spinning even
-// with no vessel on it.
+// ── v2.14.22 — Magnetic Stirrer 3D model, rebuilt to match the lab.
+// v2.15.4 recolour (Abuzer: real-world lab colour like the burner; violet
+// and lavender/white plate removed): graphite enamel body, brushed-steel
+// top plate with dark printed rings, satin-steel front console carrying a
+// CLICKABLE power button, status LED and a draggable speed knob (burner
+// control pattern), gold/brass trim, and a rotating spinner layer on the
+// plate — one large gold comet + long trail + direction arrow locked to
+// the stir-bar angle, so the user SEES it spinning even with no vessel.
 // plateTopY is where a mounted vessel sits; the stir bar itself lives on
 // the vessel (syncStirBarForVessel), not on the plate.
 
@@ -7586,7 +7757,13 @@ function createStirrerTopTexture(preset) {
   c.height = 512;
   const x = c.getContext("2d");
   if (!x) return null;
-  x.fillStyle = "#c0b0e2";
+  // v2.15.4 — brushed-steel plate (burner family): mid metallic grey that
+  // must never read white against the teal floor, dark printed rings.
+  const steelGrad = x.createRadialGradient(256, 256, 40, 256, 256, 256);
+  steelGrad.addColorStop(0, "#707c8a");
+  steelGrad.addColorStop(0.7, "#5c6774");
+  steelGrad.addColorStop(1, "#454f5a");
+  x.fillStyle = steelGrad;
   x.fillRect(0, 0, 512, 512);
   const cx = 256, cy = 256;
   const ring = (r, style, w) => {
@@ -7596,19 +7773,19 @@ function createStirrerTopTexture(preset) {
     x.lineWidth = w;
     x.stroke();
   };
-  ring(240, "#5b3a8e", 4);
-  ring(222, "rgba(217,154,22,0.85)", 6);
-  ring(196, "#8f7bb8", 3);
-  ring(152, "#5b3a8e", 3);
-  ring(108, "#8f7bb8", 3);
-  ring(64, "#5b3a8e", 3);
-  x.strokeStyle = "#5b3a8e";
+  ring(240, "#232a34", 5);
+  ring(222, "rgba(200,164,100,0.95)", 6);
+  ring(196, "#93a1b0", 3);
+  ring(152, "#232a34", 3);
+  ring(108, "#93a1b0", 3);
+  ring(64, "#232a34", 3);
+  x.strokeStyle = "#232a34";
   x.lineWidth = 3;
   x.beginPath();
   x.moveTo(cx - 34, cy); x.lineTo(cx + 34, cy);
   x.moveTo(cx, cy - 34); x.lineTo(cx, cy + 34);
   x.stroke();
-  x.fillStyle = "#3d2766";
+  x.fillStyle = "#232a34";
   x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.textAlign = "center";
   x.textBaseline = "middle";
@@ -7625,7 +7802,7 @@ function createStirrerTopTexture(preset) {
   return tex;
 }
 
-// Deep-violet console print: brand + control labels. The console is a curved
+// Satin-steel console print (v2.15.4, burner family): brand + labels. Curved
 // arc segment (theta -1.02..+1.02 rad, 0 = front centre); canvas x maps
 // linearly to theta, so label x positions are computed from the same
 // angles the 3D controls mount at (power -0.30, LED +0.02, knob +0.34).
@@ -7636,28 +7813,28 @@ function createStirrerConsoleTexture() {
   const x = c.getContext("2d");
   if (!x) return null;
   const grad = x.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, "#4a3180");
-  grad.addColorStop(1, "#3d2766");
+  grad.addColorStop(0, "#5c6774");
+  grad.addColorStop(1, "#454f5a");
   x.fillStyle = grad;
   x.fillRect(0, 0, 1024, 256);
-  x.fillStyle = "rgba(245,197,66,0.65)";
+  x.fillStyle = "rgba(200,164,100,0.8)";
   x.fillRect(0, 8, 1024, 3);
   x.fillRect(0, 245, 1024, 3);
   const uOf = theta => ((theta + 1.02) / 2.04) * 1024;
   x.textAlign = "center";
   x.textBaseline = "middle";
   try { x.letterSpacing = "5px"; } catch {}
-  x.fillStyle = "#efe9ff";
+  x.fillStyle = "#f2f5f8";
   x.font = "bold 42px ui-sans-serif, system-ui, sans-serif";
   x.fillText("MAGNETIC STIRRER", 400, 38);
   try { x.letterSpacing = "2px"; } catch {}
-  x.fillStyle = "#cdbde8";
+  x.fillStyle = "#c2ccd8";
   x.font = "bold 23px ui-sans-serif, system-ui, sans-serif";
   x.fillText("SPEED 200–1200 RPM · STIR ONLY", 400, 70);
-  x.fillStyle = "#f5c542";
+  x.fillStyle = "#e8c987";
   x.font = "bold 27px ui-sans-serif, system-ui, sans-serif";
   x.fillText("POWER", uOf(-0.30), 216);
-  x.fillStyle = "#efe9ff";
+  x.fillStyle = "#f2f5f8";
   x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.fillText("200", uOf(0.34) - 108, 192);
   x.fillText("1200", uOf(0.34) + 108, 192);
@@ -7669,7 +7846,7 @@ function createStirrerConsoleTexture() {
   return tex;
 }
 
-// Power symbol printed on the button face (deep violet on the gold button, toneMapped
+// Power symbol printed on the button face (graphite on the brass button, toneMapped
 // false like the balance button labels so it reads under the key light).
 function createStirrerPowerSymbolTexture() {
   const c = document.createElement("canvas");
@@ -7678,7 +7855,7 @@ function createStirrerPowerSymbolTexture() {
   const x = c.getContext("2d");
   if (!x) return null;
   x.clearRect(0, 0, 256, 192);
-  x.strokeStyle = "#3d2766";
+  x.strokeStyle = "#232a34";
   x.lineWidth = 17;
   x.lineCap = "round";
   x.beginPath();
@@ -7707,15 +7884,16 @@ function create3DStirrerGroup(preset, id) {
   const H = Math.max(0.4, preset.heightMm * SCALE_FACTOR * 0.85);
   const plateTopY = H + 0.11;
 
-  // Royal Violet palette (v2.15.2, Abuzer's choice — no black/white:
-  // violet body #5b3a8e, deep-violet console #3d2766, lavender-grey plate
-  // #c9bfe0, warm gold #f5c542 accents; stands clear of teal floor/water).
-  const enamelMat = new THREE.MeshStandardMaterial({ color: 0x5b3a8e, metalness: 0.28, roughness: 0.34 });
-  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x3d2766, metalness: 0.45, roughness: 0.42 });
-  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xb9a8d9, metalness: 0.86, roughness: 0.22 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, emissive: 0xd99a16, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
-  const powerMat = new THREE.MeshStandardMaterial({ color: 0xc9922a, emissive: 0xf5c542, emissiveIntensity: 0.18, roughness: 0.42 });
-  const knobFaceMat = new THREE.MeshStandardMaterial({ color: 0x3d2766, emissive: 0xf5c542, emissiveIntensity: 0.08, metalness: 0.5, roughness: 0.36 });
+  // Burner-family palette (v2.15.4, Abuzer: real-world lab colour like the
+  // burner — violet + lavender/white plate removed). Same values as
+  // create3DBurnerGroup: graphite body (lifted 0x232a34 so it reads
+  // graphite, not pure black), brushed steel, satin steel, gold/brass trim.
+  const enamelMat = new THREE.MeshStandardMaterial({ color: 0x232a34, metalness: 0.58, roughness: 0.36 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x1b212a, metalness: 0.58, roughness: 0.42 });
+  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, metalness: 0.90, roughness: 0.22 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xc8a464, emissive: 0xc8a464, emissiveIntensity: 0.35, metalness: 0.9, roughness: 0.22 });
+  const powerMat = new THREE.MeshStandardMaterial({ color: 0xd8b978, emissive: 0xe8c987, emissiveIntensity: 0.18, metalness: 0.6, roughness: 0.35 });
+  const knobFaceMat = new THREE.MeshStandardMaterial({ color: 0x5c6774, emissive: 0xc8a464, emissiveIntensity: 0.08, metalness: 0.82, roughness: 0.28 });
 
   // Plinth + gold brand ring: grounds the instrument on the bench.
   const plinth = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.04, R * 1.09, 0.09, 64), plinthMat);
@@ -7728,7 +7906,7 @@ function create3DStirrerGroup(preset, id) {
   brandRing.position.y = 0.095;
   group.add(brandRing);
 
-  // Royal violet enamel body.
+  // Graphite enamel body (burner family).
   const body = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.99, R * 1.05, H, 64), enamelMat);
   body.position.y = 0.05 + H / 2;
   body.castShadow = true;
@@ -7740,11 +7918,14 @@ function create3DStirrerGroup(preset, id) {
   collar.position.y = 0.05 + H - 0.008;
   group.add(collar);
 
-  // Soft lavender-grey ceramic top plate with printed guide rings.
+  // Brushed-steel top plate with dark printed guide rings (v2.15.4).
+  // Texture is authored mid-grey; white multiplier keeps it metallic grey,
+  // never white (verified in probe screenshot against the teal floor).
   const topTex = createStirrerTopTexture(preset);
-  const ceramicSide = new THREE.MeshStandardMaterial({ color: 0xb3a4d4, metalness: 0.08, roughness: 0.34 });
+  const ceramicSide = new THREE.MeshStandardMaterial({ color: 0x5c6774, metalness: 0.82, roughness: 0.3 });
   const ceramicTop = new THREE.MeshStandardMaterial({
-    color: 0xe2dbf2, map: topTex || null, metalness: 0.05, roughness: 0.32
+    color: 0xd8dee6, map: topTex || null, metalness: 0.55, roughness: 0.38,
+    envMapIntensity: 0.45
   });
   const plate = new THREE.Mesh(
     new THREE.CylinderGeometry(R * 0.97, R * 0.97, 0.06, 64),
@@ -7755,49 +7936,48 @@ function create3DStirrerGroup(preset, id) {
   plate.receiveShadow = true;
   group.add(plate);
 
-  // ── Psychology spinner layer (v2.15.1 redesign): the old broad wedge
-  // strobed into a static-looking flag at 1200 RPM and hid behind the
-  // vessel. Now, on the OUTER annulus (0.80R–0.97R, outside every vessel
-  // footprint, never clipping glass/liquid): a segmented tachometer ring
-  // (alternating gold/violet arcs — texture the eye catches in peripheral
-  // vision), one bright orbiting comet marker with a fading trail (the
-  // asymmetric cue that makes direction + speed unmistakable), and a
-  // direction arrowhead at the comet head. All locked to the stir-bar
-  // angle in tickMixing; blur disc is only a supplement. ──
+  // ── Psychology spinner layer (v2.15.4): the v2.15.1 alternating
+  // gold/violet segment ring read as a STATIC pattern in Abuzer's
+  // screenshot — 18-fold symmetry at 2.5 rev/s strobes into stillness.
+  // Now: a plain dark graphite track annulus (static, part of the plate
+  // look) + ONE large bright gold comet with a long fading trail — a
+  // single asymmetric marker can never strobe; its orbit is the motion.
+  // Outer annulus 0.80R–0.97R stays outside every vessel footprint. ──
+  const track = new THREE.Mesh(
+    new THREE.RingGeometry(R * 0.82, R * 0.97, 72),
+    new THREE.MeshBasicMaterial({
+      color: 0x232a34, transparent: true, opacity: 0.55,
+      side: THREE.DoubleSide, depthWrite: false
+    })
+  );
+  track.rotation.x = -Math.PI / 2;
+  track.position.y = plateTopY + 0.006;
+  track.renderOrder = 2;
+  group.add(track);
   const spinner = new THREE.Group();
   spinner.position.y = plateTopY + 0.014;
-  const segMatA = new THREE.MeshBasicMaterial({
-    color: 0xf5c542, transparent: true, opacity: 0.9,
-    side: THREE.DoubleSide, depthWrite: false
-  });
-  const segMatB = new THREE.MeshBasicMaterial({
-    color: 0x5b3a8e, transparent: true, opacity: 0.9,
-    side: THREE.DoubleSide, depthWrite: false
-  });
-  const SEGMENTS = 18;
-  for (let i = 0; i < SEGMENTS; i++) {
-    const seg = new THREE.Mesh(
-      new THREE.RingGeometry(R * 0.84, R * 0.96, 6, 1, (i / SEGMENTS) * Math.PI * 2, (Math.PI * 2 / SEGMENTS) * 0.62),
-      i % 2 ? segMatA : segMatB
-    );
-    seg.rotation.x = -Math.PI / 2;
-    seg.renderOrder = 3;
-    spinner.add(seg);
-  }
-  // Comet marker: bright raised head + fading trail dots behind it.
-  const cometR = R * 0.90;
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xf5c542, transparent: true, opacity: 1, depthWrite: false });
-  const cometHead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 20, 14), headMat);
-  cometHead.position.set(cometR, 0.035, 0);
+  // Comet marker: big bright raised head + long fading trail behind it.
+  const cometR = R * 0.895;
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 1, depthWrite: false });
+  const cometHead = new THREE.Mesh(new THREE.SphereGeometry(0.085, 24, 16), headMat);
+  cometHead.position.set(cometR, 0.05, 0);
   cometHead.renderOrder = 4;
   spinner.add(cometHead);
-  for (let i = 1; i <= 10; i++) {
-    const a = -i * 0.16;
+  const halo = new THREE.Mesh(
+    new THREE.CircleGeometry(0.16, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false })
+  );
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.set(cometR, 0.01, 0);
+  halo.renderOrder = 3;
+  spinner.add(halo);
+  for (let i = 1; i <= 16; i++) {
+    const a = -i * 0.14;
     const trailMat = new THREE.MeshBasicMaterial({
-      color: 0xd99a16, transparent: true, opacity: 0.75 * (1 - i / 12), depthWrite: false
+      color: 0xe8a91c, transparent: true, opacity: 0.9 * (1 - i / 18), depthWrite: false
     });
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.05 * (1 - i / 16), 14, 10), trailMat);
-    dot.position.set(Math.cos(a) * cometR, 0.028, -Math.sin(a) * cometR);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.075 * (1 - i / 22), 16, 12), trailMat);
+    dot.position.set(Math.cos(a) * cometR, 0.04, -Math.sin(a) * cometR);
     dot.renderOrder = 4;
     spinner.add(dot);
   }
@@ -7811,16 +7991,16 @@ function create3DStirrerGroup(preset, id) {
   arrowShape.closePath();
   const arrow = new THREE.Mesh(
     new THREE.ShapeGeometry(arrowShape),
-    new THREE.MeshBasicMaterial({ color: 0x3d2766, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
   );
   arrow.rotation.x = -Math.PI / 2;
   arrow.rotation.z = Math.PI / 2; // shape +x -> local -z travel direction after flattening
-  arrow.position.set(cometR, 0.004, -0.20);
+  arrow.position.set(cometR, 0.004, -0.24);
   arrow.renderOrder = 3;
   spinner.add(arrow);
   const hub = new THREE.Mesh(
     new THREE.CircleGeometry(R * 0.07, 32),
-    new THREE.MeshBasicMaterial({ color: 0x5b3a8e, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0x232a34, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
   );
   hub.rotation.x = -Math.PI / 2;
   hub.renderOrder = 3;
@@ -7852,15 +8032,15 @@ function create3DStirrerGroup(preset, id) {
   bodyRing.renderOrder = 2;
   group.add(bodyRing);
 
-  // ── Deep-violet front console (curved arc segment) with printed labels ──
+  // ── Satin-steel front console (curved arc segment) with printed labels ──
   const consoleH = H * 0.70;
   const consoleY = 0.05 + H * 0.47;
   const consoleTex = createStirrerConsoleTexture();
   const consoleMat = new THREE.MeshStandardMaterial({
-    color: 0xf7f3ff, map: consoleTex || null,
+    color: 0xffffff, map: consoleTex || null,
     metalness: 0.42, roughness: 0.44, side: THREE.DoubleSide
   });
-  if (!consoleTex) consoleMat.color.setHex(0x3d2766);
+  if (!consoleTex) consoleMat.color.setHex(0x5c6774);
   const consoleArc = new THREE.Mesh(
     new THREE.CylinderGeometry(R * 1.025, R * 1.065, consoleH, 64, 1, true, -1.02, 2.04),
     consoleMat
@@ -7912,13 +8092,13 @@ function create3DStirrerGroup(preset, id) {
   const ledBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.03, 24), brushedSteel);
   ledBezel.rotation.x = Math.PI / 2;
   ledMount.add(ledBezel);
-  const ledMat = new THREE.MeshStandardMaterial({ color: 0x6b5a8f, roughness: 0.3, metalness: 0.2, emissive: 0x1a1030 });
+  const ledMat = new THREE.MeshStandardMaterial({ color: 0x3a434e, roughness: 0.3, metalness: 0.2, emissive: 0x0d1117 });
   const led = new THREE.Mesh(new THREE.SphereGeometry(0.042, 16, 12), ledMat);
   led.position.z = 0.022;
   ledMount.add(led);
 
   // Speed knob (draggable dimmer): tick ring + brushed-steel knob with
-  // deep-violet face and gold pointer; knobSpin rotation mirrors RPM.
+  // satin-steel face and gold pointer; knobSpin rotation mirrors RPM.
   const knobMount = mountOnConsole(0.34);
   for (let i = 0; i < 7; i++) {
     const a = THREE.MathUtils.degToRad(-135 + (270 * i) / 6);
@@ -15544,28 +15724,12 @@ function bindEventListeners() {
 
   // v2.11 — Lab sound mute (mandatory with the louder shatter): persists in
   // localStorage "lab_sound_on" ("0" = muted). Gates both sound functions.
-  const soundBtn = $("#lab-sound-toggle");
-  const syncSoundBtn = () => {
-    if (!soundBtn) return;
-    soundBtn.setAttribute("aria-pressed", String(!labSoundOn));
-    soundBtn.setAttribute("aria-label", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
-    soundBtn.setAttribute("title", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
-    soundBtn.textContent = labSoundOn ? "🔊" : "🔇";
-  };
-  syncSoundBtn();
-  on(soundBtn, "click", () => {
-    labSoundOn = !labSoundOn;
-    try { localStorage.setItem("lab_sound_on", labSoundOn ? "1" : "0"); } catch {}
-    syncSoundBtn();
-    // v2.14.22 — continuous stirrer hums follow the mute immediately;
-    // unmuting is a user gesture, so running stirrers may start humming.
-    if (labSoundOn) {
-      for (const st of getActiveStirrers()) if (st.stirrerState?.on) startStirrerHum(st);
-    } else {
-      stopAllStirrerHums();
-    }
-    showToast(labSoundOn ? "Lab sounds on" : "Lab sounds muted");
-  });
+  syncLabSoundUI();
+  on($("#lab-sound-toggle"), "click", toggleLabSound);
+  // v2.15.4 — stirrer panel sound chip (same toggle) + first-gesture
+  // audio unlock for stirrers restored ON from saved state.
+  on($("#stirrer-sound-chip"), "click", toggleLabSound);
+  armStirrerAudioUnlock();
 
   on(reopenBtn, "click", () => {
     panel?.classList.remove("is-hidden");
