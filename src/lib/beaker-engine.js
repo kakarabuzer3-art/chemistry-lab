@@ -3512,7 +3512,7 @@ function shatterVessel(item, reason = "overheat", tempAtBurst = null) {
   const pos     = item.group?.position ? item.group.position.clone() : new THREE.Vector3(0, 0, 0);
   const capMl   = item.capacityMl || 250;
 
-  playGlassShatterSound();
+  try { playGlassShatterSound(); } catch {} // v2.15.9 — sound can never block the break
   // v2.12 — severity from how far past the limit it went: overheat/cryo use the
   // overshoot past burstC/minC; shock uses the ΔT itself (tempAtBurst IS the ΔT there).
   let delta;
@@ -3535,7 +3535,7 @@ function shatterVessel(item, reason = "overheat", tempAtBurst = null) {
   // the vessel shattered on a burner (radiusWorld ≈ 1.08); off-burner the
   // old centred scatter is kept (innerRadius 0).
   const mountedBurner = item.mountedOnBurnerId ? activeApparatusMap.get(item.mountedOnBurnerId) : null;
-  spawnGlassShards(pos, capMl, mountedBurner?.radiusWorld ?? 0, { vesselType: item.type, profilePoints, severity });
+  try { spawnGlassShards(pos, capMl, mountedBurner?.radiusWorld ?? 0, { vesselType: item.type, profilePoints, severity }); } catch {} // v2.15.9 — shards can never block removal
   item.recycleReason = "shattered"; // v2.11.1 — bin label tells the truth (was hardcoded "Deleted")
   removeToRecycleBin(item.id, { skipAutoFrame: true }); // keep user's current camera/zoom uninterrupted
 
@@ -3786,7 +3786,10 @@ function getMountedThermometerY(item) {
     return getVesselBaseY(item) + hW * 0.56;
   }
   const fillRatio = Math.max(0, Math.min(1.0, (item.liquid?.volumeMl || 0) / item.preset.capacityMl));
-  return getVesselBaseY(item) + Math.max(hW * 0.14, hW * (fillRatio * 0.45 + 0.16));
+  // v2.15.9 — bulb hangs IN the liquid, clear of the base (was 0.14h,
+  // visually touching the bottom): floor raised to 0.30h, and with
+  // liquid present the bulb sits mid-liquid, never on the glass floor.
+  return getVesselBaseY(item) + Math.max(hW * 0.30, hW * (fillRatio * 0.45 + 0.24));
 }
 
 function getMountedPipetteY(item) {
@@ -4492,6 +4495,7 @@ function create3DBurnerGroup(preset, id) {
         phase: (i * 0.73 + ringIdx * 1.9) % (Math.PI * 2),
         leanX,
         leanZ,
+        ringRadius: ringCfg.radius,
         baseScale: ringCfg.scale
       });
       flameIdx++;
@@ -4683,8 +4687,11 @@ function syncBurner3DVisuals(burnerItem, labTimeSec = 0) {
   // radius so flames wrap outside the flange instead of dying inside it. Without a
   // vessel, keep the old support-based spread.
   const vesselRadiusWorld = vessel ? vessel.radiusWorld * (vessel.type === "gaschamber" ? 1.12 : 1) : 0;
+  // v2.15.9 — outer flame ring sits OUTSIDE the vessel wall (cone edge
+  // clears the glass); inner-ring tongues are height-capped below the
+  // vessel base in the loop below, so no flame renders inside the glass.
   const flameSpread = vesselRadiusWorld > 0
-    ? Math.max(1, Math.min(2.6, vesselRadiusWorld / (0.34 * refs.modelScale)))
+    ? Math.max(1, Math.min(3.2, (vesselRadiusWorld + 0.10) / (0.34 * refs.modelScale)))
     : 1 + Math.min(1.4, (sScale - 1) * 0.42);
   // Outward lean grows with the ring: wide vessels get flames that splay out around the base.
   const flameLeanK = vesselRadiusWorld > 0 ? 1 + Math.min(1.6, (flameSpread - 1) * 1.6) : 1;
@@ -4699,7 +4706,15 @@ function syncBurner3DVisuals(burnerItem, labTimeSec = 0) {
       const t = refs.flameTongues[i];
       // Higher floor: even at LOW the flame tips must clear the vessel base instead of
       // dying underneath it. MAX height stays about the same as before.
-      const targetH = (0.62 + intensity * 1.05) * t.baseScale;
+      let targetH = (0.62 + intensity * 1.05) * t.baseScale;
+      // v2.15.9 — tongue inside the vessel footprint: cap its tip below
+      // the vessel base (flame geometry is 0.28 tall; base sits 0.179
+      // local units above the flame rig) so it heats from underneath
+      // and never pokes through the glass interior.
+      const tongueRadiusWorld = (t.ringRadius ?? 0.34) * flameSpread * refs.modelScale;
+      if (vesselRadiusWorld > 0 && tongueRadiusWorld < vesselRadiusWorld + 0.02) {
+        targetH = Math.min(targetH, 0.60);
+      }
       const flicker = prefersReducedMotion
         ? 1
         : 1 + Math.sin(labTimeSec * 16 + t.phase) * 0.065 + Math.sin(labTimeSec * 25 + t.phase * 1.6) * 0.03;
@@ -5787,13 +5802,18 @@ function syncVesselThermalBadge(item, forceRedraw = false) {
 
   const nowMs = performance.now();
   const metaChanged = metaSig !== refs.lastMetaSig;
-  if (!forceRedraw && !metaChanged && refs.lastRedrawMs > 0 && (nowMs - refs.lastRedrawMs < 200 || nowMs - lastLiveTexUploadMs < 60)) { // v2.11.1 — badge pacing 420 → 200 ms (single constant; throttle logic untouched)
+  // v2.15.9 — one temperature everywhere: a fast rise (50x Time Machine)
+  // must never leave the badge hundreds of degrees behind the panel/HUD,
+  // so a >=1 °C jump bypasses the pacing throttle entirely.
+  const bigJump = refs.lastDrawnTempC == null || Math.abs(tempC - refs.lastDrawnTempC) >= 1;
+  if (!forceRedraw && !metaChanged && !bigJump && refs.lastRedrawMs > 0 && (nowMs - refs.lastRedrawMs < 200 || nowMs - lastLiveTexUploadMs < 60)) {
     return;
   }
 
   drawVesselThermalCanvas(refs.canvas, refs.ctx, item);
   refs.tex.needsUpdate = true;
   refs.lastSig = sig;
+  refs.lastDrawnTempC = tempC;
   refs.lastMetaSig = metaSig;
   refs.lastRedrawMs = nowMs;
   lastLiveTexUploadMs = nowMs;
@@ -7982,7 +8002,7 @@ function create3DStirrerGroup(preset, id) {
   // graphite, not pure black), brushed steel, satin steel, gold/brass trim.
   const enamelMat = new THREE.MeshStandardMaterial({ color: 0x232a34, metalness: 0.58, roughness: 0.36 });
   const plinthMat = new THREE.MeshStandardMaterial({ color: 0x1b212a, metalness: 0.58, roughness: 0.42 });
-  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, metalness: 0.90, roughness: 0.22 });
+  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0x8a97a5, metalness: 0.90, roughness: 0.26 }); // v2.15.9 — darker steel collar
   const accentMat = new THREE.MeshStandardMaterial({ color: 0xc8a464, emissive: 0xc8a464, emissiveIntensity: 0.35, metalness: 0.9, roughness: 0.22 });
   const powerMat = new THREE.MeshStandardMaterial({ color: 0xd8b978, emissive: 0xe8c987, emissiveIntensity: 0.18, metalness: 0.6, roughness: 0.35 });
   const knobFaceMat = new THREE.MeshStandardMaterial({ color: 0x5c6774, emissive: 0xc8a464, emissiveIntensity: 0.08, metalness: 0.82, roughness: 0.28 });
@@ -8016,8 +8036,10 @@ function create3DStirrerGroup(preset, id) {
   const topTex = createStirrerTopTexture(preset);
   const ceramicSide = new THREE.MeshStandardMaterial({ color: 0x5c6774, metalness: 0.82, roughness: 0.3 });
   const ceramicTop = new THREE.MeshStandardMaterial({
-    color: 0xd8dee6, map: topTex || null, metalness: 0.55, roughness: 0.38,
-    envMapIntensity: 0.45
+    // v2.15.9 — darkened steel (was 0xd8dee6, read white/pale-blue under
+    // lab light in Abuzer's screenshot): mid metallic grey, never white.
+    color: 0x7e8b99, map: topTex || null, metalness: 0.72, roughness: 0.34,
+    envMapIntensity: 0.35
   });
   const plate = new THREE.Mesh(
     new THREE.CylinderGeometry(R * 0.97, R * 0.97, 0.06, 64),
@@ -11484,6 +11506,19 @@ function initPhExplorer() {
   // Probe hook for verification (read-only).
   window.__labPhExplorer = { count: PH_ELEMENTS.length, render: renderPhExplorer, cardsFor: (z) => phExplorerCards(PH_ELEMENTS.find(e => e.z === z)) };
   // v2.15.6 probe hook (read-only): live Y-rotation of every equipment/tool.
+  // v2.15.9 — read-only thermal probe hook (temp agreement + shatter state).
+  window.__labThermal = () => ({
+    hudTempC: displayTempC,
+    measuredTempC: currentMeasuredTempC,
+    vessels: [...activeApparatusMap.values()].filter(i => !i.deleted).map(i => ({
+      id: i.id, type: i.type, tempC: i.liquid?.temperatureC ?? i.gasState?.temperatureC ?? null,
+      volumeMl: i.liquid?.volumeMl ?? null, shattered: !!i.shattered,
+      badgeTempC: i.group?.userData?.thermalBadgeRefs?.lastDrawnTempC ?? null,
+      mountedOnBurnerId: i.mountedOnBurnerId ?? null,
+    })),
+    recycled: [...recycledApparatusMap.values()].map(i => ({ id: i.id, reason: i.recycleReason ?? null })),
+    toast: document.querySelector("#toast")?.textContent ?? "",
+  });
   window.__labRotations = () => ({
     selected: selectedApparatusId,
     apparatus: Object.fromEntries([...activeApparatusMap.entries()].map(([id, it]) => [id, it.group?.rotation.y ?? null])),
@@ -12088,8 +12123,15 @@ function updateThermometerHud(force = false) {
   }
   lastThermoTickKey = tickKey;
   if (zoneLabel) {
-    const zoneInfo = getThermalZoneInfo(cVal, true);
-    zoneLabel.textContent = `${zoneInfo.label} · ${Math.round(ratio * 100)}% SCALE`;
+    // v2.15.9 — empty vessel: the probe reads glass/air, not liquid.
+    // Say so plainly instead of faking a liquid reading.
+    const probeVessel = (thermometerTargetApparatus || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null));
+    const noLiquid = probeVessel && probeVessel.type !== "burner" && probeVessel.type !== "gaschamber"
+      && (probeVessel.liquid?.volumeMl ?? 0) <= 0.005;
+    const zoneInfo = getThermalZoneInfo(cVal, !noLiquid);
+    zoneLabel.textContent = noLiquid
+      ? `NO LIQUID · GLASS/AIR TEMP`
+      : `${zoneInfo.label} · ${Math.round(ratio * 100)}% SCALE`;
   }
 
   // 2. Hero Center Temperature Readout
@@ -14299,7 +14341,7 @@ function updatePointerInteractions(evt) {
         if (thermometerMountedContainerId === item.id && thermometer3DGroup) {
           const hW = item.preset.heightMm * SCALE_FACTOR;
           const fillRatio = Math.max(0, Math.min(1.0, (item.liquid?.volumeMl || 0) / item.preset.capacityMl));
-          const dipY = curBaseY + Math.max(hW * 0.14, hW * (fillRatio * 0.45 + 0.16));
+          const dipY = curBaseY + Math.max(hW * 0.30, hW * (fillRatio * 0.45 + 0.24)); // v2.15.9 — bulb clear of base
           thermometer3DGroup.position.set(item.position.x, dipY, item.position.z);
         }
         // Sync mounted dropper smoothly with dragged container
@@ -17130,6 +17172,23 @@ function renderLoop() {
       }
     }
 
+    // v2.15.9 — break limit is absolute: checked EVERY frame for every
+    // vessel, outside the heating/temp-change gates. However the vessel
+    // got past its limit (burner, set-temp, restored state, proximity),
+    // it shatters now — never silently sits above "Breaks at X °C".
+    if (!isGasChamber && !vessel.deleted && !vessel.shattered) {
+      const tLimAbs = GLASS_THERMAL_LIMITS[vessel.type];
+      const vesselTempAbs = vessel.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+      if (tLimAbs && vesselTempAbs >= tLimAbs.burstC) {
+        shatterVessel(vessel, "overheat", vesselTempAbs);
+        continue;
+      }
+      if (tLimAbs && vesselTempAbs < tLimAbs.minC - 5) {
+        shatterVessel(vessel, "cryo", vesselTempAbs);
+        continue;
+      }
+    }
+
     // v2.14.7 — boiling is convection: a boiling vessel mixes itself, slowly.
     if (!isGasChamber && vessel.isBoiling && vessel.liquid?.layers) {
       mergeLiquidLayer(vessel, Math.min(1, simDt * MIX_BOIL_RATE), { announce: true });
@@ -17165,15 +17224,14 @@ function renderLoop() {
       currentMeasuredTempC = flameTargetC;
     }
   } else if (probeTarget && (probeTarget.liquid || probeTarget.gasState)) {
+    // v2.15.9 — single source of truth: the probe reads the vessel's own
+    // temperature exactly (no lag chase), so HUD, badge and panel agree.
     const liqTempC = probeTarget.type === "gaschamber"
       ? (probeTarget.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
       : (probeTarget.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC);
-    const delta = liqTempC - currentMeasuredTempC;
-    if (Math.abs(delta) > 0.01) {
-      currentMeasuredTempC += delta * Math.min(1, simDt * 3.2);
-      autoSwitchModuleForTemp(currentMeasuredTempC);
-    } else {
+    if (currentMeasuredTempC !== liqTempC) {
       currentMeasuredTempC = liqTempC;
+      autoSwitchModuleForTemp(currentMeasuredTempC);
     }
   } else if (!isManualTempSet) {
     // Removed from burner / resting on cold Iron bench -> cool steadily toward ambient room temp (21.5 °C)
@@ -17189,12 +17247,9 @@ function renderLoop() {
 
   // Smooth physical liquid expansion / contraction in thermometer stem & live HUD sync (°C / °F / Kelvin)
   if (isThermometerToolActive || selectedApparatusId === "thermometer") {
-    const tempDelta = currentMeasuredTempC - displayTempC;
-    if (Math.abs(tempDelta) > 0.005) {
-      displayTempC += tempDelta * Math.min(1, simDt * 8.5);
-      updateThermometerVisuals();
-      updateThermometerHud();
-    } else if (displayTempC !== currentMeasuredTempC) {
+    // v2.15.9 — display = measured exactly (the old smoothing was the
+    // second lag that made HUD/badge/panel disagree at 50x).
+    if (displayTempC !== currentMeasuredTempC) {
       displayTempC = currentMeasuredTempC;
       updateThermometerVisuals();
       updateThermometerHud();
