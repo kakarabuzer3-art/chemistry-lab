@@ -4667,3 +4667,51 @@ body.is-resizing-panel * {
 .ph-kind { font-size: 9.5px; font-weight: 800; letter-spacing:.05em; color:#e8cf9a; text-transform: uppercase; }
 .ph-substance-why { margin: 6px 0 0; font-size: 11px; line-height:1.45; color:#d5dde6; }
 .ph-explorer-foot { margin-top: 10px; font-size: 10px; line-height:1.45; color:#9fb0c0; }
+
+/* ── v2.15.9 — small left panels + control-room spacing audit ──
+   One spacing scale (4/6/8/10), border-box everywhere in the panel,
+   min-width:0 so flex/grid children can shrink instead of clipping. */
+.control-panel *, .control-panel *::before, .control-panel *::after { box-sizing: border-box; }
+.control-panel .panel-content { padding: 8px; overflow-x: hidden; }
+.control-panel .dock-page { min-width: 0; }
+.control-panel .category-cards-stack,
+.control-panel .measuring-grid { gap: 6px; margin-bottom: 8px; }
+.control-panel .measuring-card { padding: 8px; min-width: 0; }
+.control-panel .category-nav-card { padding: 8px; }
+.control-panel .thermo-studio-section { padding: 10px; gap: 8px; margin-bottom: 8px; min-width: 0; }
+.control-panel .burner-control-studio { gap: 8px; }
+.control-panel #burner-details, .control-panel #balance-details { margin-top: 8px; }
+.control-panel .subpage-title-text {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  line-height: 1.25; letter-spacing: .05em;
+}
+.control-panel .panel-heading { min-width: 0; }
+.control-panel .panel-heading h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.control-panel .burner-preset-row { gap: 4px; }
+.control-panel .burner-preset-btn {
+  min-width: 0; padding: 6px 2px; font-size: 9px; letter-spacing: 0;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.control-panel .burner-thermal-readout { overflow-wrap: anywhere; line-height: 1.45; }
+.control-panel .burner-status-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.control-panel .studio-section-title { gap: 6px; min-width: 0; }
+.control-panel .studio-section-title > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.control-panel select, .control-panel input[type="search"] { max-width: 100%; min-width: 0; }
+
+/* Thermometer HUD: small/cute like the pH display (was 232px wide). */
+.thermometer-telemetry-chassis.thermometer-floating-hud {
+  width: 206px; padding: 8px; border-radius: 14px; left: 16px; top: 52px;
+}
+.thermometer-floating-hud .telemetry-screen-bezel { gap: 5px; }
+.thermometer-floating-hud .telemetry-hero-value { font-size: 26px; }
+.thermometer-floating-hud .telemetry-hero-unit-tag { font-size: 9.5px; }
+.thermometer-floating-hud .telemetry-gauge-label { font-size: 8.5px; text-align: center; }
+
+/* Time Machine: tighter footprint (was 198px + 118px dial). */
+.time-machine { width: 168px; padding: 8px; left: 164px; bottom: 16px; }
+.time-machine .tm-dial { width: 92px; height: 92px; margin: 0 auto 4px; }
+.time-machine .tm-tick { transform: rotate(var(--a)) translateY(-39px); }
+.time-machine .tm-needle { height: 34px; }
+.time-machine .tm-centre { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
+.time-machine .tm-speed { font-size: 16px; }
+.time-machine .tm-hint { display: none; }
