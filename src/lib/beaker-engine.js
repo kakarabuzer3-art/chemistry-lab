@@ -2786,13 +2786,21 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
   // is the true level line; without it the pale ellipse centre reads ~50 mL
   // high from the above-bench camera. Added after the vortex block so the
   // funnel vertex collection never captures these meshes.
+  // v2.15.13 — ring radius enlarged to the graduation-strip radius
+  // (liquid radius is 0.94x glass radius; strip sits at glass radius
+  // +0.8%). At liquid radius the front arc projected ~5px ABOVE the
+  // printed tick at zoom (nearer-axis point, above-bench camera) with
+  // a visible gap. At strip radius + exact tick Y, the front-arc
+  // centreline projects ON the tick at any zoom/elevation. Ring Y is
+  // exactly topY (was +0.0016, also reading high).
   if (volumeMl > 0 && layerBaseR > 0.01) {
     const topY = layerTopY != null ? layerTopY : layerBaseY;
     const topR = (layerTopY != null && layerR > 0 ? layerR : layerBaseR);
+    const ringR = layerBaseR * 1.072; // wall radius even when a top layer narrows topR
     const shadeTex = getSurfaceShadeTexture();
     if (shadeTex) {
       const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(topR * 0.995, 56),
+        new THREE.CircleGeometry(ringR * 0.995, 56),
         new THREE.MeshBasicMaterial({ map: shadeTex, transparent: true, depthWrite: false, side: THREE.DoubleSide })
       );
       disc.name = "LiquidSurfaceShade";
@@ -2804,12 +2812,12 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     }
     const ringColor = new THREE.Color(layer && layer.colorHex != null ? layer.colorHex : colorHex).multiplyScalar(0.42);
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(topR * 0.995, Math.max(0.0035, topR * 0.017), 10, 80),
+      new THREE.TorusGeometry(ringR, Math.max(0.003, topR * 0.015), 10, 80),
       new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.92, depthWrite: false })
     );
     ring.name = "LiquidMeniscusRing";
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = topY + 0.0016;
+    ring.position.y = topY + (layerTopY != null ? (layerTopY - layerBaseY) * 0.028 : 0); // layer mL-height is ~2.8% shorter than main-body
     ring.renderOrder = 2.8;
     ring.frustumCulled = false;
     liquidGroup.add(ring);
@@ -11701,13 +11709,25 @@ function initPhExplorer() {
           frontPx: proj(new THREE.Vector3(gp.x + Math.sin(toCam) * r, gp.y + markY(e), gp.z + Math.cos(toCam) * r)),
         };
       }
+      const ringMesh = liq?.children.find(c => c.name === "LiquidMeniscusRing");
+      let ring = null;
+      if (ringMesh) {
+        const wp = new THREE.Vector3(); ringMesh.getWorldPosition(wp);
+        const rr = ringMesh.geometry.parameters.radius, tube = ringMesh.geometry.parameters.tube;
+        ring = {
+          worldY: +wp.y.toFixed(4), radius: +rr.toFixed(4), tube: +tube.toFixed(4),
+          frontPx: proj(new THREE.Vector3(gp.x + Math.sin(toCam) * rr, wp.y, gp.z + Math.cos(toCam) * rr)),
+          frontTopPx: proj(new THREE.Vector3(gp.x + Math.sin(toCam) * rr, wp.y + tube, gp.z + Math.cos(toCam) * rr)),
+          frontBotPx: proj(new THREE.Vector3(gp.x + Math.sin(toCam) * rr, wp.y - tube, gp.z + Math.cos(toCam) * rr)),
+        };
+      }
       return {
         id: i.id, type: i.type, capacityMl: i.preset.capacityMl, volumeMl: i.liquid.volumeMl,
         h: +h.toFixed(4), r: +r.toFixed(4), groupY: gp.y, groupScale: i.group.scale.toArray(),
         liqTopY: liqTopY != null ? +liqTopY.toFixed(4) : null,
         liqBotY: liqBotY != null ? +liqBotY.toFixed(4) : null,
         liqTopFrac: liqTopY != null ? +(liqTopY / h).toFixed(4) : null,
-        stripMinY, stripMaxY, surfC, surfFront, surfBack, marks,
+        stripMinY, stripMaxY, surfC, surfFront, surfBack, marks, ring,
         camPos: camera.position.toArray().map(v => +v.toFixed(2)),
       };
     });
