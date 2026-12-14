@@ -140,7 +140,7 @@ export default function LabGuideModal() {
                     <strong>Test Tubes (ISO 4142):</strong> 5 mL to 250 mL round-bottom borosilicate tubes with brushed pedestal collars.
                   </li>
                   <li>
-                    <strong>Optics &amp; Meniscus:</strong> Borosilicate 3.3 glass (<code>n = 1.474</code>) paired with aqueous concave meniscus (<code>n = 1.333</code>).
+                    <strong>Optics &amp; Meniscus:</strong> Borosilicate 3.3 glass (<code>n = 1.474</code>) paired with aqueous concave meniscus (<code>n = 1.333</code>). Read the volume at the dark meniscus ring's front edge — it sits exactly on the graduation tick for the liquid inside.
                   </li>
                 </ul>
               </section>
