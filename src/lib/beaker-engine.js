@@ -9568,6 +9568,7 @@ function handleDockDragEnd(evt) {
           toggleThermometerTool(true);
           const hitApp = findApparatusUnderPointer(evt);
           if (hitApp) {
+            hitApp.record = redirectThermometerHit(hitApp.record); // v2.15.10
             isThermometerHeld = false;
             thermometerMountedContainerId = hitApp.record.id;
             thermometerTargetApparatus = hitApp.record;
@@ -11518,6 +11519,8 @@ function initPhExplorer() {
     })),
     recycled: [...recycledApparatusMap.values()].map(i => ({ id: i.id, reason: i.recycleReason ?? null })),
     toast: document.querySelector("#toast")?.textContent ?? "",
+    probe: (() => { const r = resolveThermometerProbe(); return { kind: r.kind, id: r.item?.id ?? null, type: r.item?.type ?? null }; })(),
+    zoneLabel: document.querySelector("#telemetry-gauge-zone-label")?.textContent ?? "",
   });
   window.__labRotations = () => ({
     selected: selectedApparatusId,
@@ -12045,6 +12048,7 @@ function autoSwitchModuleForTemp(tempC) {
 }
 
 let lastThermoHudMs = 0;
+let lastThermoHudTempC = NaN; // v2.15.10 — stale-hero guard
 let lastThermoTickKey = "";
 let lastThermoGlowClass = "";
 
@@ -12059,6 +12063,38 @@ function syncPhaseTargetLabel() {
   const t = resolveTempTarget(null);
   el.textContent = t && t.type !== "burner" ? `${getApparatusDisplayName(t)} (${t.id})` : "— (no vessel)";
 }
+// v2.15.10 — ONE probe resolution. A vessel always wins over a burner:
+// if the probe is dipped in (or targeted at) a vessel, it reads that
+// vessel's temperature — the same source as badge/panel. Flame proximity
+// must never hijack the reading (live FAIL: HUD 4524 °C flame temp while
+// the mounted empty beaker was 220 °C). Only a probe genuinely in open
+// flame (mounted on a burner with NO vessel on it) reads flame temp,
+// and the HUD labels that honestly as FLAME TEMP.
+function vesselOnBurner(burnerId) {
+  for (const it of activeApparatusMap.values()) {
+    if (!it.deleted && it.type !== "burner" && it.mountedOnBurnerId === burnerId) return it;
+  }
+  return null;
+}
+function resolveThermometerProbe() {
+  const mounted = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
+  const target = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
+  if (mounted && !mounted.deleted && mounted.type !== "burner") return { item: mounted, kind: "vessel" };
+  if (target && target.type !== "burner") return { item: target, kind: "vessel" };
+  const burner = (mounted && mounted.type === "burner") ? mounted : (target && target.type === "burner" ? target : null);
+  if (burner) {
+    const vessel = vesselOnBurner(burner.id);
+    if (vessel) return { item: vessel, kind: "vessel", viaBurner: burner };
+    return { item: burner, kind: "flame" };
+  }
+  return { item: null, kind: "none" };
+}
+// Clicking/dropping the thermometer on a burner that carries a vessel
+// means the vessel (the probe goes in the beaker, not in the flame).
+function redirectThermometerHit(record) {
+  if (record && record.type === "burner") return vesselOnBurner(record.id) || record;
+  return record;
+}
 function updateThermometerHud(force = false) {
   syncPhaseTargetLabel(); // v2.13.1 — keep the phase-select target label current (before the throttle return below)
   const cVal = displayTempC;
@@ -12069,10 +12105,15 @@ function updateThermometerHud(force = false) {
   const hudUnit = thermometerUnitMode === "F" || thermometerUnitMode === "K" ? thermometerUnitMode : getActiveLabTempUnit();
   const tickKey = `${spec.id}|${hudUnit}|${isThermometerToolActive}|${thermometerMountedContainerId || ""}`;
   const nowMs = performance.now();
-  if (!force && tickKey === lastThermoTickKey && lastThermoHudMs > 0 && nowMs - lastThermoHudMs < 85) {
+  // v2.15.10 — never throttle away a changed value: at 50x the temp can
+  // jump and settle inside one 85 ms window, leaving a stale hero number
+  // (probe screenshot: hero 21.50 while the probe read 1950 °C flame).
+  if (!force && tickKey === lastThermoTickKey && lastThermoHudMs > 0 && nowMs - lastThermoHudMs < 85
+      && Math.abs(cVal - lastThermoHudTempC) <= 0.01) {
     return;
   }
   lastThermoHudMs = nowMs;
+  lastThermoHudTempC = cVal;
 
   const minT = spec.range[0];
   const maxT = spec.range[1];
@@ -12125,13 +12166,18 @@ function updateThermometerHud(force = false) {
   if (zoneLabel) {
     // v2.15.9 — empty vessel: the probe reads glass/air, not liquid.
     // Say so plainly instead of faking a liquid reading.
-    const probeVessel = (thermometerTargetApparatus || (thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null));
-    const noLiquid = probeVessel && probeVessel.type !== "burner" && probeVessel.type !== "gaschamber"
+    const probe = resolveThermometerProbe();
+    const probeVessel = probe.item;
+    const noLiquid = probe.kind === "vessel" && probeVessel.type !== "gaschamber"
       && (probeVessel.liquid?.volumeMl ?? 0) <= 0.005;
     const zoneInfo = getThermalZoneInfo(cVal, !noLiquid);
-    zoneLabel.textContent = noLiquid
-      ? `NO LIQUID · GLASS/AIR TEMP`
-      : `${zoneInfo.label} · ${Math.round(ratio * 100)}% SCALE`;
+    // v2.15.10 — empty vessel says NO LIQUID in EVERY state (room temp,
+    // heating, extreme); open flame says FLAME TEMP, never a vessel zone.
+    zoneLabel.textContent = probe.kind === "flame"
+      ? `FLAME TEMP · OPEN FLAME`
+      : noLiquid
+        ? `NO LIQUID · GLASS/AIR TEMP`
+        : `${zoneInfo.label} · ${Math.round(ratio * 100)}% SCALE`;
   }
 
   // 2. Hero Center Temperature Readout
@@ -12182,8 +12228,7 @@ function updateThermometerHud(force = false) {
     cltBarElem.style.width = `${(ratio * 100).toFixed(0)}%`;
   }
 
-  const mounted = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
-  const target = thermometerTargetApparatus || mounted;
+  const target = resolveThermometerProbe().item; // v2.15.10 — vessel wins over burner
   const gasTelemetry = target?.type === "gaschamber" && target.gasState
     ? getGasMixtureTelemetry(target, cVal)
     : null;
@@ -12257,8 +12302,8 @@ function updateThermometerHud(force = false) {
     if (target) {
       if (target.type === "burner") {
         const w = Math.round(computeBurnerPowerW(target));
-        const st = w > 0 ? `HEATING ${w} W` : "STANDBY";
-        targetBadge.textContent = `Burner · ${st}`;
+        const st = w > 0 ? `FLAME ${w} W` : "STANDBY";
+        targetBadge.textContent = `Open Flame · ${st}`;
       } else {
         const vol = target.liquid?.volumeMl || 0;
         targetBadge.textContent = `${target.preset.label} · ${vol > 0 ? formatVolume(vol) : "Empty"}`;
@@ -13503,8 +13548,8 @@ function onPointerDown(evt) {
     if (isThermometerToolActive && isThermometerHeld) {
       const hit = findApparatusUnderPointer(evt);
       if (hit) {
-        // Mount inside container
-        const target = hit.record;
+        // Mount inside container (v2.15.10: burner carrying a vessel → vessel)
+        const target = redirectThermometerHit(hit.record);
         isThermometerHeld = false;
         thermometerMountedContainerId = target.id;
         thermometerTargetApparatus = target;
@@ -13840,7 +13885,7 @@ function onPointerDown(evt) {
     if (hit) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
-      const target = hit.record;
+      const target = redirectThermometerHit(hit.record); // v2.15.10
       isThermometerHeld = false;
       thermometerMountedContainerId = target.id;
       thermometerTargetApparatus = target;
@@ -14581,7 +14626,7 @@ function updatePointerInteractions(evt) {
   if (isThermometerToolActive && thermometer3DGroup && isThermometerHeld) {
     const hit = findApparatusUnderPointer(evt);
     if (hit) {
-      const targetItem = hit.record;
+      const targetItem = redirectThermometerHit(hit.record); // v2.15.10
       // v2.14.3 — hover must NOT re-point the temperature target: the
       // probe vessel follows the pointer no more. The dip below is visual
       // + measurement only (currentMeasuredTempC); the heated vessel is
@@ -14600,9 +14645,9 @@ function updatePointerInteractions(evt) {
       if (targetItem.type === "gaschamber" && targetItem.gasState) {
         currentMeasuredTempC = targetItem.gasState.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
       } else if (targetItem.type !== "burner") {
-        currentMeasuredTempC = (targetItem.liquid && targetItem.liquid.volumeMl > 0)
-          ? (targetItem.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC)
-          : BURNER_THERMAL_MODEL.ambientC;
+        // v2.15.10 — empty vessel: glass/air temp is the vessel's own
+        // temperature (same source as badge/panel), not ambient.
+        currentMeasuredTempC = targetItem.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
       }
 
       const ring = targetItem.group.children.find(c => c.userData.isHighlightRing);
@@ -14773,7 +14818,7 @@ function onPointerUp(evt) {
     if (activeDragSession.moved) {
       const hit = isCancelOrBlur ? null : findApparatusUnderPointer(evt);
       if (hit) {
-        const target = hit.record;
+        const target = redirectThermometerHit(hit.record); // v2.15.10
         isThermometerHeld = false;
         thermometerMountedContainerId = target.id;
         thermometerTargetApparatus = target;
@@ -17209,10 +17254,12 @@ function renderLoop() {
   }
 
   // Real-time Thermometer Probe Thermal Exchange (Heats dynamically on active Burner, cools with environment when removed/off)
-  const mountedProbeObj = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
-  const probeTarget = thermometerTargetApparatus || mountedProbeObj; // v2.14.3 — the display follows the heated (manual-target) vessel, not a cold mounted one
+  // v2.15.10 — vessel wins over burner (see resolveThermometerProbe):
+  // a probe in a vessel on a lit burner reads the VESSEL, never the flame.
+  const probeResolution = resolveThermometerProbe();
+  const probeTarget = probeResolution.item;
 
-  if (probeTarget?.type === "burner") {
+  if (probeResolution.kind === "flame" && probeTarget?.type === "burner") {
     isManualTempSet = false;
     const flameTargetC = computeBurnerFlameTempC(probeTarget);
     const rate = flameTargetC > currentMeasuredTempC ? 1.15 : 0.38;
