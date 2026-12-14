@@ -187,7 +187,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.15.4 · 2026-12-14</span>
+              <span class="version-text">v2.15.5 · 2026-12-14</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -518,6 +518,40 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
               </div>
             </div>
+          <!-- v2.15.5 — pH section inside the control display: live reading
+               mirror + 118-element pH explorer. Shown when the pH Meter
+               is the selected/active tool. -->
+          <section class="ph-panel-section" id="ph-panel-section" hidden aria-label="pH meter display and element pH explorer">
+            <div class="ph-panel-head">
+              <span class="ph-panel-title">pH METER · CONTROL DISPLAY</span>
+              <span class="ph-panel-state" id="ph-panel-state">NOT DIPPED</span>
+            </div>
+            <div class="ph-hero-row">
+              <div class="ph-hero-value" id="ph-panel-value">--.-</div>
+              <div class="ph-hero-meta">
+                <strong id="ph-panel-zone">DIP PROBE IN LIQUID</strong>
+                <span id="ph-panel-target">No vessel selected</span>
+                <span class="ph-hplus" id="ph-panel-hplus">No liquid — no reading</span>
+              </div>
+            </div>
+            <div class="ph-scale" aria-hidden="true">
+              <span class="ph-scale-marker" id="ph-panel-marker"></span>
+            </div>
+            <div class="ph-scale-ticks" aria-hidden="true"><span>0 ACID</span><span>3</span><span>7 NEUTRAL</span><span>11</span><span>14 BASE</span></div>
+            <div class="ph-hud-note" id="ph-panel-liquid">Click a vessel with liquid to dip the probe</div>
+
+            <div class="ph-explorer-head">
+              <strong>118 Elements · pH Explorer</strong>
+              <span>pH is only for water solutions. A pure gas or solid has no pH — its related solution does.</span>
+            </div>
+            <div class="ph-explorer-controls">
+              <input class="ph-explorer-search" id="ph-explorer-search" type="search" placeholder="Search element — name, symbol or number" aria-label="Search element by name, symbol or atomic number"/>
+              <select class="action-dock-select ph-explorer-select" id="ph-explorer-select" aria-label="Choose an element"></select>
+            </div>
+            <div class="ph-explorer-result" id="ph-explorer-result" aria-live="polite"></div>
+            <div class="ph-explorer-foot">Exact = strong acid/base at the stated concentration. Typical = normal school-lab value, small changes are normal.</div>
+          </section>
+
           </div>
 
           <!-- Collapsible Micro Specs Card (Shown when info 'i' is clicked) -->

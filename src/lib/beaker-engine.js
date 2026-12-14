@@ -10912,12 +10912,13 @@ function initPhMeter3DModel() {
   phMeter3DGroup.name = "LaboratoryPhMeter";
   phMeter3DGroup.userData.beakerId = "phmeter";
 
-  // v2.15.1 palette family (same as stirrer): deep teal-blue head,
-  // slate-blue accents, mint highlights, glass electrode — no black/white.
-  const tealBody = new THREE.MeshStandardMaterial({ color: 0x175d75, metalness: 0.28, roughness: 0.34 });
-  const slate = new THREE.MeshStandardMaterial({ color: 0x2c4a63, metalness: 0.45, roughness: 0.42 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0xb8ccd8, roughness: 0.24, metalness: 0.85 });
-  const mintMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.35, roughness: 0.35 });
+  // v2.15.5 palette: same lab family as burner/stirrer — graphite head,
+  // brushed/satin steel, gold trim. No teal. Zone colour lives only on
+  // the electrode bulb + screen digits (acid/base meaning).
+  const tealBody = new THREE.MeshStandardMaterial({ color: 0x232a34, metalness: 0.42, roughness: 0.36 });
+  const slate = new THREE.MeshStandardMaterial({ color: 0x5c6774, metalness: 0.82, roughness: 0.28 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, roughness: 0.22, metalness: 0.9 });
+  const mintMat = new THREE.MeshStandardMaterial({ color: 0xc8a464, emissive: 0x8a6a2f, emissiveIntensity: 0.3, roughness: 0.24, metalness: 0.9 });
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0xbfe3f2, roughness: 0.08, metalness: 0.02,
     transparent: true, opacity: 0.45
@@ -10957,9 +10958,9 @@ function initPhMeter3DModel() {
   labelCanvas.height = 96;
   const lx = labelCanvas.getContext("2d");
   if (lx) {
-    lx.fillStyle = "#175d75";
+    lx.fillStyle = "#232a34";
     lx.fillRect(0, 0, 512, 96);
-    lx.fillStyle = "#a7f3d0";
+    lx.fillStyle = "#e8cf9a";
     lx.font = "bold 44px ui-sans-serif, system-ui, sans-serif";
     lx.textAlign = "center";
     lx.textBaseline = "middle";
@@ -10987,7 +10988,7 @@ function initPhMeter3DModel() {
   collar.position.y = 1.4;
   phMeter3DGroup.add(collar);
 
-  // Head: chamfered teal body + mint cap + slate screen bezel + live
+  // Head: chamfered graphite body + gold cap + steel screen bezel + live
   // canvas screen (exact pH digits drawn by updatePhHud, cached).
   const head = new THREE.Mesh(createChamferBoxGeometry(0.4, 0.54, 0.14, 0.03), tealBody);
   head.position.y = 1.7;
@@ -11015,9 +11016,9 @@ function initPhMeter3DModel() {
   phMeterScreenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.206), screenMat);
   phMeterScreenMesh.position.set(0, 1.8, 0.092);
   phMeter3DGroup.add(phMeterScreenMesh);
-  drawPhScreen(null, "#4ade80");
+  drawPhScreen(null, "#d8b978");
 
-  const btnColors = [0x2dd4bf, 0x10b981, 0x5b87a0];
+  const btnColors = [0xc8a464, 0xd8b978, 0x5c6774];
   for (let i = -1; i <= 1; i++) {
     const btn = new THREE.Mesh(
       new THREE.CylinderGeometry(0.034, 0.034, 0.02, 24),
@@ -11036,13 +11037,13 @@ function initPhMeter3DModel() {
   ]);
   const cable = new THREE.Mesh(
     new THREE.TubeGeometry(cableCurve, 32, 0.018, 10, false),
-    new THREE.MeshStandardMaterial({ color: 0x33566e, roughness: 0.55, metalness: 0.1 })
+    new THREE.MeshStandardMaterial({ color: 0x1b212a, roughness: 0.55, metalness: 0.2 })
   );
   phMeter3DGroup.add(cable);
 
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(0.3, 0.012, 10, 64),
-    new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.85, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0xc8a464, transparent: true, opacity: 0.9, depthWrite: false })
   );
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.012;
@@ -11069,11 +11070,11 @@ function drawPhScreen(ph, colorHex) {
   const x = phScreenCanvas.getContext("2d");
   if (!x) return;
   const grad = x.createLinearGradient(0, 0, 0, 176);
-  grad.addColorStop(0, "#0f3247");
-  grad.addColorStop(1, "#16425c");
+  grad.addColorStop(0, "#232a34");
+  grad.addColorStop(1, "#141a21");
   x.fillStyle = grad;
   x.fillRect(0, 0, 256, 176);
-  x.fillStyle = "#a7f3d0";
+  x.fillStyle = "#e8cf9a";
   x.font = "bold 26px ui-monospace, monospace";
   x.textAlign = "left";
   x.textBaseline = "middle";
@@ -11082,7 +11083,7 @@ function drawPhScreen(ph, colorHex) {
   x.font = "900 84px ui-monospace, SFMono-Regular, Consolas, monospace";
   x.textAlign = "center";
   x.fillText(text, 128, 104);
-  x.fillStyle = "rgba(188,217,232,0.85)";
+  x.fillStyle = "rgba(194,204,216,0.9)";
   x.font = "bold 19px ui-monospace, monospace";
   x.fillText(ph == null ? "DIP PROBE" : "LIVE READING", 128, 156);
   phScreenTexture.needsUpdate = true;
@@ -11095,6 +11096,322 @@ function getPhProbeTarget() {
   return null;
 }
 
+// ── v2.15.5 — 118-element pH explorer ──────────────────────────────
+// HONESTY RULE: pH exists only in water solution. A pure element, gas
+// or solid has NO pH — its related aqueous substance does. Every card
+// states its condition and is labelled Exact (strong acid/base at the
+// stated concentration), Typical (normal school-lab value/range) or
+// Not applicable (with the physical reason). No invented precision.
+const PH_ELEMENTS = ("1 H Hydrogen|2 He Helium|3 Li Lithium|4 Be Beryllium|5 B Boron|6 C Carbon|7 N Nitrogen|8 O Oxygen|9 F Fluorine|10 Ne Neon|11 Na Sodium|12 Mg Magnesium|13 Al Aluminium|14 Si Silicon|15 P Phosphorus|16 S Sulfur|17 Cl Chlorine|18 Ar Argon|19 K Potassium|20 Ca Calcium|21 Sc Scandium|22 Ti Titanium|23 V Vanadium|24 Cr Chromium|25 Mn Manganese|26 Fe Iron|27 Co Cobalt|28 Ni Nickel|29 Cu Copper|30 Zn Zinc|31 Ga Gallium|32 Ge Germanium|33 As Arsenic|34 Se Selenium|35 Br Bromine|36 Kr Krypton|37 Rb Rubidium|38 Sr Strontium|39 Y Yttrium|40 Zr Zirconium|41 Nb Niobium|42 Mo Molybdenum|43 Tc Technetium|44 Ru Ruthenium|45 Rh Rhodium|46 Pd Palladium|47 Ag Silver|48 Cd Cadmium|49 In Indium|50 Sn Tin|51 Sb Antimony|52 Te Tellurium|53 I Iodine|54 Xe Xenon|55 Cs Caesium|56 Ba Barium|57 La Lanthanum|58 Ce Cerium|59 Pr Praseodymium|60 Nd Neodymium|61 Pm Promethium|62 Sm Samarium|63 Eu Europium|64 Gd Gadolinium|65 Tb Terbium|66 Dy Dysprosium|67 Ho Holmium|68 Er Erbium|69 Tm Thulium|70 Yb Ytterbium|71 Lu Lutetium|72 Hf Hafnium|73 Ta Tantalum|74 W Tungsten|75 Re Rhenium|76 Os Osmium|77 Ir Iridium|78 Pt Platinum|79 Au Gold|80 Hg Mercury|81 Tl Thallium|82 Pb Lead|83 Bi Bismuth|84 Po Polonium|85 At Astatine|86 Rn Radon|87 Fr Francium|88 Ra Radium|89 Ac Actinium|90 Th Thorium|91 Pa Protactinium|92 U Uranium|93 Np Neptunium|94 Pu Plutonium|95 Am Americium|96 Cm Curium|97 Bk Berkelium|98 Cf Californium|99 Es Einsteinium|100 Fm Fermium|101 Md Mendelevium|102 No Nobelium|103 Lr Lawrencium|104 Rf Rutherfordium|105 Db Dubnium|106 Sg Seaborgium|107 Bh Bohrium|108 Hs Hassium|109 Mt Meitnerium|110 Ds Darmstadtium|111 Rg Roentgenium|112 Cn Copernicium|113 Nh Nihonium|114 Fl Flerovium|115 Mc Moscovium|116 Lv Livermorium|117 Ts Tennessine|118 Og Oganesson")
+  .split("|").map(row => { const [z, sym, ...name] = row.split(" "); return { z: Number(z), sym, name: name.join(" ") }; });
+
+// Card: [state, substance, formula, condition, pH text, kind, why]
+// kind: "exact" | "typical" | "na"
+const PH_CURATED = {
+  H: [["Gas", "Hydrogen gas", "H₂", "pure gas", "Not applicable", "na", "A gas alone has no pH. pH needs H⁺ ions in water."],
+      ["Liquid", "Hydrochloric acid", "HCl", "0.1 M in water", "1.00", "exact", "Strong acid: every HCl gives one H⁺, so [H⁺] = 0.1 M."],
+      ["Liquid", "Pure water", "H₂O", "pure, 25 °C", "7.00", "exact", "Equal H⁺ and OH⁻ — the neutral point."]],
+  Li: [["Solid", "Lithium metal", "Li", "pure solid", "Not applicable", "na", "The metal has no pH. It reacts with water and makes a base."],
+       ["Liquid", "Lithium hydroxide", "LiOH", "0.1 M in water", "13.00", "exact", "Strong base: [OH⁻] = 0.1 M, so pH = 14 − 1."]],
+  Be: [["Solid", "Beryllium metal / oxide", "Be / BeO", "pure solid, insoluble", "Not applicable", "na", "It does not dissolve in water, so there is no solution pH."],
+       ["Liquid", "Beryllium sulfate", "BeSO₄", "0.1 M in water", "~4–5", "typical", "Be²⁺ is small and pulls OH⁻ from water, leaving H⁺ — mildly acidic."]],
+  B: [["Solid", "Boron", "B", "pure solid, insoluble", "Not applicable", "na", "Boron does not dissolve in water."],
+      ["Liquid", "Boric acid", "H₃BO₃", "0.1 M in water", "~5.1", "typical", "A very weak acid — only a few molecules give H⁺."],
+      ["Liquid", "Borax solution", "Na₂B₄O₇", "0.1 M in water", "~9.2", "typical", "Borate takes H⁺ from water, so the solution is alkaline. Used as a pH buffer."]],
+  C: [["Solid", "Graphite / diamond", "C", "pure solid, insoluble", "Not applicable", "na", "Carbon does not dissolve in water, so no pH."],
+      ["Gas", "Carbon dioxide in water", "CO₂", "gas dissolved, saturated", "~3.9", "typical", "CO₂ + water makes weak carbonic acid. This is why rain is slightly acidic."],
+      ["Liquid", "Sodium carbonate", "Na₂CO₃", "0.1 M in water", "~11.6", "typical", "Carbonate takes H⁺ from water — a clear alkaline solution."],
+      ["Liquid", "Ethanoic acid (vinegar acid)", "CH₃COOH", "0.1 M in water", "~2.9", "typical", "Weak acid: only about 1 in 75 molecules gives H⁺."]],
+  N: [["Gas", "Nitrogen gas", "N₂", "pure gas", "Not applicable", "na", "N₂ does not react with water, so it cannot change pH."],
+      ["Gas", "Ammonia in water", "NH₃", "0.1 M in water", "~11.1", "typical", "NH₃ takes H⁺ from water and leaves OH⁻ — alkaline."],
+      ["Liquid", "Nitric acid", "HNO₃", "0.1 M in water", "1.00", "exact", "Strong acid: [H⁺] = 0.1 M."],
+      ["Liquid", "Ammonium chloride", "NH₄Cl", "0.1 M in water", "~5.1", "typical", "NH₄⁺ gives a little H⁺ back — mildly acidic."]],
+  O: [["Gas", "Oxygen gas", "O₂", "pure gas", "Not applicable", "na", "O₂ dissolves a little but does not make H⁺ or OH⁻."],
+      ["Liquid", "Pure water", "H₂O", "pure, 25 °C", "7.00", "exact", "Water itself is the neutral reference: pH 7."],
+      ["Liquid", "Hydrogen peroxide", "H₂O₂", "0.1 M in water", "~6.3", "typical", "A very weak acid, almost neutral."]],
+  F: [["Gas", "Fluorine gas", "F₂", "pure gas", "Not applicable", "na", "The gas has no pH; it reacts violently with water."],
+      ["Liquid", "Hydrofluoric acid", "HF", "0.1 M in water", "~2.1", "typical", "HF is a weak acid, unlike HCl — most molecules stay whole."],
+      ["Liquid", "Sodium fluoride", "NaF", "0.1 M in water", "~8.1", "typical", "F⁻ takes a little H⁺ from water — mildly alkaline."]],
+  Na: [["Solid", "Sodium metal", "Na", "pure solid", "Not applicable", "na", "The metal has no pH. With water it reacts fast and makes NaOH."],
+       ["Liquid", "Sodium hydroxide", "NaOH", "0.1 M in water", "13.00", "exact", "Strong base: [OH⁻] = 0.1 M, so pH = 14 − 1."],
+       ["Liquid", "Sodium chloride (table salt)", "NaCl", "0.1 M in water", "7.00", "exact", "Salt of a strong acid + strong base — neutral."]],
+  Mg: [["Solid", "Magnesium metal", "Mg", "pure solid", "Not applicable", "na", "The metal has no pH; it reacts only slowly with cold water."],
+       ["Solid", "Magnesium hydroxide", "Mg(OH)₂", "saturated solution", "~10.5", "typical", "Only a little dissolves, but what dissolves is alkaline — milk of magnesia."],
+       ["Liquid", "Magnesium sulfate (Epsom salt)", "MgSO₄", "0.1 M in water", "~6–7", "typical", "Mg²⁺ hydrolyses only very weakly — near neutral."]],
+  Al: [["Solid", "Aluminium metal / oxide", "Al / Al₂O₃", "pure solid, insoluble", "Not applicable", "na", "The oxide layer protects it; it does not dissolve in plain water."],
+       ["Liquid", "Aluminium chloride", "AlCl₃", "0.1 M in water", "~3.0", "typical", "Al³⁺ pulls OH⁻ from water strongly, leaving H⁺ — clearly acidic."]],
+  Si: [["Solid", "Silicon / sand (silica)", "Si / SiO₂", "pure solid, insoluble", "Not applicable", "na", "Sand does not dissolve in water, so no pH."],
+       ["Liquid", "Sodium silicate (water glass)", "Na₂SiO₃", "0.1 M in water", "~12", "typical", "Silicate takes H⁺ from water — strongly alkaline."]],
+  P: [["Solid", "Phosphorus", "P₄", "pure solid", "Not applicable", "na", "The element has no pH; its oxide makes an acid with water."],
+      ["Liquid", "Phosphoric acid", "H₃PO₄", "0.1 M in water", "~1.6", "typical", "First H⁺ comes off fairly easily, the next two much less."],
+      ["Liquid", "Sodium phosphate", "Na₃PO₄", "0.1 M in water", "~12.3", "typical", "Phosphate takes H⁺ from water — strongly alkaline."]],
+  S: [["Solid", "Sulfur", "S₈", "pure solid, insoluble", "Not applicable", "na", "Sulfur does not dissolve in water."],
+      ["Gas", "Sulfur dioxide in water", "SO₂", "gas dissolved, saturated", "~1–2", "typical", "SO₂ + water makes sulfurous acid — acid rain chemistry."],
+      ["Liquid", "Sulfuric acid", "H₂SO₄", "0.1 M in water", "~1.0", "typical", "First H⁺ is strong, second is partial — pH just under 1."],
+      ["Gas", "Hydrogen sulfide in water", "H₂S", "gas dissolved, saturated", "~4.0", "typical", "A weak acid with the rotten-egg smell."]],
+  Cl: [["Gas", "Chlorine gas", "Cl₂", "pure gas", "Not applicable", "na", "The gas has no pH; in water it forms acids."],
+       ["Liquid", "Hydrochloric acid", "HCl", "0.1 M in water", "1.00", "exact", "Strong acid: [H⁺] = 0.1 M."],
+       ["Liquid", "Sodium hypochlorite (bleach)", "NaOCl", "0.1 M in water", "~11", "typical", "OCl⁻ takes H⁺ from water — alkaline, like household bleach."]],
+  K: [["Solid", "Potassium metal", "K", "pure solid", "Not applicable", "na", "The metal has no pH. With water it reacts violently and makes KOH."],
+      ["Liquid", "Potassium hydroxide", "KOH", "0.1 M in water", "13.00", "exact", "Strong base: [OH⁻] = 0.1 M."],
+      ["Liquid", "Potassium nitrate", "KNO₃", "0.1 M in water", "7.00", "exact", "Salt of strong acid + strong base — neutral."]],
+  Ca: [["Solid", "Calcium metal", "Ca", "pure solid", "Not applicable", "na", "The metal has no pH; with water it makes Ca(OH)₂."],
+       ["Liquid", "Calcium hydroxide (limewater)", "Ca(OH)₂", "saturated solution", "~12.4", "typical", "Only a little dissolves, but it is a strong base — limewater turns milky with CO₂."],
+       ["Solid", "Calcium carbonate (chalk/limestone)", "CaCO₃", "solid in water", "Not applicable", "na", "Almost insoluble — the solid itself has no pH. It neutralises acids instead."]],
+  Ti: [["Solid", "Titanium metal / oxide", "Ti / TiO₂", "pure solid, insoluble", "Not applicable", "na", "TiO₂ is the white pigment in paint — it does not dissolve."],
+       ["Liquid", "Titanium(IV) chloride", "TiCl₄", "mixed with water", "~1–2", "typical", "It hydrolyses violently, releasing HCl — strongly acidic fumes."]],
+  V: [["Solid", "Vanadium metal", "V", "pure solid, insoluble", "Not applicable", "na", "The metal does not dissolve in water."],
+      ["Liquid", "Sodium vanadate", "Na₃VO₄", "0.1 M in water", "~12–13", "typical", "Vanadate takes H⁺ from water — strongly alkaline."]],
+  Cr: [["Solid", "Chromium metal", "Cr", "pure solid, insoluble", "Not applicable", "na", "The shiny metal layer does not dissolve in water."],
+       ["Liquid", "Potassium dichromate", "K₂Cr₂O₇", "0.1 M in water", "~3.5–4", "typical", "Orange dichromate solution is acidic."],
+       ["Liquid", "Potassium chromate", "K₂CrO₄", "0.1 M in water", "~9–10", "typical", "Yellow chromate solution is alkaline — acid turns it orange."]],
+  Mn: [["Solid", "Manganese metal", "Mn", "pure solid", "Not applicable", "na", "The metal has no pH."],
+       ["Liquid", "Potassium permanganate", "KMnO₄", "0.1 M in water", "~7", "typical", "The purple solution is about neutral."],
+       ["Liquid", "Manganese(II) sulfate", "MnSO₄", "0.1 M in water", "~5.5", "typical", "Mn²⁺ hydrolyses weakly — mildly acidic."]],
+  Fe: [["Solid", "Iron metal", "Fe", "pure solid", "Not applicable", "na", "Iron has no pH. Rusting needs water + oxygen, not acid."],
+       ["Liquid", "Iron(III) chloride", "FeCl₃", "0.1 M in water", "~1.6", "typical", "Fe³⁺ pulls OH⁻ from water very strongly — the yellow-brown solution is quite acidic."],
+       ["Liquid", "Iron(II) sulfate", "FeSO₄", "0.1 M in water", "~4–5", "typical", "Fe²⁺ hydrolyses much less than Fe³⁺ — mildly acidic."]],
+  Co: [["Solid", "Cobalt metal", "Co", "pure solid", "Not applicable", "na", "The metal does not dissolve in plain water."],
+       ["Liquid", "Cobalt(II) chloride", "CoCl₂", "0.1 M in water", "~5–6", "typical", "Pink Co²⁺ solution, weakly hydrolysed — mildly acidic."]],
+  Ni: [["Solid", "Nickel metal", "Ni", "pure solid", "Not applicable", "na", "Nickel resists water — that is why it coats coins and steel."],
+       ["Liquid", "Nickel(II) sulfate", "NiSO₄", "0.1 M in water", "~5.5", "typical", "Green Ni²⁺ solution — mildly acidic."]],
+  Cu: [["Solid", "Copper metal", "Cu", "pure solid", "Not applicable", "na", "Copper does not react with plain water."],
+       ["Liquid", "Copper(II) sulfate", "CuSO₄", "0.1 M in water", "4.20", "typical", "Blue Cu²⁺ hydrolyses — acidic. Same value as this lab's blue beaker."]],
+  Zn: [["Solid", "Zinc metal", "Zn", "pure solid", "Not applicable", "na", "The metal has no pH; acids dissolve it and release H₂."],
+       ["Liquid", "Zinc sulfate", "ZnSO₄", "0.1 M in water", "~5.0", "typical", "Zn²⁺ hydrolyses weakly — mildly acidic."]],
+  As: [["Solid", "Arsenic", "As", "pure solid", "Not applicable", "na", "The element has no pH — and it is very poisonous."],
+       ["Liquid", "Arsenic acid", "H₃AsO₄", "0.1 M in water", "~1.7", "typical", "Behaves like phosphoric acid — clearly acidic."]],
+  Se: [["Solid", "Selenium", "Se", "pure solid, insoluble", "Not applicable", "na", "Selenium does not dissolve in water."],
+       ["Liquid", "Selenous acid", "H₂SeO₃", "0.1 M in water", "~1.9", "typical", "A medium-weak acid, like its sulfur cousin."]],
+  Br: [["Liquid", "Bromine", "Br₂", "pure liquid element", "Not applicable", "na", "Pure bromine is a liquid element — still no pH without water ions."],
+       ["Liquid", "Hydrobromic acid", "HBr", "0.1 M in water", "1.00", "exact", "Strong acid, like HCl: [H⁺] = 0.1 M."]],
+  Sr: [["Solid", "Strontium metal", "Sr", "pure solid", "Not applicable", "na", "The metal has no pH; with water it makes Sr(OH)₂."],
+       ["Liquid", "Strontium hydroxide", "Sr(OH)₂", "saturated solution", "~12.7", "typical", "A strong base, but only a little dissolves."]],
+  Ag: [["Solid", "Silver metal", "Ag", "pure solid", "Not applicable", "na", "Silver does not react with plain water."],
+       ["Liquid", "Silver nitrate", "AgNO₃", "0.1 M in water", "~5.5", "typical", "Ag⁺ hydrolyses weakly — mildly acidic. Same as this lab's AgNO₃."]],
+  Cd: [["Solid", "Cadmium metal", "Cd", "pure solid", "Not applicable", "na", "The metal has no pH — and it is poisonous."],
+       ["Liquid", "Cadmium sulfate", "CdSO₄", "0.1 M in water", "~5–6", "typical", "Cd²⁺ hydrolyses weakly — mildly acidic."]],
+  Sn: [["Solid", "Tin metal", "Sn", "pure solid", "Not applicable", "na", "Tin coats food cans because water does not attack it."],
+       ["Liquid", "Tin(II) chloride", "SnCl₂", "0.1 M in water", "~2–3", "typical", "Sn²⁺ hydrolyses strongly — the solution is quite acidic and goes cloudy."]],
+  Sb: [["Solid", "Antimony", "Sb", "pure solid", "Not applicable", "na", "The element has no pH."],
+       ["Liquid", "Antimony(III) chloride", "SbCl₃", "mixed with water", "~1–2", "typical", "It hydrolyses hard, releasing HCl — strongly acidic."]],
+  I: [["Solid", "Iodine", "I₂", "pure solid", "Not applicable", "na", "Iodine crystals barely dissolve in water."],
+      ["Liquid", "Hydroiodic acid", "HI", "0.1 M in water", "1.00", "exact", "Strong acid, like HCl: [H⁺] = 0.1 M."]],
+  Ba: [["Solid", "Barium metal", "Ba", "pure solid", "Not applicable", "na", "The metal has no pH; with water it makes Ba(OH)₂."],
+       ["Liquid", "Barium hydroxide", "Ba(OH)₂", "0.1 M in water", "~13.0", "typical", "Strong, fairly soluble base — almost fully OH⁻ in solution."],
+       ["Solid", "Barium sulfate", "BaSO₄", "solid in water", "Not applicable", "na", "So insoluble it is safely swallowed for X-ray scans — no solution, no pH."]],
+  Au: [["Solid", "Gold metal", "Au", "pure solid", "Not applicable", "na", "Gold is noble: water and single acids cannot dissolve it, so there is no gold solution pH in a school lab. Only aqua regia (HCl + HNO₃) attacks it."]],
+  Hg: [["Liquid", "Mercury", "Hg", "pure liquid element", "Not applicable", "na", "Liquid metal, but no H⁺/OH⁻ — pH does not apply. Very poisonous."],
+       ["Liquid", "Mercury(II) chloride", "HgCl₂", "0.1 M in water", "~3–4", "typical", "Hg²⁺ hydrolyses — acidic."]],
+  Pb: [["Solid", "Lead metal", "Pb", "pure solid", "Not applicable", "na", "Lead has no pH — and it is poisonous."],
+       ["Liquid", "Lead(II) nitrate", "Pb(NO₃)₂", "0.1 M in water", "~4.4", "typical", "Pb²⁺ hydrolyses — mildly acidic."]],
+  Bi: [["Solid", "Bismuth metal", "Bi", "pure solid", "Not applicable", "na", "The metal has no pH."],
+       ["Liquid", "Bismuth(III) nitrate", "Bi(NO₃)₃", "0.1 M in water", "~1–2", "typical", "Bi³⁺ hydrolyses very strongly — quite acidic, goes cloudy with water."]],
+  U: [["Solid", "Uranium metal / oxide", "U / UO₂", "pure solid", "Not applicable", "na", "The solid has no pH. Uranium is radioactive — handle only in specialist labs."],
+      ["Liquid", "Uranyl nitrate", "UO₂(NO₃)₂", "0.1 M in water", "~2–3", "typical", "UO₂²⁺ hydrolyses strongly — clearly acidic."]],
+  Xe: [["Gas", "Xenon gas", "Xe", "pure gas", "Not applicable", "na", "A noble gas: it does not react with water. Its rare compounds (like XeO₃) are specialist chemistry, no school-lab pH."]],
+};
+
+const PH_GAS_Z = new Set([1, 2, 7, 8, 9, 10, 17, 18, 36, 54, 86, 118]);
+const PH_LIQUID_Z = new Set([35, 80]);
+function phElementState(z) {
+  if (PH_GAS_Z.has(z)) return "Gas";
+  if (PH_LIQUID_Z.has(z)) return "Liquid";
+  return "Solid";
+}
+function phCategory(z) {
+  if ([3, 11, 19, 37, 55, 87].includes(z)) return "alkali";
+  if ([4, 12, 20, 38, 56, 88].includes(z)) return "alkaline";
+  if ([9, 17, 35, 53, 85, 117].includes(z)) return "halogen";
+  if ([2, 10, 18, 36, 54, 86, 118].includes(z)) return "noble";
+  if ([8, 16, 34, 52, 84].includes(z)) return "chalcogen";
+  if ([7, 15, 33, 51, 83, 115].includes(z)) return "pnictogen";
+  if ([6, 14, 32, 50, 82, 114].includes(z)) return "carbon";
+  if ([5, 13, 31, 49, 81, 113].includes(z)) return "boron";
+  if (z >= 57 && z <= 71) return "lanthanide";
+  if (z >= 89 && z <= 103) return "actinide";
+  return "transition";
+}
+
+// Honest group-rule cards for elements without a curated entry.
+function phGroupCards(el) {
+  const { z, sym, name } = el;
+  const state = phElementState(z);
+  const cat = phCategory(z);
+  const pure = [state, `${name} (${state.toLowerCase()} element)`, sym, "pure element",
+    "Not applicable", "na",
+    state === "Gas" ? "A pure gas has no pH — pH needs ions dissolved in water."
+      : "The pure element has no pH — pH needs ions dissolved in water."];
+  if (z >= 104) {
+    return [[state, `${name} (synthetic element)`, sym, "made atom by atom in accelerators",
+      "Not applicable", "na",
+      "Only a few atoms have ever been made. No solution exists, so no pH can be measured — any number would be invented."]];
+  }
+  switch (cat) {
+    case "alkali":
+      return [pure,
+        ["Liquid", `${name} hydroxide`, `${sym}OH`, "0.1 M in water",
+          z === 87 ? "~13.0" : "13.00", z === 87 ? "typical" : "exact",
+          z === 87 ? "Francium is highly radioactive and rare; by group behaviour its hydroxide is a strong base like NaOH."
+                   : "Strong base like NaOH: [OH⁻] = 0.1 M, so pH = 14 − 1."]];
+    case "alkaline":
+      return [pure,
+        ["Liquid", `${name} hydroxide`, `${sym}(OH)₂`, "saturated solution",
+          z === 88 ? "~13" : "~12–13", "typical",
+          "A strong base, but only a limited amount dissolves — the saturated solution is strongly alkaline."]];
+    case "halogen":
+      return [pure,
+        ["Liquid", `Hydrogen ${name.toLowerCase().replace(/ine$/, "ide")}`, `H${sym}`, "0.1 M in water",
+          z === 85 || z === 117 ? "~1.0" : "1.00", z === 85 || z === 117 ? "typical" : "exact",
+          z === 85 || z === 117 ? "Astatine/tennessine are radioactive and rare; by group behaviour the hydrogen halide is a strong acid like HCl."
+                               : "Strong acid like HCl: [H⁺] = 0.1 M."],
+        ["Liquid", `Sodium ${name.toLowerCase().replace(/ine$/, "ide")}`, `Na${sym}`, "0.1 M in water",
+          "7.00", "exact", "Salt of a strong acid + strong base — neutral."]];
+    case "noble":
+      return [[state, `${name} gas`, sym, "pure gas", "Not applicable", "na",
+        "A noble gas: its outer shell is full, so it does not react with water and cannot make H⁺ or OH⁻. No pH."]];
+    case "chalcogen":
+      return [pure,
+        ["Liquid", `${name} oxide in water`, `${sym}O₂`, "dissolved in water", "~2–4", "typical",
+          "Non-metal oxides make acidic solutions with water (like SO₂ → sulfurous acid), weaker down the group."]];
+    case "pnictogen":
+      return [pure,
+        ["Liquid", `${name} oxide in water`, `${sym}₂O₅`, "dissolved in water", "~2–4", "typical",
+          "Non-metal oxides make acidic solutions with water (like P₄O₁₀ → phosphoric acid), weaker down the group."]];
+    case "carbon":
+      return [pure,
+        ["Liquid", `${name} salt solution`, `${sym}²⁺ salt`, "0.1 M in water", "~3–5", "typical",
+          "Heavy carbon-group metal ions hydrolyse in water, leaving H⁺ — acidic, more so for higher charges."]];
+    case "boron":
+      return [pure,
+        ["Liquid", `${name} chloride`, `${sym}Cl₃`, "0.1 M in water", "~3–5", "typical",
+          "Boron-group metal ions pull OH⁻ from water, leaving H⁺ — acidic solutions."]];
+    case "lanthanide":
+      return [pure,
+        ["Liquid", `${name}(III) chloride`, `${sym}Cl₃`, "0.1 M in water", "~5–6", "typical",
+          "Lanthanide ions hydrolyse only weakly — mildly acidic, all 15 behave alike. Their hydroxides are basic but insoluble."]];
+    case "actinide":
+      return [pure,
+        ["Liquid", `${name} nitrate solution`, `${sym} salt`, "in water (specialist lab only)", "~2–4", "typical",
+          "Actinides are radioactive. Their ions hydrolyse strongly, so solutions are acidic — no school-lab value exists."]];
+    default: // transition metals
+      if ([76, 77, 78].includes(z)) {
+        return [[state, `${name} metal`, sym, "pure solid", "Not applicable", "na",
+          "A noble metal: water and single acids do not dissolve it, so there is no common solution pH."]];
+      }
+      return [pure,
+        ["Liquid", `${name} salt solution`, `${sym}²⁺/³⁺ salt`, "0.1 M in water", "~4–6", "typical",
+          "Transition-metal ions hydrolyse in water, leaving H⁺ — mildly acidic. Higher charge (3+) means lower pH."]];
+  }
+}
+
+function phExplorerCards(el) {
+  return PH_CURATED[el.sym] || phGroupCards(el);
+}
+
+function phBadgeFor(phText, kind) {
+  if (kind === "na") return { label: "NO pH", cls: "is-na" };
+  const nums = (phText.match(/[\d.]+/g) || []).map(Number);
+  const mid = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 7;
+  if (mid < 6.5) return { label: "ACID", cls: "is-acid" };
+  if (mid > 7.5) return { label: "BASE", cls: "is-base" };
+  return { label: "NEUTRAL", cls: "is-neutral" };
+}
+
+let phExplorerZ = 11; // Sodium first: exact 13.00 + neutral salt, clear demo
+function renderPhExplorer(z) {
+  const el = PH_ELEMENTS.find(e => e.z === z) || PH_ELEMENTS[10];
+  phExplorerZ = el.z;
+  const result = $("#ph-explorer-result");
+  if (!result) return;
+  const select = $("#ph-explorer-select");
+  if (select && select.value !== String(el.z)) select.value = String(el.z);
+  const cards = phExplorerCards(el);
+  const groups = ["Gas", "Solid", "Liquid"];
+  let html = `<div class="ph-explorer-element"><span class="ph-explorer-sym">${el.sym}</span>` +
+    `<span class="ph-explorer-name">${el.z} · ${el.name}</span>` +
+    `<span class="ph-explorer-state">${phElementState(el.z)} at room temperature</span></div>`;
+  for (const group of groups) {
+    const inGroup = cards.filter(c => c[0] === group);
+    if (!inGroup.length) continue;
+    html += `<div class="ph-explorer-group">${group === "Liquid" ? "Liquid (in water)" : group}</div>`;
+    for (const [state, substance, formula, condition, phText, kind, why] of inGroup) {
+      const badge = phBadgeFor(phText, kind);
+      const kindLabel = kind === "exact" ? "Exact" : kind === "typical" ? "Typical" : "Honest n/a";
+      html += `<article class="ph-substance-card">` +
+        `<div class="ph-substance-top"><strong>${substance}</strong><span class="ph-substance-formula">${formula}</span></div>` +
+        `<div class="ph-substance-cond">${condition}</div>` +
+        `<div class="ph-substance-row"><span class="ph-substance-ph ${badge.cls}">${kind === "na" ? phText : "pH " + phText}</span>` +
+        `<span class="ph-badge ${badge.cls}">${badge.label}</span>` +
+        `<span class="ph-kind">${kindLabel}</span></div>` +
+        `<p class="ph-substance-why">${why}</p></article>`;
+    }
+  }
+  result.innerHTML = html;
+}
+
+function initPhExplorer() {
+  const select = $("#ph-explorer-select");
+  const search = $("#ph-explorer-search");
+  if (!select || select.dataset.built) return;
+  select.dataset.built = "1";
+  const buildOptions = (filter) => {
+    const q = (filter || "").trim().toLowerCase();
+    const matches = PH_ELEMENTS.filter(el =>
+      !q || el.name.toLowerCase().includes(q) || el.sym.toLowerCase() === q || String(el.z) === q);
+    select.innerHTML = matches.map(el =>
+      `<option value="${el.z}">${el.z} · ${el.sym} — ${el.name}</option>`).join("");
+    return matches;
+  };
+  buildOptions("");
+  select.value = String(phExplorerZ);
+  renderPhExplorer(phExplorerZ);
+  select.addEventListener("change", () => renderPhExplorer(Number(select.value)));
+  if (search) {
+    search.addEventListener("input", () => {
+      const matches = buildOptions(search.value);
+      if (matches.length === 1) {
+        select.value = String(matches[0].z);
+        renderPhExplorer(matches[0].z);
+      } else if (matches.length && matches.some(el => el.z === phExplorerZ)) {
+        select.value = String(phExplorerZ);
+      }
+    });
+  }
+  // Probe hook for verification (read-only).
+  window.__labPhExplorer = { count: PH_ELEMENTS.length, render: renderPhExplorer, cardsFor: (z) => phExplorerCards(PH_ELEMENTS.find(e => e.z === z)) };
+}
+
+// v2.15.5 — pH section inside the control display. Visible while the
+// pH Meter is the selected type or the active tool; the live reading in
+// the panel mirrors the HUD exactly (same strings), with a clear
+// not-dipped state. Cached so per-frame HUD sync stays cheap.
+let phPanelMirrorKey = "";
+function syncPhPanelVisibility() {
+  const section = $("#ph-panel-section");
+  if (section) section.hidden = !(activeApparatusType === "phmeter" || isPhMeterToolActive);
+}
+function updatePhPanelMirror({ dipped, ph, zone, valueText, zoneText, targetText, liquidText, hplusText }) {
+  syncPhPanelVisibility();
+  const key = [dipped, valueText, zoneText, targetText, liquidText, hplusText].join("|");
+  if (key === phPanelMirrorKey) return;
+  phPanelMirrorKey = key;
+  const stateEl = $("#ph-panel-state");
+  if (stateEl) stateEl.textContent = dipped ? (ph == null ? "DIPPED · EMPTY" : "DIPPED · LIVE") : "NOT DIPPED";
+  const valueEl = $("#ph-panel-value");
+  if (valueEl) { valueEl.textContent = valueText; valueEl.style.color = zone.colorHex; }
+  const zoneEl = $("#ph-panel-zone");
+  if (zoneEl) { zoneEl.textContent = zoneText; zoneEl.style.color = zone.colorHex; }
+  const targetEl = $("#ph-panel-target");
+  if (targetEl) targetEl.textContent = targetText;
+  const liquidEl = $("#ph-panel-liquid");
+  if (liquidEl) liquidEl.textContent = liquidText;
+  const hplusEl = $("#ph-panel-hplus");
+  if (hplusEl) hplusEl.textContent = hplusText;
+  const markerEl = $("#ph-panel-marker");
+  if (markerEl) markerEl.style.left = `${ph == null ? 50 : (ph / 14) * 100}%`;
+}
+
 function updatePhHud() {
   const hud = $("#ph-hud");
   if (!hud) return;
@@ -11105,7 +11422,14 @@ function updatePhHud() {
   const dipped = isPhMeterToolActive && Boolean(phMeterMountedContainerId);
   hud.hidden = !dipped;
   if (!dipped) {
-    drawPhScreen(null, "#4ade80");
+    drawPhScreen(null, "#d8b978");
+    updatePhPanelMirror({
+      dipped: false, ph: null, zone: phZoneInfo(null),
+      valueText: "--.-", zoneText: "DIP PROBE IN LIQUID",
+      targetText: isPhMeterToolActive ? "Probe in hand — click a vessel" : "Select the pH Meter card to start",
+      liquidText: "Click a vessel with liquid to dip the probe",
+      hplusText: "No liquid — no reading",
+    });
     return;
   }
   const target = getPhProbeTarget();
@@ -11161,6 +11485,15 @@ function updatePhHud() {
   drawPhScreen(ph, zone.colorHex);
   const card = $("#card-ph");
   card?.classList.toggle("is-active", isPhMeterToolActive);
+  // Panel mirror reads back the exact HUD strings — one source of truth.
+  updatePhPanelMirror({
+    dipped: true, ph, zone,
+    valueText: valueEl?.textContent || "--.-",
+    zoneText: zoneEl?.textContent || zone.label,
+    targetText: targetEl?.textContent || "",
+    liquidText: liquidEl?.textContent || "",
+    hplusText: hplusEl?.textContent || "",
+  });
 }
 
 function mountPhProbe(item, { announce = true } = {}) {
@@ -12076,6 +12409,12 @@ function updateApparatusActionDock(type) {
   const gasChamberDock = $("#gaschamber-control-dock");
   if (gasChamberDock) {
     gasChamberDock.hidden = (type !== "gaschamber");
+  }
+
+  // v2.15.5 — pH control-display section follows the selected type.
+  const phPanelSection = $("#ph-panel-section");
+  if (phPanelSection) {
+    phPanelSection.hidden = !(type === "phmeter" || isPhMeterToolActive);
   }
 
   const tagElem = $("#action-dock-tag");
@@ -15379,6 +15718,7 @@ function bindEventListeners() {
   }
   syncPipetteChemistry();
   on($("#ph-exit-btn"), "click", () => togglePhMeterTool(false));
+  initPhExplorer(); // v2.15.5 — 118-element pH explorer (control display)
 
   // Dose Presets Pills (1 mL .. 1000 mL, 5 L, All)
   document.querySelectorAll(".dose-pill").forEach(pill => {
