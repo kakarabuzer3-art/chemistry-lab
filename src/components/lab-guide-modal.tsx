@@ -149,7 +149,7 @@ export default function LabGuideModal() {
                 <h3>3. Thermal Limits &amp; Flame Spectroscopy</h3>
                 <ul>
                   <li>
-                    <strong>Borosilicate 3.3 &amp; Fused-Quartz Safety Limits:</strong> Overheat shatter at <code>1150 °C</code> (Quartz Gas Chamber), <code>505 °C</code> (Beaker), <code>500 °C</code> (Round Flask), <code>485 °C</code> (Conical Flask), and <code>455 °C</code> (Test Tube); thermal shock shatter on sudden <code>ΔT &gt; 160 °C</code>.
+                    <strong>Borosilicate 3.3 &amp; Fused-Quartz Safety Limits:</strong> Overheat shatter at <code>1150 °C</code> (Quartz Gas Chamber), <code>505 °C</code> (Beaker), <code>500 °C</code> (Round Flask), <code>485 °C</code> (Conical Flask), and <code>455 °C</code> (Test Tube); thermal shock shatter on sudden <code>ΔT &gt; 160 °C</code>. The limit is absolute: glass reaching its break temperature always shatters. In an empty vessel the thermometer honestly reads <strong>NO LIQUID · GLASS/AIR TEMP</strong>, and the HUD, vessel badge and panel always show the same temperature.
                   </li>
                   <li>
                     <strong>ITS-90 Thermometer Studio:</strong> 4 interchangeable metallurgy probes (Cryo Pt1000, Standard Pt1000, Type B Pt-Rh, and W-Re Optical Pyrometer) spanning <code>-273.15 °C</code> to <code>3650 °C</code>.
