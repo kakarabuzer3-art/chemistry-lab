@@ -1,8 +1,8 @@
 import { ImageResponse } from "next/og";
 
 export const size = {
-  width: 192,
-  height: 192,
+  width: 512,
+  height: 512,
 };
 
 export const contentType = "image/png";
@@ -18,8 +18,8 @@ export default function Icon() {
           alignItems: "center",
           justifyContent: "center",
           background: "linear-gradient(145deg, #090c0d 0%, #141923 100%)",
-          borderRadius: "40px",
-          border: "6px solid #f59e0b",
+          borderRadius: "107px",
+          border: "16px solid #f59e0b",
           color: "#fbbf24",
           fontFamily: "sans-serif",
           position: "relative",
@@ -35,12 +35,12 @@ export default function Icon() {
         >
           <div
             style={{
-              width: "84px",
-              height: "92px",
-              border: "7px solid #80cfac",
+              width: "224px",
+              height: "245px",
+              border: "19px solid #80cfac",
               borderTop: "none",
-              borderBottomLeftRadius: "18px",
-              borderBottomRightRadius: "18px",
+              borderBottomLeftRadius: "48px",
+              borderBottomRightRadius: "48px",
               display: "flex",
               alignItems: "flex-end",
               overflow: "hidden",
@@ -50,15 +50,15 @@ export default function Icon() {
             <div
               style={{
                 width: "100%",
-                height: "48px",
+                height: "128px",
                 background: "linear-gradient(180deg, #38bdf8 0%, #0284c7 100%)",
               }}
             />
           </div>
           <div
             style={{
-              marginTop: "10px",
-              fontSize: "20px",
+              marginTop: "27px",
+              fontSize: "53px",
               fontWeight: 800,
               letterSpacing: "0.08em",
               color: "#f8fafc",
