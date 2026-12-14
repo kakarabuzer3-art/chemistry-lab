@@ -4485,8 +4485,9 @@ body.is-resizing-panel * {
 }
 .tm-reset:hover { border-color: rgba(252, 211, 77, 0.6); }
 
-/* v2.15.1 — pH meter HUD: teal-blue chassis (no black/white), exact
-   digits + zone + [H+] point; visible only while the probe is dipped. */
+/* v2.15.5 — pH meter HUD: graphite/steel/gold lab chassis (burner
+   family, no teal), exact digits + zone + [H+] point; visible only
+   while the probe is dipped. Zone colours stay on scale/digits only. */
 .ph-floating-hud {
   z-index: 85;
   position: absolute;
@@ -4496,10 +4497,10 @@ body.is-resizing-panel * {
   max-width: calc(100vw - 44px);
   padding: 11px 12px;
   border-radius: 16px;
-  border: 2px solid rgba(45, 212, 191, 0.45);
-  background: linear-gradient(160deg, #175d75 0%, #0f3247 100%);
-  box-shadow: 0 20px 48px rgba(0,0,0,.55), inset 0 1px 1px rgba(167,243,208,.25);
-  color: #eaf6fb;
+  border: 2px solid rgba(200, 164, 100, 0.55);
+  background: linear-gradient(160deg, #232a34 0%, #141a21 100%);
+  box-shadow: 0 20px 48px rgba(0,0,0,.55), inset 0 1px 1px rgba(232,207,154,.22);
+  color: #e8edf2;
   user-select: none;
   animation: telemetryChassisEnter .24s cubic-bezier(.16,1,.3,1);
 }
@@ -4507,45 +4508,112 @@ body.is-resizing-panel * {
 .ph-hud-top-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .ph-hud-chip {
   padding: 3px 8px; border-radius: 999px; font: 850 10px/1.2 ui-monospace, monospace;
-  letter-spacing: .08em; color:#052e16; background:#4ade80;
+  letter-spacing: .08em; color:#1b212a; background:linear-gradient(180deg,#d8b978,#c8a464);
 }
 .ph-hero-row { display:flex; align-items:center; gap:10px; margin: 8px 0 7px; }
 .ph-hero-value {
   min-width: 96px; text-align:center; padding: 6px 6px; border-radius: 10px;
-  background: rgba(15,50,71,.55); border: 1px solid rgba(167,243,208,.35);
+  background: rgba(20,26,33,.65); border: 1px solid rgba(200,164,100,.45);
   font: 900 34px/1 ui-monospace, SFMono-Regular, Consolas, monospace; color:#4ade80;
   font-variant-numeric: tabular-nums;
 }
 .ph-hero-meta { display:flex; flex-direction:column; gap:3px; min-width:0; }
 .ph-hero-meta strong { font-size: 11.5px; letter-spacing:.06em; }
-.ph-hero-meta span, .ph-hud-note { font-size: 10.5px; color:#d7ecf5; line-height:1.35; }
-.ph-hplus { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color:#a7f3d0 !important; font-weight:700; }
+.ph-hero-meta span, .ph-hud-note { font-size: 10.5px; color:#c2ccd8; line-height:1.35; }
+.ph-hplus { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color:#e8cf9a !important; font-weight:700; }
 .ph-scale {
   position:relative; height:12px; border-radius:999px; overflow:visible;
   background: linear-gradient(90deg,#dc2626 0%,#f97316 18%,#facc15 36%,#22c55e 50%,#14b8a6 64%,#2563eb 82%,#7c3aed 100%);
-  border:1px solid rgba(234,246,251,.5);
+  border:1px solid rgba(194,204,216,.5);
 }
 .ph-scale-marker {
   position:absolute; top:-4px; left:50%; width:4px; height:18px; border-radius:2px;
-  background:#a7f3d0; box-shadow:0 0 0 1px rgba(15,50,71,.8), 0 0 8px rgba(167,243,208,.9);
+  background:#f5e3b8; box-shadow:0 0 0 1px rgba(20,26,33,.85), 0 0 8px rgba(216,185,120,.95);
   transform:translateX(-50%); transition:left .18s ease;
 }
 .ph-scale-ticks {
   display:flex; justify-content:space-between; margin-top:4px;
-  font:800 8px/1 ui-monospace, monospace; color:#d7ecf5; letter-spacing:.04em;
+  font:800 8px/1 ui-monospace, monospace; color:#c2ccd8; letter-spacing:.04em;
 }
 .ph-hud-note { margin-top:6px; }
 .measuring-card[data-type="phmeter"].is-active {
-  background:#101827; border-color:#22c55e;
-  box-shadow:0 0 18px rgba(34,197,94,.38), inset 0 0 8px rgba(34,197,94,.10);
+  background:#1b212a; border-color:#c8a464;
+  box-shadow:0 0 18px rgba(200,164,100,.35), inset 0 0 8px rgba(200,164,100,.10);
 }
 .card-type-icon.ph-accent {
   background:linear-gradient(135deg, rgba(220,38,38,.22), rgba(34,197,94,.22), rgba(124,58,237,.22));
-  border-color:rgba(74,222,128,.45); color:#86efac;
+  border-color:rgba(200,164,100,.55); color:#e8cf9a;
 }
-.measuring-card.is-active .card-type-icon.ph-accent { color:#dcfce7; border-color:rgba(74,222,128,.7); }
+.measuring-card.is-active .card-type-icon.ph-accent { color:#f5e3b8; border-color:rgba(216,185,120,.8); }
 .dropper-liquid-row { display:flex; flex-direction:column; gap:4px; }
 .dropper-liquid-row .action-dock-select { width:100%; }
 @media (max-width: 760px) {
   .ph-floating-hud { top:52px; left:12px; width:218px; }
 }
+
+/* v2.15.5 — pH section inside the control display: live mirror +
+   118-element explorer, graphite/steel/gold lab family. */
+.ph-panel-section {
+  flex: none; /* flex-column dock page must not shrink/overlap it */
+  margin-top: 10px; padding: 11px 12px; border-radius: 14px;
+  border: 1.5px solid rgba(200,164,100,.5);
+  background: linear-gradient(160deg, #232a34 0%, #141a21 100%);
+  color: #e8edf2; box-shadow: inset 0 1px 1px rgba(232,207,154,.18);
+}
+.ph-panel-section[hidden] { display: none !important; }
+.ph-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.ph-panel-title { font: 850 10px/1.2 ui-monospace, monospace; letter-spacing:.08em; color:#e8cf9a; }
+.ph-panel-state {
+  padding: 3px 8px; border-radius: 999px; font: 850 9.5px/1.2 ui-monospace, monospace;
+  letter-spacing:.06em; color:#1b212a; background:linear-gradient(180deg,#d8b978,#c8a464);
+}
+.ph-explorer-head { margin-top: 14px; display:flex; flex-direction:column; gap:3px; }
+.ph-explorer-head strong { font-size: 13px; color:#f5e3b8; letter-spacing:.02em; }
+.ph-explorer-head span { font-size: 10.5px; color:#c2ccd8; line-height:1.4; }
+.ph-explorer-controls { display:flex; flex-direction:column; gap:6px; margin-top: 8px; }
+.ph-explorer-search {
+  width:100%; box-sizing:border-box; padding: 8px 10px; border-radius: 9px;
+  border:1px solid rgba(194,204,216,.35); background: rgba(20,26,33,.8);
+  color:#e8edf2; font-size: 12px; outline:none;
+}
+.ph-explorer-search:focus { border-color: rgba(216,185,120,.85); }
+.ph-explorer-select { width:100%; }
+.ph-explorer-element {
+  display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin-top: 10px;
+  padding-bottom: 6px; border-bottom: 1px solid rgba(200,164,100,.35);
+}
+.ph-explorer-sym {
+  font: 900 26px/1 ui-monospace, monospace; color:#f5e3b8;
+  padding: 4px 8px; border:1px solid rgba(200,164,100,.55); border-radius: 8px;
+  background: rgba(20,26,33,.7);
+}
+.ph-explorer-name { font-size: 14px; font-weight: 800; color:#e8edf2; }
+.ph-explorer-state { font-size: 10.5px; color:#9fb0c0; }
+.ph-explorer-group {
+  margin-top: 10px; font: 850 9.5px/1 ui-monospace, monospace;
+  letter-spacing:.1em; color:#9fb0c0; text-transform: uppercase;
+}
+.ph-substance-card {
+  margin-top: 6px; padding: 8px 10px; border-radius: 10px;
+  border:1px solid rgba(194,204,216,.22); background: rgba(92,103,116,.16);
+}
+.ph-substance-top { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+.ph-substance-top strong { font-size: 12.5px; color:#e8edf2; }
+.ph-substance-formula { font: 800 12px/1 ui-monospace, monospace; color:#e8cf9a; white-space:nowrap; }
+.ph-substance-cond { font-size: 10.5px; color:#9fb0c0; margin-top: 2px; }
+.ph-substance-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top: 6px; }
+.ph-substance-ph { font: 900 17px/1 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.ph-substance-ph.is-acid { color:#f87171; }
+.ph-substance-ph.is-neutral { color:#4ade80; }
+.ph-substance-ph.is-base { color:#c4b5fd; }
+.ph-substance-ph.is-na { color:#9fb0c0; font-size: 13px; }
+.ph-badge {
+  padding: 2px 7px; border-radius: 999px; font: 850 9px/1.3 ui-monospace, monospace; letter-spacing:.06em;
+}
+.ph-badge.is-acid { background: rgba(220,38,38,.25); color:#fca5a5; border:1px solid rgba(248,113,113,.5); }
+.ph-badge.is-neutral { background: rgba(34,197,94,.2); color:#86efac; border:1px solid rgba(74,222,128,.5); }
+.ph-badge.is-base { background: rgba(124,58,237,.25); color:#c4b5fd; border:1px solid rgba(167,139,250,.55); }
+.ph-badge.is-na { background: rgba(92,103,116,.3); color:#c2ccd8; border:1px solid rgba(194,204,216,.4); }
+.ph-kind { font-size: 9.5px; font-weight: 800; letter-spacing:.05em; color:#e8cf9a; text-transform: uppercase; }
+.ph-substance-why { margin: 6px 0 0; font-size: 11px; line-height:1.45; color:#d5dde6; }
+.ph-explorer-foot { margin-top: 10px; font-size: 10px; line-height:1.45; color:#9fb0c0; }
