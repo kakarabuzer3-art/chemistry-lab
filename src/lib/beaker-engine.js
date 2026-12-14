@@ -2395,6 +2395,33 @@ function getSwirlStreakTexture() {
   return swirlStreakTexture;
 }
 
+// v2.15.12 — surface edge-shading texture: pale centre, dark rim. From the
+// lab's above-bench camera the flat surface disc's ellipse CENTRE projects
+// onto a graduation ~50 mL too high (wide vessel, 25° elevation), so the
+// level read as 150 mL for a true 100 mL. Shading the rim + a crisp
+// meniscus contact ring (in createLiquidMesh) anchors the eye on the front
+// edge, which sits exactly on the correct tick.
+let surfaceShadeTexture = null;
+function getSurfaceShadeTexture() {
+  if (surfaceShadeTexture || typeof document === "undefined") return surfaceShadeTexture;
+  try {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 256;
+    const ctx = c.getContext("2d");
+    const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    g.addColorStop(0, "rgba(255,255,255,0.20)");
+    g.addColorStop(0.62, "rgba(255,255,255,0.06)");
+    g.addColorStop(0.85, "rgba(8,24,38,0.16)");
+    g.addColorStop(0.96, "rgba(8,24,38,0.42)");
+    g.addColorStop(1, "rgba(8,24,38,0.62)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    surfaceShadeTexture = new THREE.CanvasTexture(c);
+    surfaceShadeTexture.colorSpace = THREE.SRGBColorSpace;
+  } catch { surfaceShadeTexture = null; }
+  return surfaceShadeTexture;
+}
+
 // v2.15.4 — liquid side-wall swirl texture: diagonal white streaks that
 // rotate around the vessel wall while stirring, so motion reads from a
 // side/bench angle too, not only looking down at the surface.
@@ -2752,6 +2779,40 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     wall.frustumCulled = false;
     liquidGroup.add(wall);
     liquidGroup.userData.wallSwirl = { mesh: wall, mat: wallMat };
+  }
+
+  // v2.15.12 — meniscus contact ring + edge-shaded surface disc at the exact
+  // surface Y (== graduation tick Y for this volume). The ring's front arc
+  // is the true level line; without it the pale ellipse centre reads ~50 mL
+  // high from the above-bench camera. Added after the vortex block so the
+  // funnel vertex collection never captures these meshes.
+  if (volumeMl > 0 && layerBaseR > 0.01) {
+    const topY = layerTopY != null ? layerTopY : layerBaseY;
+    const topR = (layerTopY != null && layerR > 0 ? layerR : layerBaseR);
+    const shadeTex = getSurfaceShadeTexture();
+    if (shadeTex) {
+      const disc = new THREE.Mesh(
+        new THREE.CircleGeometry(topR * 0.995, 56),
+        new THREE.MeshBasicMaterial({ map: shadeTex, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+      );
+      disc.name = "LiquidSurfaceShade";
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.y = topY + 0.0016;
+      disc.renderOrder = 2.7;
+      disc.frustumCulled = false;
+      liquidGroup.add(disc);
+    }
+    const ringColor = new THREE.Color(layer && layer.colorHex != null ? layer.colorHex : colorHex).multiplyScalar(0.42);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(topR * 0.995, Math.max(0.0035, topR * 0.017), 10, 80),
+      new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.92, depthWrite: false })
+    );
+    ring.name = "LiquidMeniscusRing";
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = topY + 0.0016;
+    ring.renderOrder = 2.8;
+    ring.frustumCulled = false;
+    liquidGroup.add(ring);
   }
 
   // v2.14.17 — hide the group whenever the main volume is 0, even if a layer
@@ -5543,7 +5604,11 @@ function updateApparatusLiquid(item) {
   const oldGroup = group.children.find(c => c.name === "ApparatusLiquidGroup");
   if (oldGroup) {
     group.remove(oldGroup);
-    oldGroup.traverse(c => { if (c.geometry) c.geometry.dispose(); });
+    oldGroup.traverse(c => {
+      if (c.geometry) c.geometry.dispose();
+      // v2.15.12 — meniscus ring / surface shade materials are per-build.
+      if (c.name === "LiquidMeniscusRing" || c.name === "LiquidSurfaceShade") c.material?.dispose?.();
+    });
   }
 
   // v2.14.7 — the main body is built from the main volume only; the top
@@ -11595,6 +11660,58 @@ function initPhExplorer() {
     dropper: pipette3DGroup?.rotation.y ?? null,
     thermometer: thermometer3DGroup?.rotation.y ?? null,
   });
+  // v2.15.12 probe hook (read-only): graduation vs liquid-surface geometry.
+  window.__labGraduation = () => {
+    const proj = (v3) => {
+      const v = v3.clone().project(camera);
+      const el = renderer?.domElement;
+      const w = el?.clientWidth || innerWidth, hgt = el?.clientHeight || innerHeight;
+      const rect = el?.getBoundingClientRect();
+      return { x: Math.round((rect?.left || 0) + (v.x * 0.5 + 0.5) * w), y: Math.round((rect?.top || 0) + (-v.y * 0.5 + 0.5) * hgt) };
+    };
+    return [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid).map(i => {
+      const h = i.preset.heightMm * SCALE_FACTOR;
+      const r = (i.preset.diameterMm / 2) * SCALE_FACTOR;
+      i.group.updateWorldMatrix(true, true);
+      const liq = i.group.children.find(c => c.name === "ApparatusLiquidGroup");
+      let liqTopY = null, liqBotY = null;
+      if (liq) {
+        const box = new THREE.Box3().setFromObject(liq);
+        const local = i.group.worldToLocal(box.max.clone());
+        const localMin = i.group.worldToLocal(box.min.clone());
+        liqTopY = local.y; liqBotY = localMin.y;
+      }
+      const strips = i.group.children.filter(c => c.isMesh && c.renderOrder === 5);
+      let stripMinY = null, stripMaxY = null;
+      if (strips.length) {
+        strips[0].geometry.computeBoundingBox();
+        stripMinY = strips[0].geometry.boundingBox.min.y;
+        stripMaxY = strips[0].geometry.boundingBox.max.y;
+      }
+      const markY = (e) => stripMinY + (0.05 + 0.09 * e) * (stripMaxY - stripMinY);
+      const gp = i.group.position;
+      const toCam = Math.atan2(camera.position.x - gp.x, camera.position.z - gp.z);
+      const surfC = liqTopY != null ? proj(new THREE.Vector3(gp.x, gp.y + liqTopY, gp.z)) : null;
+      const surfFront = liqTopY != null ? proj(new THREE.Vector3(gp.x + Math.sin(toCam) * r * 0.94, gp.y + liqTopY, gp.z + Math.cos(toCam) * r * 0.94)) : null;
+      const surfBack = liqTopY != null ? proj(new THREE.Vector3(gp.x - Math.sin(toCam) * r * 0.94, gp.y + liqTopY, gp.z - Math.cos(toCam) * r * 0.94)) : null;
+      const marks = {};
+      for (let e = 2; e <= 10; e += 2) {
+        marks[(i.preset.capacityMl * e) / 10] = {
+          worldY: +markY(e).toFixed(4),
+          frontPx: proj(new THREE.Vector3(gp.x + Math.sin(toCam) * r, gp.y + markY(e), gp.z + Math.cos(toCam) * r)),
+        };
+      }
+      return {
+        id: i.id, type: i.type, capacityMl: i.preset.capacityMl, volumeMl: i.liquid.volumeMl,
+        h: +h.toFixed(4), r: +r.toFixed(4), groupY: gp.y, groupScale: i.group.scale.toArray(),
+        liqTopY: liqTopY != null ? +liqTopY.toFixed(4) : null,
+        liqBotY: liqBotY != null ? +liqBotY.toFixed(4) : null,
+        liqTopFrac: liqTopY != null ? +(liqTopY / h).toFixed(4) : null,
+        stripMinY, stripMaxY, surfC, surfFront, surfBack, marks,
+        camPos: camera.position.toArray().map(v => +v.toFixed(2)),
+      };
+    });
+  };
 }
 
 // v2.15.5 — pH section inside the control display. Visible while the
