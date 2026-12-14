@@ -57,10 +57,14 @@ export const legacyMarkup = `<main class="app-shell">
         </div>
       </div>
 
-      <!-- Mini pH Meter HUD (v2.15.1 — visible ONLY while probe is dipped; park/✕/other tool closes it) -->
+      <!-- Mini pH Meter HUD (v2.15.8 — small cute real-meter display:
+           pH + zone + ATC temp + mV + STABLE only; compound detail lives
+           in the control panel. Shows on select/pickup/dip, closes on
+           park/✕/Escape/other tool) -->
       <div class="ph-floating-hud" id="ph-hud" hidden aria-live="polite">
         <div class="ph-hud-top-row">
-          <span class="ph-hud-chip">pH METER · LIVE</span>
+          <span class="ph-hud-chip">pH METER</span>
+          <span class="ph-stable" id="ph-stable"><span class="ph-stable-dot"></span>STABLE</span>
           <button class="telemetry-chassis-exit" id="ph-exit-btn" type="button" title="Close Display (Esc or Backspace)">✕</button>
         </div>
         <div class="ph-hero-row">
@@ -71,13 +75,15 @@ export const legacyMarkup = `<main class="app-shell">
             <span class="ph-hplus" id="ph-hplus-label">No liquid — no reading</span>
           </div>
         </div>
+        <div class="ph-meter-row">
+          <span id="ph-temp-label">--.- °C · ATC</span>
+          <span id="ph-mv-label">--- mV</span>
+        </div>
         <div class="ph-scale" aria-hidden="true">
           <span class="ph-scale-marker" id="ph-scale-marker"></span>
         </div>
         <div class="ph-scale-ticks" aria-hidden="true"><span>0 ACID</span><span>3</span><span>7 NEUTRAL</span><span>11</span><span>14 BASE</span></div>
         <div class="ph-hud-note" id="ph-liquid-label">Click a vessel to dip the probe</div>
-        <!-- v2.15.6 smart detail: elements, bonds, compound data (filled by engine) -->
-        <div class="ph-smart-card" id="ph-smart-card" hidden></div>
       </div>
 
       <!-- Drag Ghost for Pointer (Shows structure in control room, transitions to 3D on stage) -->
@@ -189,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.15.7 · 2026-12-14</span>
+              <span class="version-text">v2.15.8 · 2026-12-14</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -541,6 +547,9 @@ export const legacyMarkup = `<main class="app-shell">
             </div>
             <div class="ph-scale-ticks" aria-hidden="true"><span>0 ACID</span><span>3</span><span>7 NEUTRAL</span><span>11</span><span>14 BASE</span></div>
             <div class="ph-hud-note" id="ph-panel-liquid">Click a vessel with liquid to dip the probe</div>
+            <!-- v2.15.8 — compound smart detail lives in the control
+                 panel only (left HUD stays small like a real meter) -->
+            <div class="ph-smart-card" id="ph-smart-card" hidden></div>
 
             <div class="ph-explorer-head">
               <strong>118 Elements · pH Explorer</strong>

@@ -9871,6 +9871,12 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
   syncBurnerControlRoomUI();
   syncGasChamberControlRoomUI();
   if (render) updateUI();
+  // v2.15.8 — vessel switching while dipped: probe follows to the newly
+  // selected liquid vessel so the display always matches the selection.
+  if (isPhMeterToolActive && phMeterMountedContainerId && selectedItem?.liquid
+      && selectedItem.liquid.volumeMl > 0 && selectedItem.id !== phMeterMountedContainerId) {
+    mountPhProbe(selectedItem, { announce: false });
+  }
 }
 
 let activeCameraAnimId = 0;
@@ -11623,15 +11629,33 @@ function renderPhSmartCard(target) {
 function updatePhHud() {
   const hud = $("#ph-hud");
   if (!hud) return;
-  // v2.15.1 (Abuzer): the display shows ONLY while the probe is dipped in
-  // a vessel. Parked on the bench, held in hand, another tool taking over,
-  // or the ✕ close (togglePhMeterTool(false)) all hide it so the lab is
-  // clear — thermometer-HUD pattern, stricter: dipped-only, not held.
+  // v2.15.8 (Abuzer): display must come AUTOMATICALLY every time the
+  // meter is selected/picked up/used. Visible while dipped OR held in
+  // hand (prompt state); hidden only when parked on bench, closed with
+  // ✕/Escape, or another tool takes over.
   const dipped = isPhMeterToolActive && Boolean(phMeterMountedContainerId);
-  hud.hidden = !dipped;
+  hud.hidden = !(dipped || (isPhMeterToolActive && isPhMeterHeld));
   if (!dipped) {
     renderPhSmartCard(null);
     drawPhScreen(null, "#d8b978");
+    const stableEl = $("#ph-stable");
+    stableEl?.classList.remove("is-on");
+    const tempEl = $("#ph-temp-label");
+    if (tempEl) tempEl.textContent = "--.- °C · ATC";
+    const mvEl = $("#ph-mv-label");
+    if (mvEl) mvEl.textContent = "--- mV";
+    const valueEl0 = $("#ph-value-display");
+    if (valueEl0) valueEl0.textContent = "--.-";
+    const zoneEl0 = $("#ph-zone-label");
+    if (zoneEl0) zoneEl0.textContent = "DIP PROBE IN LIQUID";
+    const targetEl0 = $("#ph-target-label");
+    if (targetEl0) targetEl0.textContent = "Click a vessel with liquid";
+    const liquidEl0 = $("#ph-liquid-label");
+    if (liquidEl0) liquidEl0.textContent = "Click a vessel with liquid to dip the probe";
+    const hplusEl0 = $("#ph-hplus-label");
+    if (hplusEl0) hplusEl0.textContent = "No liquid — no reading";
+    const markerEl0 = $("#ph-scale-marker");
+    if (markerEl0) markerEl0.style.left = "50%";
     updatePhPanelMirror({
       dipped: false, ph: null, zone: phZoneInfo(null),
       valueText: "--.-", zoneText: "DIP PROBE IN LIQUID",
@@ -11687,6 +11711,19 @@ function updatePhHud() {
     }
   }
   const color = new THREE.Color(zone.colorHex);
+  // v2.15.8 real-meter points: ATC temperature (vessel liquid temp),
+  // electrode mV from the Nernst relation at 25 °C, STABLE when settled.
+  const tempEl = $("#ph-temp-label");
+  if (tempEl) {
+    const tempC = target?.liquid ? (target.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC) : null;
+    tempEl.textContent = tempC == null ? "--.- °C · ATC" : `${tempC.toFixed(1)} °C · ATC`;
+  }
+  const mvEl = $("#ph-mv-label");
+  if (mvEl) {
+    // mV = (7 − pH) × 59.16 mV/pH at 25 °C (0 mV at pH 7, approx).
+    mvEl.textContent = ph == null ? "--- mV" : `${((7 - ph) * 59.16) >= 0 ? "+" : ""}${Math.round((7 - ph) * 59.16)} mV`;
+  }
+  $("#ph-stable")?.classList.toggle("is-on", ph != null);
   if (phMeterSensorMesh?.material) {
     phMeterSensorMesh.material.color.copy(color);
     phMeterSensorMesh.material.emissive?.copy(color).multiplyScalar(0.28);
@@ -11745,6 +11782,23 @@ function placePhProbeOnBench(point, { announce = true } = {}) {
   if (announce) showToast("pH Meter placed on lab bench (Left-click it to pick up)");
 }
 
+// v2.15.8 — reliable auto-dip target. Bug was: only selected/last vessel
+// counted, so after Escape (selection cleared), selecting an empty
+// vessel, or picking the probe up, no dip happened and the display
+// "sometimes came, sometimes not". Now: selected → last → ANY vessel
+// with liquid → any vessel (empty shows the honest no-reading state).
+function findAutoPhTarget() {
+  const byId = id => (id ? activeApparatusMap.get(id) : null);
+  const usable = it => it && !it.deleted && it.liquid;
+  const withLiquid = it => usable(it) && it.liquid.volumeMl > 0;
+  const preferred = [byId(selectedApparatusId), byId(lastSelectedApparatusId)];
+  return preferred.find(withLiquid)
+    || getAllActiveApparatus().find(withLiquid)
+    || preferred.find(usable)
+    || getAllActiveApparatus().find(usable)
+    || null;
+}
+
 function togglePhMeterTool(forceState) {
   const nextActive = typeof forceState === "boolean" ? forceState : !isPhMeterToolActive;
   if (nextActive && isPhMeterToolActive && phMeterMountedContainerId) {
@@ -11762,9 +11816,7 @@ function togglePhMeterTool(forceState) {
     isPhMeterHeld = true;
     phMeterMountedContainerId = null;
     if (phMeter3DGroup) phMeter3DGroup.visible = true;
-    const selected = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
-    const last = lastSelectedApparatusId ? activeApparatusMap.get(lastSelectedApparatusId) : null;
-    const autoTarget = [selected, last].find(it => it && !it.deleted && it.liquid && it.liquid.volumeMl > 0);
+    const autoTarget = findAutoPhTarget();
     if (autoTarget) {
       mountPhProbe(autoTarget, { announce: false });
     } else {
@@ -14661,6 +14713,13 @@ function onPointerUp(evt) {
       } else {
         placePhProbeOnBench(phMeter3DGroup?.position, { announce: !isCancelOrBlur });
       }
+    } else if (!isCancelOrBlur) {
+      // v2.15.8 — plain click pickup: display must come automatically.
+      // Dip into the best vessel right away (dragging still parks/mounts
+      // by drop point above).
+      const autoTarget = findAutoPhTarget();
+      if (autoTarget) mountPhProbe(autoTarget, { announce: false });
+      else updatePhHud();
     }
     activeDragSession = null;
     syncOrbitInteractionLock();
@@ -15675,7 +15734,9 @@ function bindEventListeners() {
     } else if (activeApparatusType === "thermometer") {
       toggleThermometerTool(!isThermometerToolActive);
     } else if (activeApparatusType === "phmeter") {
-      togglePhMeterTool(!isPhMeterToolActive);
+      // v2.15.8 — active but not dipped: button dips (display comes),
+      // it does not switch the meter off under the user's hand.
+      togglePhMeterTool(!(isPhMeterToolActive && phMeterMountedContainerId));
     } else if (activeApparatusType === "labspec") {
       showActiveApparatusSpecs();
     }
