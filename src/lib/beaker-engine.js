@@ -851,7 +851,8 @@ function toastRotationTurn(item, stepRad) {
   // Name the vessel properly ("250 mL Gas Chamber (N₂)"), not just its
   // capacity — with three 250 mL vessels on the bench, "250 mL rotated"
   // never said which one turned (v2.6.3).
-  showToast(`${getApparatusDisplayName(item)} rotated ${Math.round(THREE.MathUtils.radToDeg(stepRad))}°`);
+  const deg = Math.round(THREE.MathUtils.radToDeg(stepRad));
+  showToast(`${getApparatusDisplayName(item)} rotated ${deg > 0 ? "+" : ""}${deg}°`);
 }
 
 function formatVolume(val, includeDropDetail = true) {
@@ -8316,22 +8317,21 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
     group.add(spoutMesh);
   }
 
-  // 5. Graduations printed surface — front strip + opposite strip
-  // (v2.15.6: marks were invisible whenever the printed side faced away).
-  const labelMesh = new THREE.Mesh(assets.labelGeometry, assets.labelMaterial);
-  labelMesh.renderOrder = 5;
-  labelMesh.userData.beakerId = id;
-  group.add(labelMesh);
-  // FrontSide clone: the far strip must not show reversed numbers through
-  // the glass — it reads correctly only from its own side.
+  // 5. Graduations printed surface — four outward strips at 90° steps
+  // (v2.15.6 added one opposite strip; live test v2.15.7: orbiting behind
+  // a vessel whose strips sat edge-on left only the far strip's reversed
+  // numbers showing through the glass. Four FrontSide strips guarantee a
+  // correctly-reading scale within 45° of any camera azimuth, and the far
+  // strips' back faces are culled so no reversed glyphs dominate.)
   const labelMatFront = assets.labelMaterial.clone();
   labelMatFront.side = THREE.FrontSide;
-  labelMesh.material = labelMatFront;
-  const labelMeshBack = new THREE.Mesh(assets.labelGeometry, labelMatFront);
-  labelMeshBack.rotation.y = Math.PI;
-  labelMeshBack.renderOrder = 5;
-  labelMeshBack.userData.beakerId = id;
-  group.add(labelMeshBack);
+  for (let k = 0; k < 4; k++) {
+    const strip = new THREE.Mesh(assets.labelGeometry, labelMatFront);
+    strip.rotation.y = k * Math.PI / 2;
+    strip.renderOrder = 5;
+    strip.userData.beakerId = id;
+    group.add(strip);
+  }
 
   // 6. Highlight / Warning Ground Ring
   const indMaterial = new THREE.MeshBasicMaterial({
@@ -16017,7 +16017,7 @@ function bindEventListeners() {
           rotateTurnQueue += step;
           const item = activeApparatusMap.get(targetId);
           if (item) toastRotationTurn(item, step);
-          else showToast(`${targetId === "phmeter" ? "pH Meter" : targetId === "dropper" ? "Dropper" : "Thermometer"} rotated ${Math.round(step * 180 / Math.PI)}°`);
+          else showToast(`${targetId === "phmeter" ? "pH Meter" : targetId === "dropper" ? "Dropper" : "Thermometer"} rotated ${step > 0 ? "+" : ""}${Math.round(step * 180 / Math.PI)}°`);
         }
       }
       return;
