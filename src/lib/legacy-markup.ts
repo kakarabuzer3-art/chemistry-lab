@@ -76,6 +76,8 @@ export const legacyMarkup = `<main class="app-shell">
         </div>
         <div class="ph-scale-ticks" aria-hidden="true"><span>0 ACID</span><span>3</span><span>7 NEUTRAL</span><span>11</span><span>14 BASE</span></div>
         <div class="ph-hud-note" id="ph-liquid-label">Click a vessel to dip the probe</div>
+        <!-- v2.15.6 smart detail: elements, bonds, compound data (filled by engine) -->
+        <div class="ph-smart-card" id="ph-smart-card" hidden></div>
       </div>
 
       <!-- Drag Ghost for Pointer (Shows structure in control room, transitions to 3D on stage) -->
@@ -187,7 +189,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.15.5 · 2026-12-14</span>
+              <span class="version-text">v2.15.6 · 2026-12-14</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>

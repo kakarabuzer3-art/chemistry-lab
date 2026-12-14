@@ -205,13 +205,27 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
 
 /** Glass shard meshes on the bench — live 10 s after a shatter, then fade out (v2.11). */
 const activeShards = [];
-const MAX_DEVICE_PIXEL_RATIO = 1.5; // Razor-sharp HD edges + locked 60 FPS GPU fill-rate
+const MAX_DEVICE_PIXEL_RATIO = 2; // v2.15.6 HD/ultra-sharp zoom (Abuzer: displays blurred on zoom)
 let lastLiveTexUploadMs = 0;
 
 function markShadowMapDirty() {
   if (renderer?.shadowMap) {
     renderer.shadowMap.needsUpdate = true;
   }
+}
+
+// v2.15.6 — HD display textures (Abuzer: zoomed displays showed blurry
+// lines). Every text/display canvas gets mipmaps + trilinear minification
+// + max anisotropy so it stays sharp at close zoom AND glancing angles.
+function hdDisplayTexture(tex) {
+  if (!tex) return tex;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  const maxAniso = renderer?.capabilities?.getMaxAnisotropy?.() || 16;
+  tex.anisotropy = Math.min(16, maxAniso);
+  return tex;
 }
 
 // Color Palette
@@ -807,6 +821,31 @@ let lastRotShadowMs = 0; // throttles shadow-map refreshes while rotating
 // tests. Every queued turn now announces itself — the step is exactly what
 // was queued, so the toast stays honest even while R is held and the vessel
 // keeps turning past it.
+// v2.15.6 — R rotates ALL equipment. A vessel mounted on a stirrer,
+// burner or balance turns with its base (orbit + own spin), exactly like
+// turning the real instrument on the bench.
+function rotateApparatusBy(item, stepRad) {
+  if (!item?.group || !stepRad) return;
+  item.group.rotation.y += stepRad;
+  if (item.type === "stirrer" || item.type === "burner" || item.type === "scale") {
+    for (const other of activeApparatusMap.values()) {
+      if (!other || other.deleted || other === item) continue;
+      const mountedHere = other.mountedOnStirrerId === item.id
+        || other.mountedOnBurnerId === item.id
+        || other.mountedOnScaleId === item.id;
+      if (!mountedHere || !other.group) continue;
+      const cx = item.group.position.x, cz = item.group.position.z;
+      const dx = other.group.position.x - cx;
+      const dz = other.group.position.z - cz;
+      const cos = Math.cos(stepRad), sin = Math.sin(stepRad);
+      other.group.position.x = cx + dx * cos + dz * sin;
+      other.group.position.z = cz - dx * sin + dz * cos;
+      if (other.position) { other.position.x = other.group.position.x; other.position.z = other.group.position.z; }
+      other.group.rotation.y += stepRad;
+    }
+  }
+}
+
 function toastRotationTurn(item, stepRad) {
   if (!item || !item.group) return;
   // Name the vessel properly ("250 mL Gas Chamber (N₂)"), not just its
@@ -1031,7 +1070,7 @@ function createBeakerGraduationTexture(preset, renderer) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.shadowColor = "rgba(3, 11, 10, 0.98)";
-  ctx.shadowBlur = 14;
+  ctx.shadowBlur = 3; // v2.15.6 — was 14 (blurred printed lines)
   ctx.shadowOffsetX = 2;
   ctx.shadowOffsetY = 2;
 
@@ -1046,12 +1085,36 @@ function createBeakerGraduationTexture(preset, renderer) {
     const lineEnd = isMajor ? 876 : 720;
     const lineStart = 444;
 
+    // v2.15.6 — marks clearly visible: dark outline underlay + bright core
+    // (white/blue alone washed out on light liquid), plus a truthful minor
+    // tick halfway to the next mark (5% steps between the 10% marks).
+    ctx.beginPath();
+    ctx.moveTo(lineStart, yPos);
+    ctx.lineTo(lineEnd, yPos);
+    ctx.strokeStyle = "rgba(2, 8, 16, 0.95)";
+    ctx.lineWidth = isMajor ? 30 : 20;
+    ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(lineStart, yPos);
     ctx.lineTo(lineEnd, yPos);
     ctx.strokeStyle = isMajor ? "#38BDF8" : "#FFFFFF";
-    ctx.lineWidth = isMajor ? 20 : 12;
+    ctx.lineWidth = isMajor ? 18 : 11;
     ctx.stroke();
+    if (e < 10) {
+      const yMinor = yPos - 76;
+      ctx.beginPath();
+      ctx.moveTo(lineStart + 90, yMinor);
+      ctx.lineTo(lineStart + 300, yMinor);
+      ctx.strokeStyle = "rgba(2, 8, 16, 0.95)";
+      ctx.lineWidth = 16;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(lineStart + 90, yMinor);
+      ctx.lineTo(lineStart + 300, yMinor);
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 8;
+      ctx.stroke();
+    }
 
     if (isMajor) {
       const rawVal = (cap * e) / 10;
@@ -1128,7 +1191,7 @@ function createFlaskGraduationTexture(preset, renderer) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.shadowColor = "rgba(3, 11, 10, 0.98)";
-  ctx.shadowBlur = 14;
+  ctx.shadowBlur = 3; // v2.15.6 — was 14 (blurred printed lines)
   ctx.shadowOffsetX = 2;
   ctx.shadowOffsetY = 2;
 
@@ -1143,12 +1206,36 @@ function createFlaskGraduationTexture(preset, renderer) {
     const lineEnd = isMajor ? 876 : 720;
     const lineStart = 444;
 
+    // v2.15.6 — marks clearly visible: dark outline underlay + bright core
+    // (white/blue alone washed out on light liquid), plus a truthful minor
+    // tick halfway to the next mark (5% steps between the 10% marks).
+    ctx.beginPath();
+    ctx.moveTo(lineStart, yPos);
+    ctx.lineTo(lineEnd, yPos);
+    ctx.strokeStyle = "rgba(2, 8, 16, 0.95)";
+    ctx.lineWidth = isMajor ? 30 : 20;
+    ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(lineStart, yPos);
     ctx.lineTo(lineEnd, yPos);
     ctx.strokeStyle = isMajor ? "#38BDF8" : "#FFFFFF";
-    ctx.lineWidth = isMajor ? 20 : 12;
+    ctx.lineWidth = isMajor ? 18 : 11;
     ctx.stroke();
+    if (e < 10) {
+      const yMinor = yPos - 76;
+      ctx.beginPath();
+      ctx.moveTo(lineStart + 90, yMinor);
+      ctx.lineTo(lineStart + 300, yMinor);
+      ctx.strokeStyle = "rgba(2, 8, 16, 0.95)";
+      ctx.lineWidth = 16;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(lineStart + 90, yMinor);
+      ctx.lineTo(lineStart + 300, yMinor);
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 8;
+      ctx.stroke();
+    }
 
     if (isMajor) {
       const rawVal = (cap * e) / 10;
@@ -1811,7 +1898,7 @@ function createTestTubeGraduationTexture(preset, renderer) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.shadowColor = "rgba(3, 11, 10, 0.98)";
-  ctx.shadowBlur = 14;
+  ctx.shadowBlur = 3; // v2.15.6 — was 14 (blurred printed lines)
   ctx.shadowOffsetX = 2;
   ctx.shadowOffsetY = 2;
 
@@ -1827,9 +1914,30 @@ function createTestTubeGraduationTexture(preset, renderer) {
     ctx.beginPath();
     ctx.moveTo(lineStart, yPos);
     ctx.lineTo(lineEnd, yPos);
-    ctx.strokeStyle = isMajor ? "#38BDF8" : "#FFFFFF";
-    ctx.lineWidth = isMajor ? 28 : 15;
+    ctx.strokeStyle = "rgba(2, 8, 16, 0.95)";
+    ctx.lineWidth = isMajor ? 38 : 24;
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(lineStart, yPos);
+    ctx.lineTo(lineEnd, yPos);
+    ctx.strokeStyle = isMajor ? "#38BDF8" : "#FFFFFF";
+    ctx.lineWidth = isMajor ? 24 : 13;
+    ctx.stroke();
+    if (e < 10) {
+      const yMinor = yPos - 76;
+      ctx.beginPath();
+      ctx.moveTo(lineStart + 90, yMinor);
+      ctx.lineTo(lineStart + 320, yMinor);
+      ctx.strokeStyle = "rgba(2, 8, 16, 0.95)";
+      ctx.lineWidth = 18;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(lineStart + 90, yMinor);
+      ctx.lineTo(lineStart + 320, yMinor);
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 9;
+      ctx.stroke();
+    }
 
     if (isMajor) {
       const rawVal = (cap * e) / 10;
@@ -1981,7 +2089,7 @@ function createRoundFlaskGraduationTexture(preset, renderer) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.shadowColor = "rgba(3, 11, 10, 0.98)";
-  ctx.shadowBlur = 14;
+  ctx.shadowBlur = 3; // v2.15.6 — was 14 (blurred printed lines)
   ctx.shadowOffsetX = 2;
   ctx.shadowOffsetY = 2;
 
@@ -1999,9 +2107,30 @@ function createRoundFlaskGraduationTexture(preset, renderer) {
     ctx.beginPath();
     ctx.moveTo(lineStart, yPos);
     ctx.lineTo(lineEnd, yPos);
-    ctx.strokeStyle = isMajor ? "#C084FC" : "#FFFFFF";
-    ctx.lineWidth = isMajor ? 20 : 12;
+    ctx.strokeStyle = "rgba(2, 8, 16, 0.95)";
+    ctx.lineWidth = isMajor ? 30 : 20;
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(lineStart, yPos);
+    ctx.lineTo(lineEnd, yPos);
+    ctx.strokeStyle = isMajor ? "#C084FC" : "#FFFFFF";
+    ctx.lineWidth = isMajor ? 18 : 11;
+    ctx.stroke();
+    if (e < 10) {
+      const yMinor = yPos - 75;
+      ctx.beginPath();
+      ctx.moveTo(lineStart + 90, yMinor);
+      ctx.lineTo(lineStart + 300, yMinor);
+      ctx.strokeStyle = "rgba(2, 8, 16, 0.95)";
+      ctx.lineWidth = 16;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(lineStart + 90, yMinor);
+      ctx.lineTo(lineStart + 300, yMinor);
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 8;
+      ctx.stroke();
+    }
 
     if (isMajor) {
       const rawVal = (cap * e) / 10;
@@ -3696,8 +3825,8 @@ function createFlameShapeGeometry(height = 1, radius = 0.08) {
 function renderBurnerOledCanvas(canvas, ctx, burnerItem, spec, vessel, powerW) {
   if (!canvas || !ctx || !burnerItem?.burnerState) return;
   const b = burnerItem.burnerState;
-  // Crisp 512x640 OLED mapped cleanly onto 1024x1280 logical design (4x faster GPU upload)
-  ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+  // v2.15.6 — canvas is the full 1024x1280 design res (was half-scale 512x640)
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   const w = 1024;
   const h = 1280;
   const isInert = spec.isCombustible === false || (spec.flameTempC ?? 0) <= 0;
@@ -4175,15 +4304,10 @@ function create3DBurnerGroup(preset, id) {
   frontBezel.add(bezelTrimFrame);
 
   const oledCanvas = document.createElement("canvas");
-  oledCanvas.width = 512;
-  oledCanvas.height = 640;
+  oledCanvas.width = 1024; // v2.15.6 HD full design res (was 512x640 half-scale)
+  oledCanvas.height = 1280;
   const oledCtx = oledCanvas.getContext("2d");
-  const oledTex = new THREE.CanvasTexture(oledCanvas);
-  oledTex.colorSpace = THREE.SRGBColorSpace;
-  oledTex.generateMipmaps = false;
-  oledTex.minFilter = THREE.LinearFilter;
-  oledTex.magFilter = THREE.LinearFilter;
-  oledTex.anisotropy = 1;
+  const oledTex = hdDisplayTexture(new THREE.CanvasTexture(oledCanvas));
 
   const screenW = 0.92;
   const screenH = 1.15;
@@ -5417,7 +5541,7 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
   if (!canvas || !ctx || !item) return;
   const w = 512;
   const h = 212; // v2.11 — was 184; +28 px for the "Breaks at X °C" third line
-  ctx.setTransform(0.75, 0, 0, 0.75, 0, 0);
+  ctx.setTransform(2, 0, 0, 2, 0, 0); // v2.15.6 HD badge (design 512x212)
   ctx.clearRect(0, 0, w, h);
 
   const unit = getActiveLabTempUnit();
@@ -5610,18 +5734,10 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   mount.rotation.x = -0.04;
 
   const canvas = document.createElement("canvas");
-  canvas.width = 384;
-  canvas.height = 159; // v2.11 — 212 design height × 0.75 transform (was 138)
+  canvas.width = 1024; // v2.15.6 HD — 512x212 design at 2x (was 384x159 at 0.75x)
+  canvas.height = 424;
   const ctx = canvas.getContext("2d");
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  // v2.13.2 — anisotropy 8 (was 1): the badge plane is bent, so at glancing
-  // angles anisotropy 1 smeared the few-pixel sub-line glyphs. three.js
-  // clamps to the GPU max automatically.
-  tex.anisotropy = 8;
+  const tex = hdDisplayTexture(new THREE.CanvasTexture(canvas));
 
   const face = new THREE.Mesh(
     geo,
@@ -7063,8 +7179,9 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
 
 function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
   if (!canvas || !ctx || !tel) return;
-  const w = canvas.width; // 1024
-  const h = canvas.height; // 256
+  const w = 1024; // design width (canvas is 2048x512 HD, v2.15.6)
+  const h = 256;
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
   // Backlit analytical LCD — brighter than before so it reads at normal zoom.
@@ -7187,12 +7304,7 @@ function createScaleButtonLabelTexture(ctrl) {
   x.fillStyle = "rgba(255,255,255,0.95)";
   x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.fillText(cfg.sub, 256, 124);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  return tex;
+  return hdDisplayTexture(new THREE.CanvasTexture(c));
 }
 
 function create3DScaleGroup(preset, id) {
@@ -7374,17 +7486,10 @@ function create3DScaleGroup(preset, id) {
   consoleGroup.add(consoleHousing);
 
   const lcdCanvas = document.createElement("canvas");
-  lcdCanvas.width = 1024;
-  lcdCanvas.height = 256;
+  lcdCanvas.width = 2048; // v2.15.6 HD (design stays 1024x256 via transform)
+  lcdCanvas.height = 512;
   const lcdCtx = lcdCanvas.getContext("2d");
-  const lcdTex = new THREE.CanvasTexture(lcdCanvas);
-  lcdTex.colorSpace = THREE.SRGBColorSpace;
-  lcdTex.generateMipmaps = false;
-  lcdTex.minFilter = THREE.LinearFilter;
-  lcdTex.magFilter = THREE.LinearFilter;
-  // Anisotropic filtering keeps the small footer lines crisp when the LCD is
-  // viewed at the usual glancing angle (they read blurry at anisotropy 1).
-  lcdTex.anisotropy = 4;
+  const lcdTex = hdDisplayTexture(new THREE.CanvasTexture(lcdCanvas));
 
   const lcdMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(bodyW * 0.86, 0.46 * capScale),
@@ -7712,21 +7817,19 @@ function syncScaleControlRoomUI(force = false) {
 // the cylinder body (open cylinder segment, not a flat floating plane).
 function createGasLabelTexture(symbol) {
   const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 128;
+  canvas.width = 512; // v2.15.6 HD (draw uses canvas.width/height + font below)
+  canvas.height = 256;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "rgba(248,250,252,0.96)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "#0f172a";
-  ctx.font = "bold 62px system-ui, sans-serif";
+  ctx.font = "bold 124px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(symbol, canvas.width / 2, canvas.height / 2 + 2);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  ctx.fillText(symbol, canvas.width / 2, canvas.height / 2 + 4);
+  return hdDisplayTexture(new THREE.CanvasTexture(canvas));
 }
 
 // ── v2.14.22 — Magnetic Stirrer 3D model, rebuilt to match the lab.
@@ -7753,10 +7856,11 @@ function stirrerKnobRotationZ(rpm) {
 // texture, so rings drawn here land centred on the plate.
 function createStirrerTopTexture(preset) {
   const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 512;
+  c.width = 1024; // v2.15.6 HD (design 512 via transform)
+  c.height = 1024;
   const x = c.getContext("2d");
   if (!x) return null;
+  x.setTransform(2, 0, 0, 2, 0, 0);
   // v2.15.4 — brushed-steel plate (burner family): mid metallic grey that
   // must never read white against the teal floor, dark printed rings.
   const steelGrad = x.createRadialGradient(256, 256, 40, 256, 256, 256);
@@ -7796,10 +7900,7 @@ function createStirrerTopTexture(preset) {
   x.rotate(Math.PI);
   x.fillText(`${preset.diameterMm} mm`, 0, 0);
   x.restore();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  return hdDisplayTexture(new THREE.CanvasTexture(c));
 }
 
 // Satin-steel console print (v2.15.4, burner family): brand + labels. Curved
@@ -7838,12 +7939,7 @@ function createStirrerConsoleTexture() {
   x.font = "bold 30px ui-sans-serif, system-ui, sans-serif";
   x.fillText("200", uOf(0.34) - 108, 192);
   x.fillText("1200", uOf(0.34) + 108, 192);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  return tex;
+  return hdDisplayTexture(new THREE.CanvasTexture(c));
 }
 
 // Power symbol printed on the button face (graphite on the brass button, toneMapped
@@ -7865,12 +7961,7 @@ function createStirrerPowerSymbolTexture() {
   x.moveTo(128, 34);
   x.lineTo(128, 96);
   x.stroke();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  return tex;
+  return hdDisplayTexture(new THREE.CanvasTexture(c));
 }
 
 function create3DStirrerGroup(preset, id) {
@@ -8225,11 +8316,22 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
     group.add(spoutMesh);
   }
 
-  // 5. Graduations printed surface
+  // 5. Graduations printed surface — front strip + opposite strip
+  // (v2.15.6: marks were invisible whenever the printed side faced away).
   const labelMesh = new THREE.Mesh(assets.labelGeometry, assets.labelMaterial);
   labelMesh.renderOrder = 5;
   labelMesh.userData.beakerId = id;
   group.add(labelMesh);
+  // FrontSide clone: the far strip must not show reversed numbers through
+  // the glass — it reads correctly only from its own side.
+  const labelMatFront = assets.labelMaterial.clone();
+  labelMatFront.side = THREE.FrontSide;
+  labelMesh.material = labelMatFront;
+  const labelMeshBack = new THREE.Mesh(assets.labelGeometry, labelMatFront);
+  labelMeshBack.rotation.y = Math.PI;
+  labelMeshBack.renderOrder = 5;
+  labelMeshBack.userData.beakerId = id;
+  group.add(labelMeshBack);
 
   // 6. Highlight / Warning Ground Ring
   const indMaterial = new THREE.MeshBasicMaterial({
@@ -8678,11 +8780,12 @@ function getMountedSyringeY(item) {
 // Mol graduation strip on the barrel front (ticks + "mol" labels).
 function createSyringeGraduationTexture() {
   const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 512;
+  canvas.width = 256; // v2.15.6 HD (design 128x512 via transform)
+  canvas.height = 1024;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.clearRect(0, 0, 128, 512);
   ctx.strokeStyle = "rgba(15,23,42,0.9)";
   ctx.fillStyle = "rgba(15,23,42,0.9)";
   ctx.lineWidth = 4;
@@ -8697,7 +8800,7 @@ function createSyringeGraduationTexture() {
     { frac: 0.90, label: "0.001" }
   ];
   for (const m of marks) {
-    const y = m.frac * canvas.height;
+    const y = m.frac * 512; // design height (canvas is 2x HD)
     ctx.beginPath();
     ctx.moveTo(8, y);
     ctx.lineTo(52, y);
@@ -8706,9 +8809,7 @@ function createSyringeGraduationTexture() {
   }
   ctx.font = "bold 26px system-ui, sans-serif";
   ctx.fillText("mol", 8, 24);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return hdDisplayTexture(new THREE.CanvasTexture(canvas));
 }
 
 // --- 3D GAS-TIGHT SYRINGE MODEL (v2.14.6: sealed barrel + plunger + Luer tip) ---
@@ -10954,10 +11055,11 @@ function initPhMeter3DModel() {
 
   // Printed label band around the stem.
   const labelCanvas = document.createElement("canvas");
-  labelCanvas.width = 512;
-  labelCanvas.height = 96;
+  labelCanvas.width = 1024; // v2.15.6 HD (design 512x96 via transform)
+  labelCanvas.height = 192;
   const lx = labelCanvas.getContext("2d");
   if (lx) {
+    lx.setTransform(2, 0, 0, 2, 0, 0);
     lx.fillStyle = "#232a34";
     lx.fillRect(0, 0, 512, 96);
     lx.fillStyle = "#e8cf9a";
@@ -10965,9 +11067,7 @@ function initPhMeter3DModel() {
     lx.textAlign = "center";
     lx.textBaseline = "middle";
     lx.fillText("pH ELECTRODE · 0–14", 256, 50);
-    const labelTex = new THREE.CanvasTexture(labelCanvas);
-    labelTex.colorSpace = THREE.SRGBColorSpace;
-    labelTex.anisotropy = 4;
+    const labelTex = hdDisplayTexture(new THREE.CanvasTexture(labelCanvas));
     const label = new THREE.Mesh(
       new THREE.CylinderGeometry(0.054, 0.054, 0.16, 32, 1, true),
       new THREE.MeshStandardMaterial({ map: labelTex, roughness: 0.4, metalness: 0.1 })
@@ -11004,13 +11104,9 @@ function initPhMeter3DModel() {
   phMeter3DGroup.add(bezel);
 
   phScreenCanvas = document.createElement("canvas");
-  phScreenCanvas.width = 256;
-  phScreenCanvas.height = 176;
-  phScreenTexture = new THREE.CanvasTexture(phScreenCanvas);
-  phScreenTexture.colorSpace = THREE.SRGBColorSpace;
-  phScreenTexture.generateMipmaps = false;
-  phScreenTexture.minFilter = THREE.LinearFilter;
-  phScreenTexture.magFilter = THREE.LinearFilter;
+  phScreenCanvas.width = 1024; // v2.15.6 HD (was 256x176 — blurry on zoom)
+  phScreenCanvas.height = 704;
+  phScreenTexture = hdDisplayTexture(new THREE.CanvasTexture(phScreenCanvas));
   phScreenLastText = "";
   const screenMat = new THREE.MeshBasicMaterial({ map: phScreenTexture, toneMapped: false });
   phMeterScreenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.206), screenMat);
@@ -11069,6 +11165,7 @@ function drawPhScreen(ph, colorHex) {
   phScreenLastText = key;
   const x = phScreenCanvas.getContext("2d");
   if (!x) return;
+  x.setTransform(4, 0, 0, 4, 0, 0); // v2.15.6 — design coords stay 256x176, canvas is 1024x704
   const grad = x.createLinearGradient(0, 0, 0, 176);
   grad.addColorStop(0, "#232a34");
   grad.addColorStop(1, "#141a21");
@@ -11380,6 +11477,14 @@ function initPhExplorer() {
   }
   // Probe hook for verification (read-only).
   window.__labPhExplorer = { count: PH_ELEMENTS.length, render: renderPhExplorer, cardsFor: (z) => phExplorerCards(PH_ELEMENTS.find(e => e.z === z)) };
+  // v2.15.6 probe hook (read-only): live Y-rotation of every equipment/tool.
+  window.__labRotations = () => ({
+    selected: selectedApparatusId,
+    apparatus: Object.fromEntries([...activeApparatusMap.entries()].map(([id, it]) => [id, it.group?.rotation.y ?? null])),
+    phmeter: phMeter3DGroup?.rotation.y ?? null,
+    dropper: pipette3DGroup?.rotation.y ?? null,
+    thermometer: thermometer3DGroup?.rotation.y ?? null,
+  });
 }
 
 // v2.15.5 — pH section inside the control display. Visible while the
@@ -11412,6 +11517,109 @@ function updatePhPanelMirror({ dipped, ph, zone, valueText, zoneText, targetText
   if (markerEl) markerEl.style.left = `${ph == null ? 50 : (ph / 14) * 100}%`;
 }
 
+// ── v2.15.6 — Smart left display (Abuzer: detail of every element, bonds
+// and compounds, not only pH). Curated accurate data for the lab liquids.
+// Melt/boil points are for the pure substance unless labelled otherwise.
+const COMPOUND_INFO = {
+  water: { name: "Water", formula: "H₂O",
+    elements: [["H", "Hydrogen", 2], ["O", "Oxygen", 1]],
+    bond: "Polar covalent",
+    why: "Oxygen pulls the shared electrons, so each molecule has a + side and a − side.",
+    molarMass: "18.02 g/mol", state: "Liquid", melt: "0 °C", boil: "100 °C" },
+  hcl: { name: "Hydrochloric acid", formula: "HCl",
+    elements: [["H", "Hydrogen", 1], ["Cl", "Chlorine", 1]],
+    bond: "Polar covalent → ions in water",
+    why: "In water HCl splits into H⁺ and Cl⁻ — that is why it is a strong acid.",
+    molarMass: "36.46 g/mol", state: "Gas dissolved in water", melt: "−114 °C (pure HCl)", boil: "−85 °C (pure HCl gas)" },
+  naoh: { name: "Sodium hydroxide", formula: "NaOH",
+    elements: [["Na", "Sodium", 1], ["O", "Oxygen", 1], ["H", "Hydrogen", 1]],
+    bond: "Ionic",
+    why: "Na⁺ and OH⁻ ions separate in water, giving OH⁻ — a strong base.",
+    molarMass: "40.00 g/mol", state: "Solid, dissolved in water here", melt: "318 °C", boil: "1,388 °C" },
+  agno3: { name: "Silver nitrate", formula: "AgNO₃",
+    elements: [["Ag", "Silver", 1], ["N", "Nitrogen", 1], ["O", "Oxygen", 3]],
+    bond: "Ionic",
+    why: "Ag⁺ and NO₃⁻ ions; inside nitrate the N–O bonds are covalent.",
+    molarMass: "169.87 g/mol", state: "Solid, dissolved in water here", melt: "212 °C", boil: "Decomposes ~440 °C — no true boiling" },
+  nacl: { name: "Sodium chloride", formula: "NaCl",
+    elements: [["Na", "Sodium", 1], ["Cl", "Chlorine", 1]],
+    bond: "Ionic",
+    why: "Na⁺ and Cl⁻ ions separate in water. Neither changes pH, so it stays neutral.",
+    molarMass: "58.44 g/mol", state: "Solid, dissolved in water here", melt: "801 °C", boil: "1,465 °C" },
+  cuso4: { name: "Copper(II) sulfate", formula: "CuSO₄",
+    elements: [["Cu", "Copper", 1], ["S", "Sulfur", 1], ["O", "Oxygen", 4]],
+    bond: "Ionic",
+    why: "Cu²⁺ and SO₄²⁻ ions; inside sulfate the S–O bonds are covalent. The blue colour is Cu²⁺ in water.",
+    molarMass: "159.61 g/mol (anhydrous)", state: "Solid, dissolved in water here", melt: "Decomposes ~650 °C", boil: "No true boiling — decomposes first" },
+};
+let phSmartLastSig = "";
+function renderPhSmartCard(target) {
+  const card = $("#ph-smart-card");
+  if (!card) return;
+  if (!target?.liquid || target.liquid.volumeMl <= 0) {
+    if (phSmartLastSig !== "empty") { phSmartLastSig = "empty"; card.hidden = true; card.innerHTML = ""; }
+    return;
+  }
+  const comp = totalLiquidComposition(target);
+  const present = CHEM_SPECIES.filter(key => comp[key] > 1e-12);
+  const totalMoles = present.reduce((sum, key) => sum + comp[key], 0);
+  const molarity = totalMoles / (target.liquid.volumeMl / 1000);
+  const sig = present.map(key => `${key}:${totalMoles > 0 ? Math.round(comp[key] / totalMoles * 100) : 0}`).join("|")
+    + `@${molarity.toFixed(4)}`;
+  if (sig === phSmartLastSig) return; // HUD syncs per frame — rebuild only on change
+  phSmartLastSig = sig;
+  card.hidden = false;
+  const elemChips = info => info.elements
+    .map(([sym, name, count]) => `<span class="ph-elem-chip"><b>${sym}</b> ${name} ×${count}</span>`).join("");
+  if (present.length === 0) {
+    const info = COMPOUND_INFO.water;
+    card.innerHTML = `
+      <div class="ph-smart-title">SMART DETAIL · ${info.name} <span>${info.formula}</span></div>
+      <div class="ph-elem-row">${elemChips(info)}</div>
+      <div class="ph-smart-line"><b>Bond:</b> ${info.bond} — ${info.why}</div>
+      <div class="ph-smart-grid">
+        <span>Molar mass<b>${info.molarMass}</b></span>
+        <span>State<b>${info.state}</b></span>
+        <span>Melts<b>${info.melt}</b></span>
+        <span>Boils<b>${info.boil}</b></span>
+      </div>`;
+    return;
+  }
+  if (present.length === 1) {
+    const info = COMPOUND_INFO[present[0]];
+    card.innerHTML = `
+      <div class="ph-smart-title">SMART DETAIL · ${info.name} <span>${info.formula}</span></div>
+      <div class="ph-elem-row">${elemChips(info)}</div>
+      <div class="ph-smart-line"><b>Bond:</b> ${info.bond} — ${info.why}</div>
+      <div class="ph-smart-grid">
+        <span>Molar mass<b>${info.molarMass}</b></span>
+        <span>State<b>${info.state}</b></span>
+        <span>Melts<b>${info.melt}</b></span>
+        <span>Boils<b>${info.boil}</b></span>
+      </div>
+      <div class="ph-smart-line">In water (solvent H₂O) · concentration <b>${molarity.toFixed(3)} mol/L</b></div>`;
+    return;
+  }
+  // Mixture: every component with its share, elements present, bond kinds.
+  const rows = present
+    .sort((a, b) => comp[b] - comp[a])
+    .map(key => {
+      const info = COMPOUND_INFO[key];
+      const pct = totalMoles > 0 ? Math.round(comp[key] / totalMoles * 100) : 0;
+      return `<div class="ph-smart-line"><b>${info.formula}</b> ${info.name} — ${pct}% of solute · ${info.bond} bond · ${info.molarMass}</div>`;
+    }).join("");
+  const allElems = new Map();
+  for (const key of present) for (const [sym, name, count] of COMPOUND_INFO[key].elements) {
+    if (!allElems.has(sym)) allElems.set(sym, [sym, name, 0]);
+    allElems.get(sym)[2] += count;
+  }
+  card.innerHTML = `
+    <div class="ph-smart-title">SMART DETAIL · Mixture in water <span>${present.map(k => COMPOUND_INFO[k].formula).join(" + ")}</span></div>
+    <div class="ph-elem-row">${[...allElems.values()].map(([sym, name]) => `<span class="ph-elem-chip"><b>${sym}</b> ${name}</span>`).join("")}</div>
+    ${rows}
+    <div class="ph-smart-line">Total solute concentration <b>${molarity.toFixed(3)} mol/L</b> · solvent H₂O boils at 100 °C</div>`;
+}
+
 function updatePhHud() {
   const hud = $("#ph-hud");
   if (!hud) return;
@@ -11422,6 +11630,7 @@ function updatePhHud() {
   const dipped = isPhMeterToolActive && Boolean(phMeterMountedContainerId);
   hud.hidden = !dipped;
   if (!dipped) {
+    renderPhSmartCard(null);
     drawPhScreen(null, "#d8b978");
     updatePhPanelMirror({
       dipped: false, ph: null, zone: phZoneInfo(null),
@@ -11483,6 +11692,7 @@ function updatePhHud() {
     phMeterSensorMesh.material.emissive?.copy(color).multiplyScalar(0.28);
   }
   drawPhScreen(ph, zone.colorHex);
+  renderPhSmartCard(target); // v2.15.6 smart detail under the pH reading
   const card = $("#card-ph");
   card?.classList.toggle("is-active", isPhMeterToolActive);
   // Panel mirror reads back the exact HUD strings — one source of truth.
@@ -15776,7 +15986,7 @@ function bindEventListeners() {
     if (evt.key === "r" || evt.key === "R" || evt.code === "KeyR") {
       if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) return;
       evt.preventDefault();
-      if (!isRKeyDown && !selectedApparatusId && !isPipetteToolActive && !isThermometerToolActive) {
+      if (!isRKeyDown && !selectedApparatusId && !isPipetteToolActive && !isThermometerToolActive && !isPhMeterToolActive) {
         // Re-select the vessel you last touched (v2.6.2): clicking empty bench
         // space deselects, so plain R taps used to do nothing but toast.
         const reselectId = (lastRotatedTargetId && activeApparatusMap.has(lastRotatedTargetId))
@@ -15795,11 +16005,19 @@ function bindEventListeners() {
       // and a 3 s hold ≈ a full turn ends where it started — both made
       // rotation look dead in live tests. One tap = one visible 15° step.
       if (!evt.repeat) {
-        const targetId = selectedApparatusId || lastRotatedTargetId || lastSelectedApparatusId;
-        if (targetId && activeApparatusMap.has(targetId)) {
+        // v2.15.6 — tap step works for every equipment/tool, Shift+R reverses.
+        const step = (evt.shiftKey ? -1 : 1) * Math.PI / 12;
+        const toolId = isPhMeterToolActive ? "phmeter"
+          : (isPipetteToolActive ? "dropper" : (isThermometerToolActive ? "thermometer" : null));
+        const targetId = (selectedApparatusId && activeApparatusMap.has(selectedApparatusId))
+          ? selectedApparatusId
+          : (toolId || lastRotatedTargetId || lastSelectedApparatusId);
+        if (targetId && (activeApparatusMap.has(targetId) || targetId === "phmeter" || targetId === "dropper" || targetId === "thermometer")) {
           rotateTurnTargetId = targetId;
-          rotateTurnQueue += Math.PI / 12;
-          toastRotationTurn(activeApparatusMap.get(targetId), Math.PI / 12);
+          rotateTurnQueue += step;
+          const item = activeApparatusMap.get(targetId);
+          if (item) toastRotationTurn(item, step);
+          else showToast(`${targetId === "phmeter" ? "pH Meter" : targetId === "dropper" ? "Dropper" : "Thermometer"} rotated ${Math.round(step * 180 / Math.PI)}°`);
         }
       }
       return;
@@ -16311,10 +16529,10 @@ function initCameraAndControls(container) {
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.052; // Silky smooth classic inertia
-  controls.zoomSpeed = 0.85;      // Original controlled zoom speed
-  controls.rotateSpeed = 0.72;    // Original buttery turntable orbit
-  controls.panSpeed = 0.75;       // Smooth panning
+  controls.dampingFactor = 0.045; // v2.15.6 — longer silky glide, no jumpy stops
+  controls.zoomSpeed = 0.9;       // smooth controlled zoom
+  controls.rotateSpeed = 0.75;    // buttery turntable orbit
+  controls.panSpeed = 0.8;        // smooth panning
   controls.enablePan = true;
   controls.screenSpacePanning = false;
   controls.enableRotate = true;
@@ -16931,8 +17149,12 @@ function renderLoop() {
   orientVesselBadgesToCamera();
 
   // Instant-Stop Smooth Turntable Rotation (stops immediately when [R] or Rotate button is released!)
-  const isRotating = (isRKeyDown || isMouseRotatingId) && (selectedApparatusId || isMouseRotatingId || isPipetteToolActive || isThermometerToolActive);
-  const rotTargetId = selectedApparatusId || isMouseRotatingId || (isPipetteToolActive ? "dropper" : null) || (isThermometerToolActive ? "thermometer" : null);
+  const isRotating = (isRKeyDown || isMouseRotatingId) && (selectedApparatusId || isMouseRotatingId || isPipetteToolActive || isThermometerToolActive || isPhMeterToolActive);
+  const rotTargetId = (selectedApparatusId && activeApparatusMap.has(selectedApparatusId) ? selectedApparatusId : null)
+    || isMouseRotatingId
+    || (isPhMeterToolActive ? "phmeter" : null)
+    || (isPipetteToolActive ? "dropper" : null)
+    || (isThermometerToolActive ? "thermometer" : null);
   if (isRotating && rotTargetId) {
     lastRotatedTargetId = rotTargetId;
     const targetRotSpeed = (isShiftKeyDown ? -1 : 1) * 2.15;
@@ -16944,9 +17166,10 @@ function renderLoop() {
       if (pipette3DGroup) pipette3DGroup.rotation.y += rotStep;
     } else if (lastRotatedTargetId === "thermometer") {
       if (thermometer3DGroup) thermometer3DGroup.rotation.y += rotStep;
+    } else if (lastRotatedTargetId === "phmeter") {
+      if (phMeter3DGroup) phMeter3DGroup.rotation.y += rotStep;
     } else {
-      const item = activeApparatusMap.get(lastRotatedTargetId);
-      if (item && item.group) item.group.rotation.y += rotStep;
+      rotateApparatusBy(activeApparatusMap.get(lastRotatedTargetId), rotStep);
     }
     // Shadow maps are expensive: refresh at most every 90 ms while turning, not every frame.
     const nowRotMs = performance.now();
@@ -16962,8 +17185,13 @@ function renderLoop() {
   if (rotateTurnQueue !== 0 && rotateTurnTargetId) {
     const turnStep = Math.max(-2.15 * dt, Math.min(2.15 * dt, rotateTurnQueue));
     const turnItem = activeApparatusMap.get(rotateTurnTargetId);
-    if (turnItem && turnItem.group) {
-      turnItem.group.rotation.y += turnStep;
+    const turnGroup = turnItem?.group
+      || (rotateTurnTargetId === "phmeter" ? phMeter3DGroup
+        : rotateTurnTargetId === "dropper" ? pipette3DGroup
+        : rotateTurnTargetId === "thermometer" ? thermometer3DGroup : null);
+    if (turnGroup) {
+      if (turnItem) rotateApparatusBy(turnItem, turnStep);
+      else turnGroup.rotation.y += turnStep;
       rotateTurnQueue -= turnStep;
       if (Math.abs(rotateTurnQueue) < 0.0005) rotateTurnQueue = 0;
       const nowTurnMs = performance.now();
