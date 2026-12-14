@@ -4772,3 +4772,12 @@ body.is-resizing-panel * {
   white-space: normal; overflow-wrap: anywhere; min-width: 0;
 }
 .control-panel .burner-power-row { flex-wrap: wrap; row-gap: 6px; }
+
+/* v2.15.13 — version chip overlap: "MEASURING EQUIPMENT" title painted
+   over the chip's leading "v2". Title + chip exceed panel width, so the
+   header wraps: title row first, chip + arrow on their own right-aligned
+   row, fully visible on every page. */
+.control-panel .subpage-header { flex-wrap: wrap; row-gap: 4px; }
+.control-panel .subpage-header-left { flex: 1 1 auto; min-width: 0; }
+.control-panel .subpage-header-right { margin-left: auto; flex-shrink: 0; }
+.control-panel .version-text { white-space: nowrap; }
