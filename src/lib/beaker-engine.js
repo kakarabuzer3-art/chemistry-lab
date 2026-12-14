@@ -726,6 +726,7 @@ let currentMeasuredTempC = 21.5;       // Standard Laboratory Ambient (SATP 21.5
 let displayTempC = 21.5;               // Smooth physical liquid thermal expansion
 let thermometerUnitMode = "C";         // "C" (°C Centigrade), "F" (°F Fahrenheit), "K" (Kelvin)
 let currentSensorModule = "mod_b";     // "mod_a", "mod_b", "mod_c", "mod_d"
+let manualSensorModuleLock = false; // v2.15.11
 
 // --- pH METER STATE (v2.15, thermometer twin) ---
 let isPhMeterToolActive = false;
@@ -741,19 +742,20 @@ let phScreenTexture = null;
 let phScreenLastText = "";
 let phMeterTargetApparatus = null;
 let currentMeasuredPh = null;
+let phStableLastPh = null; let phStableSinceMs = 0; // v2.15.11
 
 const MODULE_SPECS = {
   mod_a: {
     id: "mod_a",
     tag: "MOD A: CRYO",
-    name: "Module A: Cryogenic Range (-273.15°C to 0°C)",
-    range: [-273.15, 0],
+    name: "Module A: Cryogenic Range (-200°C to 0°C)",
+    range: [-200, 0],
     sensor: "Rhodium-Iron Resistance Thermometer (RIRT) / Cryo Pt1000",
     sheath: "Stainless Steel 316L Vacuum-Jacketed Sheath",
     conditioning: "24-bit ADC ADS124S08 · 4-Wire Kelvin AC Bridge",
     metallurgy: "Austenitic Stainless Steel 316L (18% Cr, 12% Ni, 2.5% Mo)",
     pill: "Mod A: Cryo Pt1000 · SS 316L",
-    accuracy: "ITS-90 Traceable ±0.015 K",
+    accuracy: "ITS-90 Traceable ±0.05 K",
     colorHex: 0xcbd5e1,
     metalness: 0.85,
     roughness: 0.28,
@@ -768,7 +770,7 @@ const MODULE_SPECS = {
     conditioning: "ADS124S08 24-bit Delta-Sigma · Precision Current Excitation",
     metallurgy: "Inconel 600 (72% Ni, 16% Cr, 8% Fe) / Hastelloy C-276",
     pill: "Mod B: Pt1000 · Inconel 600",
-    accuracy: "ITS-90 Traceable ±0.03 °C",
+    accuracy: "Pt1000 Class 1/3B · ±0.5 °C at 500 °C",
     colorHex: 0x94a3b8,
     metalness: 0.75,
     roughness: 0.35,
@@ -791,14 +793,14 @@ const MODULE_SPECS = {
   mod_d: {
     id: "mod_d",
     tag: "MOD D: ULTRA",
-    name: "Module D: Ultra-High Refractory (1800°C to 3500°C+)",
-    range: [1800, 3650],
+    name: "Module D: Ultra-High Refractory (1800°C to 2315°C + pyrometer)",
+    range: [1800, 2315],
     sensor: "Tungsten-Rhenium (Type C W-5%Re/W-26%Re) & Optical Pyrometer",
     sheath: "Tungsten / Molybdenum Refractory Sheath & Quartz Window",
     conditioning: "Dual-Wavelength Optical Ratio Pyrometry & CJC Linearized Amp",
     metallurgy: "Pure Tungsten (W 3422°C MP) / Molybdenum (Mo 2623°C MP)",
     pill: "Mod D: W-Re / Spectropyrometer",
-    accuracy: "NIST Pyrometry Traceable ±1.5 °C",
+    accuracy: "W-Re ±1% · pyrometer ±10 °C",
     colorHex: 0x475569,
     metalness: 0.95,
     roughness: 0.22,
@@ -1081,7 +1083,7 @@ function createBeakerGraduationTexture(preset, renderer) {
 
   // 10 Graduation lines (10% to 100% capacity)
   for (let e = 1; e <= 10; e++) {
-    const yPos = 220 + ((10 - e) / 10) * 1540;
+    const yPos = 102.4 + (10 - e) * 184.32; // v2.15.11 mark e at liquid surface f=e/10
     const isMajor = e % 2 === 0 || e === 10;
     const lineEnd = isMajor ? 876 : 720;
     const lineStart = 444;
@@ -1102,7 +1104,7 @@ function createBeakerGraduationTexture(preset, renderer) {
     ctx.lineWidth = isMajor ? 18 : 11;
     ctx.stroke();
     if (e < 10) {
-      const yMinor = yPos - 76;
+      const yMinor = yPos - 92.16;
       ctx.beginPath();
       ctx.moveTo(lineStart + 90, yMinor);
       ctx.lineTo(lineStart + 300, yMinor);
@@ -1202,7 +1204,7 @@ function createFlaskGraduationTexture(preset, renderer) {
 
   // 10 Graduation lines for Conical Flask
   for (let e = 1; e <= 10; e++) {
-    const yPos = 240 + ((10 - e) / 10) * 1520;
+    const yPos = 102.4 + (10 - e) * 184.32; // v2.15.11 mark e at liquid surface f=e/10
     const isMajor = e % 2 === 0 || e === 10;
     const lineEnd = isMajor ? 876 : 720;
     const lineStart = 444;
@@ -1223,7 +1225,7 @@ function createFlaskGraduationTexture(preset, renderer) {
     ctx.lineWidth = isMajor ? 18 : 11;
     ctx.stroke();
     if (e < 10) {
-      const yMinor = yPos - 76;
+      const yMinor = yPos - 92.16;
       ctx.beginPath();
       ctx.moveTo(lineStart + 90, yMinor);
       ctx.lineTo(lineStart + 300, yMinor);
@@ -1590,7 +1592,7 @@ function createThermometerGraduationTexture(renderer = null) {
   return texture;
 }
 
-function createBeakerLabelStrip(radius, height, angleOffset = 0, arcRad = 1.0, yMinFrac = 0.14, yMaxFrac = 0.83) {
+function createBeakerLabelStrip(radius, height, angleOffset = 0, arcRad = 1.0, yMinFrac = 0.0232, yMaxFrac = 0.7988) { // v2.15.11 aligned: surface 0.062h..0.76h
   const yMin = height * yMinFrac;
   const yMax = height * yMaxFrac;
   const rOff = radius + Math.max(0.003, radius * 0.008);
@@ -1628,9 +1630,9 @@ function createBeakerLabelStrip(radius, height, angleOffset = 0, arcRad = 1.0, y
   return geo;
 }
 
-function createFlaskLabelStrip(rBase, rNeck, hBase, hNeck, angleOffset = 0) {
-  const yMin = hBase;
-  const yMax = hNeck;
+function createFlaskLabelStrip(rBase, rNeck, hBase, hNeck, angleOffset = 0, yMinArg = null, yMaxArg = null) {
+  const yMin = yMinArg ?? hBase;
+  const yMax = yMaxArg ?? hNeck;
   const positions = [];
   const uvs = [];
   const indices = [];
@@ -1850,7 +1852,7 @@ function buildFlaskModelAssets(preset, camera, renderer) {
 
   const camAngle = Math.atan2(camera.position.x, camera.position.z);
   const texture = createFlaskGraduationTexture(preset, renderer);
-  const labelGeo = createFlaskLabelStrip(rBase, rNeck * 1.14, h * 0.14, hCone, camAngle);
+  const labelGeo = createFlaskLabelStrip(rBase, rNeck * 1.14, h * 0.14, hCone, camAngle, h * 0.0171, h * 0.7149); // v2.15.11 aligned: surface 0.052h..0.68h
 
   const assets = {
     type: "flask",
@@ -1907,7 +1909,7 @@ function createTestTubeGraduationTexture(preset, renderer) {
   const fontSize = Math.round(cap >= 100 ? 132 : 148);
 
   for (let e = 1; e <= 10; e++) {
-    const yPos = 240 + ((10 - e) / 10) * 1520;
+    const yPos = 102.4 + (10 - e) * 184.32; // v2.15.11 mark e at liquid surface f=e/10
     const isMajor = e % 2 === 0 || e === 10;
     const lineEnd = isMajor ? 896 : 750;
     const lineStart = 434;
@@ -1925,7 +1927,7 @@ function createTestTubeGraduationTexture(preset, renderer) {
     ctx.lineWidth = isMajor ? 24 : 13;
     ctx.stroke();
     if (e < 10) {
-      const yMinor = yPos - 76;
+      const yMinor = yPos - 92.16;
       ctx.beginPath();
       ctx.moveTo(lineStart + 90, yMinor);
       ctx.lineTo(lineStart + 320, yMinor);
@@ -2017,8 +2019,10 @@ function buildTestTubeModelAssets(preset, camera, renderer) {
   const { glassMat, edgeMat } = createBorosilicateGlassMaterials(r);
   const camAngle = Math.atan2(camera.position.x, camera.position.z);
   const texture = createTestTubeGraduationTexture(preset, renderer);
-  const minTubeLabelFrac = Math.min(0.32, Math.max(0.16, (footElevation + r * 1.02) / Math.max(0.1, h)));
-  const labelGeo = createBeakerLabelStrip(r, h, camAngle, 1.38, minTubeLabelFrac, 0.82);
+  // v2.15.11 aligned: liquid surface base..0.82h (see updateApparatusLiquid)
+  const tubeBaseFrac = (footElevation + r * 0.04) / Math.max(0.1, h);
+  const tubeDelta = 0.82 - tubeBaseFrac;
+  const labelGeo = createBeakerLabelStrip(r, h, camAngle, 1.38, tubeBaseFrac - tubeDelta / 18, 0.82 + tubeDelta / 18);
 
   // Compact brushed titanium pedestal holder collar (anchors round-bottom tube stably on bench/burner)
   const collarR = Math.max(r * 1.56, r + 0.075);
@@ -2100,7 +2104,7 @@ function createRoundFlaskGraduationTexture(preset, renderer) {
 
   // 10 Exact Calibrated Graduation Ticks across spherical bulb (10% to 100%)
   for (let e = 1; e <= 10; e++) {
-    const yPos = 240 + ((10 - e) / 10) * 1500;
+    const yPos = 102.4 + (10 - e) * 184.32; // v2.15.11 mark e at liquid surface f=e/10
     const isMajor = e % 2 === 0 || e === 10;
     const lineEnd = isMajor ? 876 : 720;
     const lineStart = 444;
@@ -2118,7 +2122,7 @@ function createRoundFlaskGraduationTexture(preset, renderer) {
     ctx.lineWidth = isMajor ? 18 : 11;
     ctx.stroke();
     if (e < 10) {
-      const yMinor = yPos - 75;
+      const yMinor = yPos - 92.16;
       ctx.beginPath();
       ctx.moveTo(lineStart + 90, yMinor);
       ctx.lineTo(lineStart + 300, yMinor);
@@ -2276,8 +2280,9 @@ function buildRoundFlaskModelAssets(preset, camera, renderer) {
   const texture = createRoundFlaskGraduationTexture(preset, renderer);
 
   // Curved graduation strip hugging the spherical body from 15% up to shoulder
-  const labelYMin = cy - rSphere * 0.72;
-  const labelYMax = cy + rSphere * 0.70;
+  // v2.15.11 aligned: liquid surface cy-0.94r .. cy+0.70r
+  const labelYMin = cy - rSphere * 1.0311;
+  const labelYMax = cy + rSphere * 0.7911;
   const labelGeo = createRoundFlaskLabelStrip(rSphere, cy, labelYMin, labelYMax, camAngle);
 
   // Compact brushed-titanium stabilizing cork/bench ring so round-bottom flask sits upright on bench & burner grate
@@ -3000,7 +3005,7 @@ function stopAllStirrerHums() {
 function syncLabSoundUI() {
   const soundBtn = $("#lab-sound-toggle");
   if (soundBtn) {
-    soundBtn.setAttribute("aria-pressed", String(!labSoundOn));
+    soundBtn.setAttribute("aria-pressed", String(labSoundOn)); // v2.15.11 same semantics as stirrer chip
     soundBtn.setAttribute("aria-label", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
     soundBtn.setAttribute("title", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
     soundBtn.textContent = labSoundOn ? "🔊" : "🔇";
@@ -3566,7 +3571,7 @@ function computeBurnerPowerW(burnerItem) {
   const maxW = Number(burnerItem.preset?.capacityMl) || 1200;
   const fuelFactor = Math.max(0, Math.min(1, b.fuelValve / 100));
   const intensityFactor = Math.max(0, Math.min(1, b.intensity / 100));
-  return maxW * intensityFactor * (0.25 + 0.75 * fuelFactor) * (spec.heatMult ?? 1.0);
+  return maxW * intensityFactor * Math.pow(fuelFactor, 0.7) * (spec.heatMult ?? 1.0); // v2.15.11 continuous valve (was 25% jump at 1%)
 }
 
 function computeBurnerCouplingEff(b) {
@@ -4195,7 +4200,7 @@ function create3DBurnerGroup(preset, id) {
 
   const darkGraphite = new THREE.MeshStandardMaterial({ color: 0x1b212a, roughness: 0.36, metalness: 0.58 });
   const matteInterior = new THREE.MeshStandardMaterial({ color: 0x10141b, roughness: 0.50, metalness: 0.44 });
-  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, roughness: 0.22, metalness: 0.90 });
+  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0x66727f, roughness: 0.38, metalness: 0.88 }); // v2.15.11 darker steel, never reads white
   const satinSteel = new THREE.MeshStandardMaterial({ color: 0x5c6774, roughness: 0.28, metalness: 0.82 });
   const goldTrim = new THREE.MeshStandardMaterial({ color: 0xc8a464, roughness: 0.22, metalness: 0.90 });
   const brassAlloy = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.24, metalness: 0.88 });
@@ -5004,6 +5009,10 @@ function ensureBurnerOnBench() {
 
 function updateActiveBurnerSettings(patch) {
   const burner = getPrimaryBurner();
+  // v2.15.11 — zero intensity/fuel means OFF, not a hidden lit flag that
+  // makes the next power click turn "off" instead of igniting.
+  const merged = { ...(burner?.burnerState || defaultBurnerSettings), ...patch };
+  if (merged.lit && (merged.intensity <= 0 || merged.fuelValve <= 0)) patch = { ...patch, lit: false };
   Object.assign(defaultBurnerSettings, patch);
   if (burner && burner.burnerState) {
     Object.assign(burner.burnerState, patch);
@@ -5416,7 +5425,7 @@ function tickMixing(dt, simDt = dt) {
     if (vessel?.liquid?.layers && state.rpmCurrent > 5) {
       const mg = vessel.liquid.meshGroup;
       if (mg) mg.position.x = Math.sin(state.angle * 3) * 0.012 * Math.min(1, state.rpmCurrent / 600);
-      const rate = 0.10 + (Math.min(STIRRER_RPM_MAX, state.rpmCurrent) / STIRRER_RPM_MAX) * 0.35;
+      const rate = (Math.min(STIRRER_RPM_MAX, state.rpmCurrent) / STIRRER_RPM_MAX) * 0.45; // v2.15.11 no 23%-at-idle floor
       mergeLiquidLayer(vessel, rate * simDt, { announce: true });
     } else if (vessel?.liquid) {
       const mg = vessel.liquid.meshGroup;
@@ -6301,7 +6310,7 @@ function syncBoilingVisuals(vessel, simDt) {
     // v2.13 — pre-boil wisps: hot (not boiling) water already steams.
     // Above 70 °C, thin wisps rise at 8% of the boil rate, no bubbles.
     const tempC = vessel.liquid.temperatureC ?? 0;
-    if (tempC > 70) {
+    if (tempC > 70 && (vessel.liquid.volumeMl ?? 0) > 0.005) { // v2.15.11 empty glass does not steam
       const wispInfo = getLiquidSurfaceInfo(vessel);
       fx.spawnAcc += 0.6 * 0.08 * dt * 100;
       if (fx.spawnAcc > 5) fx.spawnAcc = 5; // v2.13.2 — cap runaway credit
@@ -7174,28 +7183,64 @@ function syncGasChamberControlRoomUI(force = false) {
   }
 }
 
+const balanceHoldSnapshots = new Map(); // v2.15.11 HOLD really freezes
 function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
   const mounted = scaleItem ? getVesselMountedOnScale(scaleItem.id) : null;
   const st = scaleItem?.scaleState || defaultScaleSettings;
   const capG = scaleItem?.preset?.capacityMl || Number($("#scale-capacity-select")?.value || 2200);
   const readG = scaleItem?.preset?.readabilityG || (capG <= 500 ? 0.0001 : capG <= 2200 ? 0.001 : capG <= 5000 ? 0.01 : 0.1);
-  return {
-    scaleItem,
-    mounted,
-    st,
-    tel: computeBalanceTelemetry({
-      maxCapacityG: capG,
-      readabilityG: readG,
-      unitId: st.unitId || "g",
-      formula: st.formula || "H2O",
-      substanceName: st.substanceName || "Water (Pure Distilled)",
-      molarMassG: st.molarMassG || 18.015,
-      densityGml: st.densityGml || 0.998,
-      tareOffsetG: st.tareOffsetG || 0,
-      addedMassG: st.addedMassG || 0,
-      mountedVessel: mounted
-    })
-  };
+  // v2.15.11 — a mounted vessel is weighed by its ACTUAL contents, not the
+  // dock substance select (selecting H2SO4 used to make water weigh 1.84x,
+  // and 0.1 M HCl showed 55 M). Solution mass ≈ water + dissolved solute.
+  let formula = st.formula || "H2O";
+  let substanceName = st.substanceName || "Water (Pure Distilled)";
+  let molarMassG = st.molarMassG || 18.015;
+  let densityGml = st.densityGml || 0.998;
+  let soluteMoles = null;
+  if (mounted?.liquid && mounted.liquid.volumeMl > 0) {
+    const comp = totalLiquidComposition(mounted);
+    const MOLAR = { hcl: 36.46, naoh: 40.0, nacl: 58.44, agno3: 169.87, cuso4: 159.61 };
+    let soluteMassG = 0; soluteMoles = 0; let dominant = null;
+    for (const k of CHEM_SPECIES) {
+      soluteMassG += (comp[k] || 0) * MOLAR[k];
+      soluteMoles += comp[k] || 0;
+      if (!dominant || comp[k] > comp[dominant]) dominant = k;
+    }
+    const vol = mounted.liquid.volumeMl;
+    densityGml = (0.998 * vol + soluteMassG) / vol;
+    if (soluteMoles > 1e-12 && dominant && comp[dominant] > 1e-12) {
+      formula = CHEM_LABEL_BY_SPECIES[dominant];
+      substanceName = `${chemCompositionLabel(comp, vol)} solution (vessel contents)`;
+      molarMassG = soluteMassG / soluteMoles;
+    } else {
+      formula = "H₂O"; substanceName = "Water (vessel contents)"; molarMassG = 18.015; soluteMoles = null;
+    }
+  }
+  const tel = computeBalanceTelemetry({
+    maxCapacityG: capG,
+    readabilityG: readG,
+    unitId: st.unitId || "g",
+    formula, substanceName, molarMassG, densityGml,
+    tareOffsetG: st.tareOffsetG || 0,
+    addedMassG: st.addedMassG || 0,
+    mountedVessel: mounted
+  });
+  if (soluteMoles != null && mounted?.liquid?.volumeMl > 0) {
+    tel.moles = soluteMoles;
+    tel.mmol = soluteMoles * 1000;
+    tel.molarityM = soluteMoles / (mounted.liquid.volumeMl / 1000);
+    tel.primaryFormulaLine = `n = ${soluteMoles.toFixed(4)} mol solute in vessel`;
+    tel.secondaryFormulaLine = `C = n/V = ${tel.molarityM.toFixed(3)} M · W = ${tel.weightN.toFixed(4)} N`;
+  }
+  // v2.15.11 — HOLD snapshots the reading; panel + LCD render the snapshot
+  // until released (it used to only change the label).
+  const holdKey = scaleItem?.id || "default";
+  if (st.hold) {
+    if (!balanceHoldSnapshots.has(holdKey)) balanceHoldSnapshots.set(holdKey, tel);
+    return { scaleItem, mounted, st, tel: balanceHoldSnapshots.get(holdKey) };
+  }
+  balanceHoldSnapshots.delete(holdKey);
+  return { scaleItem, mounted, st, tel };
 }
 
 function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
@@ -7365,9 +7410,9 @@ function create3DScaleGroup(preset, id) {
     roughness: 0.44
   });
   const brushedSteelMat = new THREE.MeshStandardMaterial({
-    color: 0xd1d5db,
+    color: 0x8a97a5, // v2.15.11 darker steel, never reads white
     metalness: 0.86,
-    roughness: 0.22
+    roughness: 0.30
   });
   const satinTrimMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
@@ -9071,9 +9116,10 @@ function ventGasSyringe() {
 }
 
 // Animate a falling liquid droplet into container
-function spawnDroplet(fromPos, toY, colorHex, onHit) {
-  const isMicroDrop = selectedTransferDoseMl !== "all" && Number(selectedTransferDoseMl) <= 0.1;
-  const radius = isMicroDrop ? 0.013 : (Number(selectedTransferDoseMl) <= 1.0 ? 0.018 : 0.026);
+function spawnDroplet(fromPos, toY, colorHex, onHit, actualMl = null) {
+  // v2.15.11 — size from ACTUAL transferred volume, not the selected dose
+  const volMl = actualMl != null ? actualMl : (selectedTransferDoseMl === "all" ? 5 : Number(selectedTransferDoseMl) || 1);
+  const radius = volMl <= 0.1 ? 0.013 : (volMl <= 1.0 ? 0.018 : 0.026);
   const dropGeo = new THREE.SphereGeometry(radius, 16, 16);
   // v2.14.15 — BEFORE: full saturated bulk colour at opacity 0.92 with no
   // transmission = a glossy solid blue marble. AFTER: the colour is
@@ -9103,18 +9149,19 @@ function spawnDroplet(fromPos, toY, colorHex, onHit) {
   activeDroplets.push({
     mesh: dropMesh,
     targetY: toY,
-    velocityY: -0.06,
+    velocityY: -0.9, // world units per lab-second (v2.15.11 dt-based)
     onHit
   });
 }
 
-function updateDroplets() {
+function updateDroplets(dtSec = 1 / 60) {
+  // v2.15.11 — integrate with real dt × lab timeScale (was per-frame, so a
+  // 120 Hz screen fell twice as fast as 60 Hz). Substep cap at high scale.
+  const simDt = Math.min(0.25, Math.max(0, dtSec) * timeScale);
   for (let i = activeDroplets.length - 1; i >= 0; i--) {
     const d = activeDroplets[i];
-    // Droplets fall in lab time too (v2.6): at 50× a drop lands in a frame
-    // or two, at ¼× it falls in slow motion, paused it hangs mid-air.
-    d.mesh.position.y += d.velocityY * timeScale;
-    d.velocityY -= 0.007 * timeScale; // Gravity acceleration
+    d.velocityY -= 6.5 * simDt; // gravity, world units/s²
+    d.mesh.position.y += d.velocityY * simDt;
 
     if (d.mesh.position.y <= d.targetY) {
       // v2.14.15 — the drop must not just pop out of existence: a ripple
@@ -9675,7 +9722,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     deleted: false,
     burnerState: preset.type === "burner"
       ? {
-          lit: !!defaultBurnerSettings.lit,
+          lit: false, // v2.15.11 a new burner never spawns already burning
           intensity: defaultBurnerSettings.intensity,
           fuelValve: defaultBurnerSettings.fuelValve,
           airValve: defaultBurnerSettings.airValve,
@@ -10588,6 +10635,12 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
     ? takeChemComposition(pipetteChemComposition, pipetteVolumeBeforeMl > 0 ? actualAdded / pipetteVolumeBeforeMl : 0)
     : emptyChemComposition();
   if (oldV === 0) {
+    // v2.15.11 — thermal shock applies to empty glass too (most vulnerable)
+    const tLimShockEmpty = GLASS_THERMAL_LIMITS[item.type];
+    const glassT = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+    if (tLimShockEmpty && Math.abs(dropletTempC - glassT) > tLimShockEmpty.shockDeltaC) {
+      setTimeout(() => shatterVessel(item, "shock", Math.abs(dropletTempC - glassT)), 350);
+    }
     item.liquid.color.copy(dropletColor);
     item.liquid.temperatureC = dropletTempC;
     if (item.liquid.layers) {
@@ -10613,6 +10666,7 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
   }
 
   item.liquid.volumeMl = newV;
+  if (Math.abs((item.liquid.temperatureC ?? 21.5) - BURNER_THERMAL_MODEL.ambientC) > 0.05) item.wasBurnerHeated = true; // v2.15.11 drift back to ambient
   syncLiquidChemistry(item);
   updateApparatusLiquid(item);
   syncVesselThermalBadge(item);
@@ -10650,7 +10704,7 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
     updateApparatusLiquid(item);
     syncVesselThermalBadge(item);
     updateUI();
-  });
+  }, actualAdded);
 
   pipetteVolumeMl = roundVolumeMl(Math.max(0, pipetteVolumeMl - dropAmount));
   if (pipetteVolumeMl === 0) {
@@ -10679,6 +10733,12 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
 
 // Direct Pick & Drop Action Handlers (targets liquid-capable Beakers/Flasks only)
 function executeDirectPick() {
+  // v2.15.11 — a parked dropper must not transfer to vessel B while
+  // visibly resting in vessel A (same rule right-click already used).
+  if (pipetteMountedContainerId) {
+    showToast(`Dropper is parked in ${pipetteMountedContainerId} — click it to pick it up first`);
+    return;
+  }
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
   if (!vessels.length) {
     showToast("Add a Beaker or Conical Flask first");
@@ -10722,6 +10782,12 @@ function executeDirectPick() {
 }
 
 function executeDirectDrop() {
+  // v2.15.11 — a parked dropper must not transfer to vessel B while
+  // visibly resting in vessel A (same rule right-click already used).
+  if (pipetteMountedContainerId) {
+    showToast(`Dropper is parked in ${pipetteMountedContainerId} — click it to pick it up first`);
+    return;
+  }
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
   if (!vessels.length) {
     showToast("Add a destination Beaker or Conical Flask first");
@@ -11262,7 +11328,7 @@ const PH_CURATED = {
        ["Liquid", "Sodium hydroxide", "NaOH", "0.1 M in water", "13.00", "exact", "Strong base: [OH⁻] = 0.1 M, so pH = 14 − 1."],
        ["Liquid", "Sodium chloride (table salt)", "NaCl", "0.1 M in water", "7.00", "exact", "Salt of a strong acid + strong base — neutral."]],
   Mg: [["Solid", "Magnesium metal", "Mg", "pure solid", "Not applicable", "na", "The metal has no pH; it reacts only slowly with cold water."],
-       ["Solid", "Magnesium hydroxide", "Mg(OH)₂", "saturated solution", "~10.5", "typical", "Only a little dissolves, but what dissolves is alkaline — milk of magnesia."],
+       ["Liquid", "Magnesium hydroxide", "Mg(OH)₂", "saturated solution", "~10.5", "typical", "Only a little dissolves, but what dissolves is alkaline — milk of magnesia."],
        ["Liquid", "Magnesium sulfate (Epsom salt)", "MgSO₄", "0.1 M in water", "~6–7", "typical", "Mg²⁺ hydrolyses only very weakly — near neutral."]],
   Al: [["Solid", "Aluminium metal / oxide", "Al / Al₂O₃", "pure solid, insoluble", "Not applicable", "na", "The oxide layer protects it; it does not dissolve in plain water."],
        ["Liquid", "Aluminium chloride", "AlCl₃", "0.1 M in water", "~3.0", "typical", "Al³⁺ pulls OH⁻ from water strongly, leaving H⁺ — clearly acidic."]],
@@ -11302,7 +11368,7 @@ const PH_CURATED = {
   Ni: [["Solid", "Nickel metal", "Ni", "pure solid", "Not applicable", "na", "Nickel resists water — that is why it coats coins and steel."],
        ["Liquid", "Nickel(II) sulfate", "NiSO₄", "0.1 M in water", "~5.5", "typical", "Green Ni²⁺ solution — mildly acidic."]],
   Cu: [["Solid", "Copper metal", "Cu", "pure solid", "Not applicable", "na", "Copper does not react with plain water."],
-       ["Liquid", "Copper(II) sulfate", "CuSO₄", "0.1 M in water", "4.20", "typical", "Blue Cu²⁺ hydrolyses — acidic. Same value as this lab's blue beaker."]],
+       ["Liquid", "Copper(II) sulfate", "CuSO₄", "0.1 M in water", "~4.2", "typical", "Blue Cu²⁺ hydrolyses — acidic. Same value as this lab's blue beaker."]],
   Zn: [["Solid", "Zinc metal", "Zn", "pure solid", "Not applicable", "na", "The metal has no pH; acids dissolve it and release H₂."],
        ["Liquid", "Zinc sulfate", "ZnSO₄", "0.1 M in water", "~5.0", "typical", "Zn²⁺ hydrolyses weakly — mildly acidic."]],
   As: [["Solid", "Arsenic", "As", "pure solid", "Not applicable", "na", "The element has no pH — and it is very poisonous."],
@@ -11324,7 +11390,7 @@ const PH_CURATED = {
   I: [["Solid", "Iodine", "I₂", "pure solid", "Not applicable", "na", "Iodine crystals barely dissolve in water."],
       ["Liquid", "Hydroiodic acid", "HI", "0.1 M in water", "1.00", "exact", "Strong acid, like HCl: [H⁺] = 0.1 M."]],
   Ba: [["Solid", "Barium metal", "Ba", "pure solid", "Not applicable", "na", "The metal has no pH; with water it makes Ba(OH)₂."],
-       ["Liquid", "Barium hydroxide", "Ba(OH)₂", "0.1 M in water", "~13.0", "typical", "Strong, fairly soluble base — almost fully OH⁻ in solution."],
+       ["Liquid", "Barium hydroxide", "Ba(OH)₂", "0.1 M in water", "~13.3", "typical", "Two OH⁻ per formula unit: [OH⁻] = 0.2 M, so pH ≈ 13.3."],
        ["Solid", "Barium sulfate", "BaSO₄", "solid in water", "Not applicable", "na", "So insoluble it is safely swallowed for X-ray scans — no solution, no pH."]],
   Au: [["Solid", "Gold metal", "Au", "pure solid", "Not applicable", "na", "Gold is noble: water and single acids cannot dissolve it, so there is no gold solution pH in a school lab. Only aqua regia (HCl + HNO₃) attacks it."]],
   Hg: [["Liquid", "Mercury", "Hg", "pure liquid element", "Not applicable", "na", "Liquid metal, but no H⁺/OH⁻ — pH does not apply. Very poisonous."],
@@ -11730,9 +11796,17 @@ function updatePhHud() {
       : "No vessel selected";
   }
   if (liquidEl) {
-    liquidEl.textContent = target?.liquid && target.liquid.volumeMl > 0
-      ? `${chemCompositionLabel(totalLiquidComposition(target), target.liquid.volumeMl)} · ${formatVolume(target.liquid.volumeMl, false)}`
-      : "Click a vessel with liquid to dip the probe";
+    if (target?.liquid && target.liquid.volumeMl > 0) {
+      const comp = totalLiquidComposition(target);
+      // v2.15.11 honesty: precipitation pairs and unmixed layers make the
+      // whole-vessel pH approximate until the reaction step lands.
+      const precip = (comp.cuso4 > 1e-9 && comp.naoh > 1e-9) || (comp.agno3 > 1e-9 && comp.nacl > 1e-9) || (comp.agno3 > 1e-9 && comp.naoh > 1e-9);
+      const layered = !!target.liquid.layers && target.liquid.layers.volumeMl > 0.005;
+      liquidEl.textContent = `${chemCompositionLabel(comp, target.liquid.volumeMl)} · ${formatVolume(target.liquid.volumeMl, false)}`
+        + (precip ? " · precipitate reaction not modelled — pH approx" : layered ? " · unmixed layers — pH is whole-vessel average" : "");
+    } else {
+      liquidEl.textContent = "Click a vessel with liquid to dip the probe";
+    }
   }
   if (markerEl) markerEl.style.left = `${ph == null ? 50 : (ph / 14) * 100}%`;
   const hplusEl = $("#ph-hplus-label");
@@ -11758,10 +11832,19 @@ function updatePhHud() {
   }
   const mvEl = $("#ph-mv-label");
   if (mvEl) {
-    // mV = (7 − pH) × 59.16 mV/pH at 25 °C (0 mV at pH 7, approx).
-    mvEl.textContent = ph == null ? "--- mV" : `${((7 - ph) * 59.16) >= 0 ? "+" : ""}${Math.round((7 - ph) * 59.16)} mV`;
+    // v2.15.11 — real ATC: Nernst slope 0.1984·T(K) mV/pH at the liquid
+    // temperature (59.16 at 25 °C), 0 mV at pH 7.
+    const tempK = ((target?.liquid?.temperatureC ?? 25) + 273.15);
+    const slope = 0.1984 * tempK;
+    mvEl.textContent = ph == null ? "--- mV" : `${((7 - ph) * slope) >= 0 ? "+" : ""}${Math.round((7 - ph) * slope)} mV`;
   }
-  $("#ph-stable")?.classList.toggle("is-on", ph != null);
+  // v2.15.11 — STABLE only after the reading settles (~1.2 s unchanged),
+  // like a real meter; it used to light instantly.
+  const nowMsPh = performance.now();
+  if (ph == null || phStableLastPh == null || Math.abs(ph - phStableLastPh) > 0.005) {
+    phStableLastPh = ph; phStableSinceMs = nowMsPh;
+  }
+  $("#ph-stable")?.classList.toggle("is-on", ph != null && nowMsPh - phStableSinceMs > 1200);
   if (phMeterSensorMesh?.material) {
     phMeterSensorMesh.material.color.copy(color);
     phMeterSensorMesh.material.emissive?.copy(color).multiplyScalar(0.28);
@@ -11988,26 +12071,14 @@ function setSensorModule(modId, autoCalibrate = true) {
     thermometerTipMesh.material.roughness = spec.roughness;
   }
 
-  // Smart calibration if current temperature is outside selected probe module range
-  if (autoCalibrate && (currentMeasuredTempC < spec.range[0] || currentMeasuredTempC > spec.range[1])) {
-    let calibratedTemp = 21.5;
-    if (modId === "mod_a") calibratedTemp = 0.0;         // Water Freezing / ITS-90 Ice point
-    else if (modId === "mod_b") calibratedTemp = 21.5;    // SATP Ambient Room Temp
-    else if (modId === "mod_c") calibratedTemp = 1064.18; // Gold Freezing Point (ITS-90 Fixed)
-    else if (modId === "mod_d") calibratedTemp = 3422.0;  // Tungsten Melting Point Refractory
-
-    currentMeasuredTempC = calibratedTemp;
-    displayTempC = calibratedTemp;
-    isManualTempSet = true;
-
-    if (thermometerTargetApparatus?.liquid) {
-      thermometerTargetApparatus.liquid.temperatureC = calibratedTemp;
-    }
-
-    const phaseSelect = $("#element-phase-select");
-    if (phaseSelect) {
-      const match = Array.from(phaseSelect.options).find(opt => Math.abs(parseFloat(opt.value) - calibratedTemp) < 0.1);
-      if (match) phaseSelect.value = match.value;
+  // v2.15.11 — a probe swap must NEVER change the sample. The old
+  // "auto-calibrate" wrote 0 / 1064.18 / 3422 °C into the targeted vessel,
+  // freezing or shattering it. Now: manual choice locks (auto-switch will
+  // not override it) and out-of-range only warns.
+  if (autoCalibrate) {
+    manualSensorModuleLock = true;
+    if (currentMeasuredTempC < spec.range[0] || currentMeasuredTempC > spec.range[1]) {
+      showToast(`⚠️ ${spec.name} is out of range for ${currentMeasuredTempC.toFixed(1)} °C — reading may be unreliable. The sample is unchanged.`, 4200);
     }
   }
 
@@ -12032,6 +12103,7 @@ function setSensorModule(modId, autoCalibrate = true) {
 }
 
 function autoSwitchModuleForTemp(tempC) {
+  if (manualSensorModuleLock) return; // v2.15.11 manual choice sticks
   let targetMod = currentSensorModule;
   if (tempC < 0) {
     targetMod = "mod_a";
@@ -12240,11 +12312,9 @@ function updateThermometerHud(force = false) {
     let atmP = 1.0;
     if (gasTelemetry) {
       atmP = gasTelemetry.totalPressureAtm;
-    } else if (cVal > 100) {
-      atmP = 1.0 + Math.min(15.0, (cVal - 100) / 45);
-    } else if (cVal < 0) {
-      atmP = Math.max(0.01, 1.0 + (cVal / 300));
     }
+    // v2.15.11 — an OPEN vessel is at 1.00 atm at any temperature
+    // (the old tile invented up to 16 atm in an open beaker).
     boostValElem.textContent = atmP >= 100 ? `${atmP.toFixed(0)} atm` : `${atmP.toFixed(2)} atm`;
   }
   if (boostBarElem) {
@@ -12276,7 +12346,7 @@ function updateThermometerHud(force = false) {
     } else {
       const vol = target.liquid?.volumeMl || 0;
       const maxVol = target.preset.capacityMl || 250;
-      const immersionPct = Math.min(100, Math.max(vol > 0 ? 10 : 0, Math.round((vol / maxVol) * 100)));
+      const immersionPct = Math.min(100, Math.round((vol / maxVol) * 100)); // v2.15.11 true fill %, no 10% floor
       if (oilpValElem) oilpValElem.textContent = `${immersionPct}%`;
       if (oilpBarElem) oilpBarElem.style.width = `${immersionPct}%`;
     }
@@ -12378,15 +12448,16 @@ let isManualTempSet = false;
 // chosen. Used by setApparatusTemperature, adjustApparatusTemperature
 // and syncPhaseTargetLabel — one resolution, one truth.
 function resolveTempTarget(explicitItem) {
-  if (explicitItem && !explicitItem.deleted && explicitItem.type !== "burner") return explicitItem;
+  // v2.15.11 — only liquid vessels and gas chambers can hold a temperature;
+  // a selected stirrer/scale used to gain a phantom liquid object.
+  const ok = (it) => it && !it.deleted && (it.liquid || (it.type === "gaschamber" && it.gasState));
+  if (ok(explicitItem)) return explicitItem;
   const manual = lastSelectedApparatusId ? activeApparatusMap.get(lastSelectedApparatusId) : null;
-  if (manual && !manual.deleted && manual.type !== "burner" && manual.type !== "thermometer" && manual.type !== "dropper") return manual;
-  const probe = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
-  if (probe && probe.type !== "burner") return probe;
+  if (ok(manual)) return manual;
+  if (ok(thermometerTargetApparatus)) return thermometerTargetApparatus;
   const mounted = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
-  if (mounted && !mounted.deleted && mounted.type !== "burner") return mounted;
-  const first = getAllActiveApparatus().find(it => !it.deleted && it.type !== "burner");
-  return first || null;
+  if (ok(mounted)) return mounted;
+  return getAllActiveApparatus().find(ok) || null;
 }
 
 function adjustApparatusTemperature(item, deltaC) {
@@ -12705,6 +12776,9 @@ function navigateToDockPage(page) {
     p?.classList.remove("is-active");
     if (p) p.hidden = true;
   });
+  // v2.15.11 — Standards details card belongs to Measuring; it used to
+  // float above Heating/Categories after navigating away.
+  if (page !== "measuring") { const dc = $("#capacity-details"); if (dc) dc.hidden = true; }
 
   if (page === "thermometer") {
     thermPage?.classList.add("is-active");
@@ -15117,7 +15191,7 @@ function initControlPanelResizer() {
     const savedWidth = localStorage.getItem("lab_control_panel_width");
     if (savedWidth) {
       const w = parseInt(savedWidth, 10);
-      if (!isNaN(w) && w >= 260 && w <= 750) {
+      if (!isNaN(w) && w >= 264 && w <= 480) { // v2.15.11 one clamp, matches CSS
         panel.style.setProperty("--panel-width", `${w}px`);
       }
     }
@@ -15145,7 +15219,7 @@ function initControlPanelResizer() {
     if (!isDragging) return;
     // Right-docked panel expands leftward as cursor moves left from inner edge handle
     const deltaX = startX - evt.clientX;
-    const maxAllowedWidth = Math.min(window.innerWidth - 40, 750);
+    const maxAllowedWidth = Math.min(window.innerWidth - 40, 480); // v2.15.11 matches CSS cap
     const newWidth = Math.max(260, Math.min(maxAllowedWidth, Math.round(startWidth + deltaX)));
     panel.style.setProperty("--panel-width", `${newWidth}px`);
     if (typeof handleResize === "function") {
@@ -15195,7 +15269,7 @@ function initControlPanelResizer() {
     if (evt.key !== "ArrowLeft" && evt.key !== "ArrowRight") return;
     evt.preventDefault();
     const cur = Math.round(panel.getBoundingClientRect().width);
-    const maxAllowedWidth = Math.min(window.innerWidth - 40, 750);
+    const maxAllowedWidth = Math.min(window.innerWidth - 40, 480); // v2.15.11 matches CSS cap
     const next = Math.max(260, Math.min(maxAllowedWidth, cur + (evt.key === "ArrowLeft" ? 16 : -16)));
     panel.style.setProperty("--panel-width", `${next}px`);
     try { localStorage.setItem("lab_control_panel_width", String(next)); } catch {}
@@ -15318,6 +15392,7 @@ function bindEventListeners() {
       const nextHidden = !grid.hidden;
       grid.hidden = nextHidden;
       if (dock) dock.hidden = nextHidden;
+      $("#measuring-dropdown-toggle")?.setAttribute("aria-expanded", String(!nextHidden));
     }
   });
 
@@ -15434,7 +15509,7 @@ function bindEventListeners() {
       const label = raw === "off" ? null : (raw === "0" ? "Ice 0 °C" : (raw === "-78" ? "Dry ice −78 °C" : "Liquid N₂ −196 °C"));
       if (target?.gasState) {
         target.gasState.coldTargetC = raw === "off" ? null : Number(raw);
-        if (raw !== "off") target.wasBurnerHeated = false;
+        target.wasBurnerHeated = raw === "off"; // v2.15.11 freeze-off must warm back to ambient
         refreshGasChamberAfterChange(target);
       }
       showToast(raw === "off" ? "Cooling off — warming to room temp." : `❄ Freezing to ${label}`);
@@ -15547,8 +15622,12 @@ function bindEventListeners() {
       showToast(`${spec.name} is Non-Flammable (Inert) — switch to CH₄, H₂, C₃H₈, etc. to ignite`);
       return;
     }
-    const nextLit = hadBurner ? !burner.burnerState.lit : true;
-    updateActiveBurnerSettings({ lit: nextLit });
+    // v2.15.11 — if lit-but-zero-power, power click ignites at a sane level
+    const zeroPower = burner.burnerState.lit && (burner.burnerState.intensity <= 0 || burner.burnerState.fuelValve <= 0);
+    const nextLit = zeroPower ? true : (hadBurner ? !burner.burnerState.lit : true);
+    updateActiveBurnerSettings(zeroPower
+      ? { lit: true, intensity: Math.max(25, burner.burnerState.intensity || 0), fuelValve: Math.max(50, burner.burnerState.fuelValve || 0) }
+      : { lit: nextLit });
     showToast(`Burner ${burner.id}: ${nextLit ? "IGNITION ON" : "OFF"}`);
   });
 
@@ -15605,6 +15684,8 @@ function bindEventListeners() {
       return;
     }
     vessel.mountedOnScaleId = null;
+    vessel.mountedOnStirrerId = null; // v2.15.11 never mounted on two stations
+    syncStirBarForVessel(vessel);
     vessel.mountedOnBurnerId = seatBurner.id;
     vessel.baseY = seatBurner.burnerState?.crownWorldY ?? 0;
     vessel.position.x = seatBurner.position.x;
@@ -15713,15 +15794,9 @@ function bindEventListeners() {
   });
 
   on($("#burner-element-search"), "input", evt => {
-    const q = evt.target.value;
-    populateBurnerSpectraSelect(q);
-    const select = $("#burner-element-select");
-    if (q.trim() && select && select.options.length === 1 && select.options[0].value) {
-      const matchedId = select.options[0].value;
-      if (matchedId.startsWith("gas:") || matchedId.startsWith("el:")) {
-        applyFlameFeedSelection(matchedId);
-      }
-    }
+    // v2.15.11 — searching only filters; fuel changes on explicit select.
+    // (Typing down to one inert match used to switch fuel and kill a lit burner.)
+    populateBurnerSpectraSelect(evt.target.value);
   });
 
   document.querySelectorAll("[data-intensity-preset]").forEach(btn => {
@@ -16062,7 +16137,7 @@ function bindEventListeners() {
   document.querySelectorAll("[data-stirrer-rpm]").forEach(btn => {
     on(btn, "click", () => {
       const stirrer = getPrimaryStirrer();
-      const rpm = Number(btn.dataset.stirrerRpm) || STIRRER_RPM_DEFAULT;
+      const rpm = Math.min(STIRRER_RPM_MAX, Math.max(STIRRER_RPM_MIN, Number(btn.dataset.stirrerRpm) || STIRRER_RPM_DEFAULT));
       if (stirrer) stirrer.stirrerState.rpm = rpm;
       syncStirrerControlRoomUI();
     });
@@ -16200,13 +16275,12 @@ function bindEventListeners() {
     }
 
     // 'Space' hotkey: Quick Pick / Drop (do not hijack focused buttons/links)
-    const isButtonFocused = !!(activeEl && (activeEl.tagName === "BUTTON" || activeEl.tagName === "A" || (activeEl.getAttribute?.("role") === "button" && !activeEl.classList?.contains("measuring-card"))));
+    const isButtonFocused = !!(activeEl && (activeEl.tagName === "BUTTON" || activeEl.tagName === "A" || activeEl.getAttribute?.("role") === "button")); // v2.15.11 focused card = button, no double-fire
     if (evt.code === "Space" && !isPlacementActive && !isButtonFocused) {
       evt.preventDefault();
-      if (evt.shiftKey) {
-        executeDirectDrop();
-      } else {
-        executeDirectPick();
+      if (!evt.repeat) { // v2.15.11 holding Space must not machine-gun
+        if (evt.shiftKey) executeDirectDrop();
+        else executeDirectPick();
       }
       return;
     }
@@ -16309,12 +16383,12 @@ function bindEventListeners() {
     // stays on Escape / Backspace / the dock card. After the input guard
     // above, so typing p/d in dock fields never triggers pick/drop.
     // Repeat-guarded: holding the key must not machine-gun picks.
-    if ((evt.key === "p" || evt.key === "P" || evt.code === "KeyP") && !isPlacementActive) {
+    if ((evt.key === "p" || evt.key === "P" || evt.code === "KeyP") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
       if (!evt.repeat) executeDirectPick();
       return;
     }
-    if ((evt.key === "d" || evt.key === "D" || evt.code === "KeyD") && !isPlacementActive) {
+    if ((evt.key === "d" || evt.key === "D" || evt.code === "KeyD") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
       if (!evt.repeat) executeDirectDrop();
       return;
@@ -16723,6 +16797,7 @@ const TIME_SCALE_PRESETS = [0, 0.25, 0.5, 1, 2, 5, 10, 20, 50];
 const TIME_SCALE_LABELS = ["⏸", "¼×", "½×", "1×", "2×", "5×", "10×", "20×", "50×"];
 const TIME_SCALE_ANGLES = TIME_SCALE_PRESETS.map((_, i) => -135 + (i * 270) / (TIME_SCALE_PRESETS.length - 1));
 let timeScale = 1;
+let restoredExtremeTimeScale = null; // v2.15.11
 let simTimeSec = 0;
 let timeMachineEl = null;
 let timeMachineNeedleEl = null;
@@ -16817,7 +16892,10 @@ function initTimeMachineUI() {
   // Restore the saved speed (the lab remembers how fast you like time).
   try {
     const saved = parseFloat(localStorage.getItem("lab_time_scale") || "");
-    if (TIME_SCALE_PRESETS.includes(saved)) timeScale = saved;
+    // v2.15.11 — never silently restore a frozen (0x) or racing (10-50x)
+    // lab; gentle speeds restore, extremes reset to 1x with a toast below.
+    if (TIME_SCALE_PRESETS.includes(saved) && saved >= 0.25 && saved <= 5) timeScale = saved;
+    else if (TIME_SCALE_PRESETS.includes(saved)) restoredExtremeTimeScale = saved;
   } catch {}
   const el = document.createElement("div");
   el.id = "time-machine";
@@ -16924,6 +17002,10 @@ function initTimeMachineUI() {
   }
   syncTimeMachineUI();
   syncTimeMachineClock();
+  if (restoredExtremeTimeScale != null) {
+    showToast(`⏱ Time reset to 1× (saved ${formatTimeScaleLabel(restoredExtremeTimeScale)} is not restored, so the lab never opens frozen or racing)`, 4200);
+    restoredExtremeTimeScale = null;
+  }
 }
 
 function renderLoop() {
@@ -17003,7 +17085,7 @@ function renderLoop() {
         maxCapTempC = Math.max(
           maxCapTempC,
           isGasChamber
-            ? Math.min(1180, flameCapC * 0.62)
+            ? Math.min(1140, flameCapC * 0.62)
             : (hasLiquid ? BURNER_THERMAL_MODEL.boilingPointC : Math.min(620, flameCapC * 0.42))
         );
       } else {
@@ -17071,7 +17153,9 @@ function renderLoop() {
       const nextT = curT > maxCapTempC
         ? curT + (maxCapTempC - curT) * Math.min(1, simDt * 0.14)
         : Math.max(BURNER_THERMAL_MODEL.ambientC, Math.min(maxCapTempC, curT + dT));
-      if (Math.abs(nextT - curT) > 0.0005) {
+      // v2.15.11 — always assign: the old >0.0005 °C/frame gate discarded
+      // slow heating forever (5 L water at net 500 W never warmed).
+      if (nextT !== curT) {
         if (isGasChamber) vessel.gasState.temperatureC = nextT;
         else vessel.liquid.temperatureC = nextT;
         vessel.wasBurnerHeated = true;
@@ -17133,9 +17217,13 @@ function renderLoop() {
       // 2260 J/g). The steam/bubble visuals read vessel.isBoiling +
       // vessel.boilRateGPerSec from here (see syncBoilingVisuals).
       if (!isGasChamber && hasLiquid && (vessel.liquid.temperatureC ?? 0) >= BURNER_THERMAL_MODEL.boilingPointC - 0.5 && netPowerW > 0) {
-        const evapG = Math.min(vessel.liquid.volumeMl * 0.998, (netPowerW * simDt) / BURNER_THERMAL_MODEL.latentHeatJperG);
-        vessel.boilRateGPerSec = evapG > 0.0005 ? evapG / Math.max(simDt, 0.001) : 0;
+        // v2.15.11 — accumulate sub-threshold evaporation across frames;
+        // discarding evapG<=0.0005/frame stopped boil-off at low power/0.25x.
+        vessel._evapCreditG = (vessel._evapCreditG || 0) + (netPowerW * simDt) / BURNER_THERMAL_MODEL.latentHeatJperG;
+        const evapG = Math.min(vessel.liquid.volumeMl * 0.998, vessel._evapCreditG);
+        vessel.boilRateGPerSec = (netPowerW / BURNER_THERMAL_MODEL.latentHeatJperG);
         if (evapG > 0.0005) {
+          vessel._evapCreditG = Math.max(0, vessel._evapCreditG - evapG);
           vessel.liquid.volumeMl = Math.max(0, vessel.liquid.volumeMl - evapG / 0.998);
           // v2.14.7 — steam leaves from the top, so boil-off eats the top
           // layer first (keeps the layer volume <= total volume).
@@ -17221,9 +17309,9 @@ function renderLoop() {
     // vessel, outside the heating/temp-change gates. However the vessel
     // got past its limit (burner, set-temp, restored state, proximity),
     // it shatters now — never silently sits above "Breaks at X °C".
-    if (!isGasChamber && !vessel.deleted && !vessel.shattered) {
+    if (!vessel.deleted && !vessel.shattered) {
       const tLimAbs = GLASS_THERMAL_LIMITS[vessel.type];
-      const vesselTempAbs = vessel.liquid?.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+      const vesselTempAbs = (isGasChamber ? vessel.gasState?.temperatureC : vessel.liquid?.temperatureC) ?? BURNER_THERMAL_MODEL.ambientC;
       if (tLimAbs && vesselTempAbs >= tLimAbs.burstC) {
         shatterVessel(vessel, "overheat", vesselTempAbs);
         continue;
@@ -17370,7 +17458,7 @@ function renderLoop() {
   // Time Machine lab clock (v2.6): updates only when the displayed second changes.
   syncTimeMachineClock();
 
-  updateDroplets();
+  updateDroplets(dt);
   updateDropletFx(); // v2.14.15 — ripple ring + specks after a droplet lands
   updateGlassShards(); // v2.11 — 10 s shard lifetime, fade 8→10 s
   tickMixing(dt, simDt); // shake = real time; stirrer = lab time (v2.14.22)

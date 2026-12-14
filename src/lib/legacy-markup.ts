@@ -18,7 +18,7 @@ export const legacyMarkup = `<main class="app-shell">
 
 
       <!-- Mini Thermometer HUD (v2.12 — compact 232 px: hero + unit chip + gauge + Kelvin line; tiles/ticker/flange moved to the Studio dock page) -->
-      <div class="thermometer-telemetry-chassis thermometer-floating-hud" id="thermometer-hud" hidden aria-live="polite">
+      <div class="thermometer-telemetry-chassis thermometer-floating-hud" id="thermometer-hud" hidden>
         <div class="telemetry-screen-bezel">
           <div class="telemetry-mini-top-row">
             <button class="telemetry-soft-btn soft-sw1 is-active" id="telemetry-btn-sw1" type="button" title="Active Scale: Centigrade (°C) · Click for Fahrenheit (°F)">°C</button>
@@ -61,7 +61,7 @@ export const legacyMarkup = `<main class="app-shell">
            pH + zone + ATC temp + mV + STABLE only; compound detail lives
            in the control panel. Shows on select/pickup/dip, closes on
            park/✕/Escape/other tool) -->
-      <div class="ph-floating-hud" id="ph-hud" hidden aria-live="polite">
+      <div class="ph-floating-hud" id="ph-hud" hidden>
         <div class="ph-hud-top-row">
           <span class="ph-hud-chip">pH METER</span>
           <span class="ph-stable" id="ph-stable"><span class="ph-stable-dot"></span>STABLE</span>
@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.15.10 · 2026-12-14</span>
+              <span class="version-text">v2.15.11 · 2026-12-14</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -470,7 +470,7 @@ export const legacyMarkup = `<main class="app-shell">
                     ⟲ STP
                   </button>
                 </div>
-                <div class="gaschamber-live-card" id="gaschamber-live-card" aria-live="polite">
+                <div class="gaschamber-live-card" id="gaschamber-live-card">
                   <div class="gc-live-head">
                     <strong id="gc-live-title">EMPTY (21.5 °C)</strong>
                     <span class="gc-phase-pill" id="gc-live-phase">—</span>
