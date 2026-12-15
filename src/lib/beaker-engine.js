@@ -5751,8 +5751,8 @@ function updateApparatusLiquid(item) {
 function drawVesselThermalCanvas(canvas, ctx, item) {
   if (!canvas || !ctx || !item) return;
   const w = 512;
-  const h = 212; // v2.11 — was 184; +28 px for the "Breaks at X °C" third line
-  ctx.setTransform(2, 0, 0, 2, 0, 0); // v2.15.6 HD badge (design 512x212)
+  const h = 236; // v2.16.2 — was 212: limits line at y196/28px crossed the capsule edge (bottom 202) and read vertically clipped when zoomed
+  ctx.setTransform(2, 0, 0, 2, 0, 0); // v2.15.6 HD badge (design 512x236)
   ctx.clearRect(0, 0, w, h);
 
   const unit = getActiveLabTempUnit();
@@ -5892,7 +5892,7 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
       ctx.font = `700 ${limFont}px Inter, -apple-system, sans-serif`;
     }
     ctx.fillStyle = "#fbbf24";
-    ctx.fillText(limText, w / 2, 196);
+    ctx.fillText(limText, w / 2, 202); // v2.16.2 — clear of capsule bottom (226) at max 28px font
   }
 }
 
@@ -5915,11 +5915,11 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   let badgeW = isNecked || isTube
     ? Math.max(0.28, Math.min(0.68, Math.max(collarRadius * 1.95, h * 0.24)))
     : Math.max(0.32, Math.min(0.84, Math.max(collarRadius * 1.24, h * 0.28)));
-  let badgeH = badgeW * (212 / 512); // v2.11 — design height 212 (was 184)
+  let badgeH = badgeW * (236 / 512); // v2.16.2 — design height 236 (was 212, limits line clipped)
   const maxBandH = isNecked ? h * 0.145 : h * 0.165;
   if (badgeH > maxBandH && maxBandH > 0.05) {
     badgeH = maxBandH;
-    badgeW = badgeH * (512 / 212);
+    badgeW = badgeH * (512 / 236);
   }
   // v2.13.2 — BADGE_SCALE 0.72 (was 0.62): 0.327 wide on a 0.84 beaker =
   // 39% of the diameter — still clearly small vs the original 54% Abuzer
@@ -5951,8 +5951,8 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   mount.rotation.x = -0.04;
 
   const canvas = document.createElement("canvas");
-  canvas.width = 1024; // v2.15.6 HD — 512x212 design at 2x (was 384x159 at 0.75x)
-  canvas.height = 424;
+  canvas.width = 1024; // v2.15.6 HD — 512x236 design at 2x (was 384x159 at 0.75x)
+  canvas.height = 472;
   const ctx = canvas.getContext("2d");
   const tex = hdDisplayTexture(new THREE.CanvasTexture(canvas));
 
@@ -8705,7 +8705,7 @@ function create3DFreezerGroup(preset, id) {
   ring.renderOrder = 1;
   ring.userData.isHighlightRing = true;
   group.add(ring);
-  group.userData.freezerRefs = { plateTopY, dispCanvas, dispCtx, dispTex, ledMat, powerMat, frostMat, frost, vapourMat, vapour, coldMat, lid, lastDispSig: "", lastDispRedrawMs: 0, dispRedraws: 0, lastHumSig: "" };
+  group.userData.freezerRefs = { plateTopY, lidHingeY: H, lidDepth: D, dispCanvas, dispCtx, dispTex, ledMat, powerMat, frostMat, frost, vapourMat, vapour, coldMat, lid, lastDispSig: "", lastDispRedrawMs: 0, dispRedraws: 0, lastHumSig: "" };
   group.traverse(child => {
     if (child.isMesh) {
       child.userData.beakerId = id;
@@ -8734,8 +8734,23 @@ function syncFreezer3DVisuals(item, labTimeSec = simTimeSec) {
     disc.rotation.z = labTimeSec * 0.15 + disc.userData.phase;
   }
   // Lid eases open/closed (real freezer: closed lid cools far faster).
+  // v2.16.2 — a tall vessel pokes above the chest rim, so a fully flat
+  // closed lid visually intersected it. Like a real chest freezer, the
+  // lid now RESTS on the vessel rim: closed angle stops where the lid
+  // underside meets the rim's back edge (most restrictive point).
   if (refs.lid) {
-    const lidTarget = st.lidOpen ? -1.92 : -0.04;
+    let lidTarget = st.lidOpen ? -1.92 : -0.04;
+    if (!st.lidOpen) {
+      const vesselInLid = getVesselMountedOnFreezer(item.id);
+      if (vesselInLid?.preset) {
+        const vesselTopY = (st.plateTopY ?? refs.plateTopY ?? 0.58) + vesselInLid.preset.heightMm * SCALE_FACTOR;
+        const vesselR = (vesselInLid.preset.diameterMm / 2) * SCALE_FACTOR;
+        const hingeY = refs.lidHingeY ?? 0.92;
+        const runToBackRim = Math.max(0.15, (refs.lidDepth ?? 2.27) / 2 - vesselR);
+        const restAngle = Math.atan2(Math.max(0, vesselTopY + 0.03 - hingeY), runToBackRim);
+        lidTarget = -Math.max(0.04, Math.min(1.55, restAngle));
+      }
+    }
     refs.lid.rotation.x += (lidTarget - refs.lid.rotation.x) * 0.12;
   }
   refs.ledMat.emissive.setHex(st.alarmActive ? 0xef4444 : (st.on ? 0x38bdf8 : 0x0d1117));
@@ -12384,6 +12399,7 @@ function initPhExplorer() {
       alarmArmed: fz.freezerState.alarmArmed, alarmActive: fz.freezerState.alarmActive,
       defrosting: simTimeSec < (fz.freezerState.defrostUntilSec || 0),
       dispRedraws: fz.group?.userData?.freezerRefs?.dispRedraws ?? null,
+      lidAngle: fz.group?.userData?.freezerRefs?.lid?.rotation.x ?? null, // v2.16.2
     })),
     phProbeDamaged,
     equipmentLimits: EQUIPMENT_TEMP_LIMITS,
