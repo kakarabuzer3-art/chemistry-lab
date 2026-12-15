@@ -4781,3 +4781,9 @@ body.is-resizing-panel * {
 .control-panel .subpage-header-left { flex: 1 1 auto; min-width: 0; }
 .control-panel .subpage-header-right { margin-left: auto; flex-shrink: 0; }
 .control-panel .version-text { white-space: nowrap; }
+
+/* v2.16.0 — Lab Freezer card accent (ice blue, contrast on graphite) */
+.card-type-icon.freezer-accent { color: #38bdf8; }
+.measuring-card.is-active .card-type-icon.freezer-accent { color: #7dd3fc; }
+.measuring-card[data-type="freezer"].is-active { border-color: rgba(56, 189, 248, 0.65); }
+#freezer-details .burner-preset-btn.is-active { border-color: rgba(56, 189, 248, 0.8); color: #7dd3fc; }
