@@ -4792,3 +4792,24 @@ body.is-resizing-panel * {
 #freezer-details .burner-preset-row { align-items: stretch; }
 #freezer-alarm-input { flex: 0 1 72px; min-width: 0; padding: 4px 6px; font-size: 11px; }
 #freezer-alarm-btn.is-active { border-color: rgba(248, 113, 113, 0.75); color: #fca5a5; }
+
+/* v2.16.2 — freezer panel layout: 4-col preset grid at 13px nowrap clipped
+   "-80 Ultra-low" / "-269 Helium" and overlapped Display/Alarm at both
+   1366 and 1920 (panel width is fixed). Two roomy columns, shrinkable
+   items, alarm input on its own full row — nothing truncates. */
+#freezer-details .burner-preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#freezer-details .burner-preset-btn {
+  min-width: 0;
+  padding: 6px 4px;
+  font-size: 12px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#freezer-details #freezer-alarm-input {
+  grid-column: 1 / -1;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  font-size: 12px;
+}
