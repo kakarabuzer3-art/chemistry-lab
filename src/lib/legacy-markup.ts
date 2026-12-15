@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.18.0 · 2026-12-15</span>
+              <span class="version-text">v2.18.1 · 2026-12-15</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -566,6 +566,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <span class="custom-dose-unit">g</span>
                   <button class="custom-dose-apply" id="knife-cut-btn" type="button">✂ CUT piece</button>
                 </div>
+                <button class="dock-action-btn flush-btn" id="knife-clear-btn" type="button" title="Return the block remnant and cut pieces on the tile to stock">Clear tile (return to stock)</button>
                 <div class="dock-transfer-actions" id="knife-piece-row"></div>
                 <div class="dock-dropper-hint" id="knife-tile-line">Tile is empty — place a block first.</div>
                 <div class="dock-dropper-hint">⚠ Sodium safety: stored under paraffin oil, cut under oil, never touch with hands, tiny piece only in water behind a safety screen — it fizzes, makes hydrogen + heat, and can explode if large.</div>

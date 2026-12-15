@@ -12813,7 +12813,7 @@ function syncKnifePanel() {
       ? ` Pieces on tile: ${tilePieces.map(pc => `${formatGrams(pc.grams)} ${SOLID_STOCK[pc.solidId].formula}`).join(", ")}.`
       : "";
     line.textContent = tileBlock.grams > 0.005
-      ? `On tile: ${formatGrams(tileBlock.grams)} ${SOLID_STOCK[tileBlock.solidId].formula} block.${piecesText} Set cut grams and CUT — mass is conserved exact.`
+      ? `On tile: ${formatGrams(tileBlock.grams)} ${SOLID_STOCK[tileBlock.solidId].formula} block.${piecesText} Set cut grams and CUT (whole block allowed) — or Clear tile returns it to stock. Mass is conserved exact.`
       : `Tile is empty — place a block first.${piecesText}`;
   }
   const pieceRow = $("#knife-piece-row");
@@ -12836,7 +12836,7 @@ function syncKnifePanel() {
 
 function placeBlockOnTile() {
   if (tileBlock.grams > 0.005) {
-    showToast(`Tile already holds a ${formatGrams(tileBlock.grams)} ${SOLID_STOCK[tileBlock.solidId].formula} block — cut it or pick its pieces first`, 4400);
+    showToast(`Tile already holds a ${formatGrams(tileBlock.grams)} ${SOLID_STOCK[tileBlock.solidId].formula} block — cut it (whole block is allowed) or press Clear tile to return it to stock`, 4400);
     return false;
   }
   tileBlock = { solidId: selectedBlockId, grams: Math.round(blockGrams * 100) / 100, freshCutMs: 0 };
@@ -12855,20 +12855,34 @@ function cutTileBlock() {
     showToast("No block on the tile — place an ice block, sugar cube or sodium piece first");
     return false;
   }
-  const pieceG = Math.round(Math.min(cutGrams, tileBlock.grams - 0.1) * 100) / 100;
-  if (pieceG < 0.1) {
-    showToast(`Block is only ${formatGrams(tileBlock.grams)} — cut a smaller piece (min 0.10 g, leave some block)`);
+  // v2.18.1: cutting the ENTIRE remaining block is allowed as the final
+  // piece (tile ends empty) — a tiny remnant can never get stuck. If the
+  // requested cut is bigger than the block, take the whole block and say
+  // so in the toast instead of silently capping the amount.
+  const remainingG = Math.round(tileBlock.grams * 100) / 100;
+  const requestedG = Math.round(cutGrams * 100) / 100;
+  const wholeBlock = requestedG >= remainingG;
+  const pieceG = wholeBlock ? remainingG : requestedG;
+  if (pieceG < 0.1 && !wholeBlock) {
+    showToast(`Cut piece is too small — minimum cut is 0.10 g (or cut the whole ${formatGrams(remainingG)} block)`);
     return false;
   }
+  const adjusted = requestedG !== pieceG;
   const solidId = tileBlock.solidId;
-  tileBlock.grams = Math.round((tileBlock.grams - pieceG) * 100) / 100;
-  tileBlock.freshCutMs = performance.now();
+  const leftG = Math.round((remainingG - pieceG) * 100) / 100;
+  tileBlock = leftG > 0.005
+    ? { solidId, grams: leftG, freshCutMs: performance.now() }
+    : { solidId: null, grams: 0, freshCutMs: 0 };
   tilePieces.push({ solidId, grams: pieceG });
   syncKnifeVisual(); syncKnifePanel();
   const solid = SOLID_STOCK[solidId];
+  const adjustedNote = adjusted
+    ? ` Cut adjusted: you asked ${formatGrams(requestedG)} but the block was only ${formatGrams(remainingG)}, so the whole block is the piece.`
+    : "";
+  const leftNote = leftG > 0.005 ? `Block left ${formatGrams(leftG)}.` : "Tile is now empty — place a new block any time.";
   showToast(solidId === "sodium"
-    ? `Cut ${formatGrams(pieceG)} sodium — fresh cut surface is shiny silver, it will dull in air (oxidises). Block left ${formatGrams(tileBlock.grams)}. Total mass conserved.`
-    : `Cut ${formatGrams(pieceG)} ${solid.formula} piece — block left ${formatGrams(tileBlock.grams)}. Mass conserved exact. Pick the piece onto the spatula.`, 5200);
+    ? `Cut ${formatGrams(pieceG)} sodium — fresh cut surface is shiny silver, it will dull in air (oxidises). ${leftNote} Total mass conserved.${adjustedNote}`
+    : `Cut ${formatGrams(pieceG)} ${solid.formula} piece — ${leftNote} Mass conserved exact. Pick the piece onto the spatula.${adjustedNote}`, 5200);
   playLabImpactSound("tool_metal");
   // Knife chop animation (real time, brief).
   const knife = knife3DGroup?.userData?.knifeMesh;
@@ -12876,6 +12890,27 @@ function cutTileBlock() {
     knife.position.y = 0.42;
     setTimeout(() => { knife.position.y = 0.13; }, 160);
   }
+  return true;
+}
+
+// v2.18.1: return everything on the tile (block remnant + cut pieces)
+// to stock so a new block can always be placed. Mass is conserved —
+// nothing is deleted, it goes back to the stock jar.
+function clearTile() {
+  const parts = [];
+  if (tileBlock.grams > 0.005 && tileBlock.solidId) {
+    parts.push(`${formatGrams(tileBlock.grams)} ${SOLID_STOCK[tileBlock.solidId].label}`);
+  }
+  tilePieces.forEach(pc => parts.push(`${formatGrams(pc.grams)} ${SOLID_STOCK[pc.solidId].label} piece`));
+  if (!parts.length) {
+    showToast("Tile is already empty — place a block first");
+    return false;
+  }
+  tileBlock = { solidId: null, grams: 0, freshCutMs: 0 };
+  tilePieces = [];
+  syncKnifeVisual(); syncKnifePanel();
+  showToast(`Tile cleared — returned to stock: ${parts.join(", ")}. Place a new block any time.`, 5200);
+  playLabImpactSound("tool_metal");
   return true;
 }
 
@@ -18868,6 +18903,7 @@ function bindEventListeners() {
   on($("#knife-cut-grams"), "change", evt => { cutGrams = Math.max(0.1, Math.min(100, Number(evt.target.value) || 8)); evt.target.value = String(cutGrams); });
   on($("#knife-place-btn"), "click", () => placeBlockOnTile());
   on($("#knife-cut-btn"), "click", () => cutTileBlock());
+  on($("#knife-clear-btn"), "click", () => clearTile());
   syncMortarPanel(); syncKnifePanel();
   // v2.18.0 probe hook (read-only): mortar + tile + pieces.
   window.__labCut = () => ({
