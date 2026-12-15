@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.15.13 · 2026-12-14</span>
+              <span class="version-text">v2.16.0 · 2026-12-15</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -851,6 +851,19 @@ export const legacyMarkup = `<main class="app-shell">
                 <strong class="card-title">Magnetic Stirrer</strong>
               </div>
             </article>
+            <article class="measuring-card" id="card-freezer" data-type="freezer" tabindex="0" role="button" aria-label="Lab Freezer">
+              <div class="card-header-row">
+                <div class="card-type-icon freezer-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M12 2.5v19M4.8 6.5l14.4 11M19.2 6.5l-14.4 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    <path d="M12 2.5 9.8 4.7M12 2.5l2.2 2.2M12 21.5l-2.2-2.2M12 21.5l2.2-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </div>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Lab Freezer</strong>
+              </div>
+            </article>
           </div>
 
           <!-- Burner details (opens below the cards) -->
@@ -1121,6 +1134,52 @@ export const legacyMarkup = `<main class="app-shell">
               <div class="dock-dropper-hint" id="stirrer-vessel-tag">No vessel on the plate — drag a vessel onto it</div>
               <button class="burner-preset-btn" id="stirrer-sound-chip" type="button" aria-pressed="true">🔊 Sound: On</button>
               <div class="dock-dropper-hint">Stirs only, no heat.</div>
+            </div>
+          </div>
+          <!-- v2.16.0 — Lab Freezer details (opens below the cards) -->
+          <div id="freezer-details" hidden>
+            <div class="thermo-studio-section burner-control-studio" id="freezer-controls-studio">
+              <div class="studio-section-title">
+                <span>FREEZER &amp; CRYO CONTROLS</span>
+                <div class="burner-header-controls">
+                  <div class="burner-unit-switch" role="group" aria-label="Freezer Temperature Scale">
+                    <button class="burner-unit-btn is-active" data-burner-unit="C" type="button" title="Centigrade (°C)">°C</button>
+                    <button class="burner-unit-btn" data-burner-unit="F" type="button" title="Fahrenheit (°F)">°F</button>
+                    <button class="burner-unit-btn" data-burner-unit="K" type="button" title="Kelvin (K)">K</button>
+                  </div>
+                  <span class="burner-status-pill" id="freezer-status">No freezer on bench</span>
+                </div>
+              </div>
+              <div class="burner-power-row">
+                <button class="burner-rocker-btn" id="freezer-power-toggle" type="button" aria-pressed="false">
+                  <span class="burner-led" id="freezer-power-led" aria-hidden="true"></span>
+                  <span id="freezer-power-label">START COOLING</span>
+                </button>
+                <span class="burner-unit-tag" id="freezer-selected-unit">No freezer on bench</span>
+              </div>
+              <div class="burner-slider-group">
+                <div class="burner-slider-row">
+                  <div class="burner-slider-label">
+                    <span>Setpoint</span>
+                    <strong id="freezer-temp-val">-20.0 °C</strong>
+                  </div>
+                  <input type="range" id="freezer-temp-slider" class="burner-range-input" min="-273" max="10" step="1" value="-20" aria-label="Freezer setpoint in degrees Centigrade" />
+                  <div class="burner-preset-row">
+                    <button class="burner-preset-btn" data-freezer-preset="-20" type="button">-20 Freezer</button>
+                    <button class="burner-preset-btn" data-freezer-preset="-80" type="button">-80 Ultra-low</button>
+                    <button class="burner-preset-btn" data-freezer-preset="-196" type="button">-196 LN₂</button>
+                    <button class="burner-preset-btn" data-freezer-preset="-269" type="button">-269 Helium</button>
+                  </div>
+                </div>
+                <div class="balance-formula-row">
+                  <input type="number" id="freezer-temp-input" class="balance-formula-input" min="-273.15" max="10" step="0.01" value="-20.00" placeholder="Exact °C (min -273.15)" aria-label="Exact freezer setpoint in degrees Centigrade"/>
+                  <button type="button" id="freezer-temp-set-btn" class="balance-key-btn is-apply">Set °C</button>
+                </div>
+              </div>
+              <div class="burner-thermal-readout" id="freezer-target-readout">Add a Lab Freezer, drag a vessel into it, then start cooling.</div>
+              <div class="dock-dropper-hint" id="freezer-freezing-point">Freezing points: He −272.2 °C (needs pressure) · H₂ −259.2 · Ne −248.6 · O₂ −218.8 · N₂ −210.0 · Hg −38.8 · Water 0.0 °C</div>
+              <button class="burner-preset-btn" id="freezer-sound-chip" type="button" aria-pressed="true">🔊 Sound: On</button>
+              <div class="dock-dropper-hint">Cools only, no heat. Absolute zero −273.15 °C (0 K) is the limit — nothing can be colder.</div>
             </div>
           </div>
         </div>

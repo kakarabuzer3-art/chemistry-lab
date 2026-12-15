@@ -168,6 +168,15 @@ const STIRRER_PRESETS = Object.freeze([
   { type: "stirrer", capacityMl: 220, label: "220 mm Plate", diameterMm: 220, heightMm: 52, graduationMl: 0, standard: "DIN 12880 / Standard Stir Plate (Ref)" },
   { type: "stirrer", capacityMl: 260, label: "260 mm Plate", diameterMm: 260, heightMm: 56, graduationMl: 0, standard: "DIN 12880 / Large Stir Plate" }
 ]);
+// v2.16.0 — Lab Freezer / cryogenic cold plate (Abuzer: burner ki tarah
+// freezer, elements/compounds freeze karne ke liye). capacityMl is the
+// chamber size in litres x100 (holds no liquid of its own).
+const FREEZER_PRESETS = Object.freeze([
+  { type: "freezer", capacityMl: 200, label: "20 L", diameterMm: 220, heightMm: 150, graduationMl: 0, standard: "Lab Freezer / Cryogenic Cold Plate" }
+]);
+const FREEZER_MIN_C = -273.15; // absolute zero — hard physical limit
+const FREEZER_MAX_C = 10;
+const FREEZER_DEFAULT_C = -20;
 const STIRRER_RPM_MIN = 200;
 const STIRRER_RPM_MAX = 1200;
 const STIRRER_RPM_DEFAULT = 600;
@@ -195,11 +204,15 @@ const CLEARANCE_PAD = 0.44;
 
 // ── Real Borosilicate 3.3 Thermal Limits (ISO 3819 / ISO 1773 / ISO 4142) ──
 // Source: Schott Borosilicate 3.3 technical datasheet + DIN 12331 / ASTM E438
+// v2.16.0 — minC -196: borosilicate is routinely used at liquid-nitrogen
+// temperature; the old -18 was a freezer rating, not a glass limit.
+// Below -201 the glass still shatters (cryo), and a hot vessel plunged
+// into deep cold cracks by thermal shock (shockDeltaC).
 const GLASS_THERMAL_LIMITS = Object.freeze({
-  beaker:     { minC: -18, warnC: 460, burstC: 505, shockDeltaC: 160 },
-  flask:      { minC: -18, warnC: 440, burstC: 485, shockDeltaC: 160 },
-  roundflask: { minC: -18, warnC: 455, burstC: 500, shockDeltaC: 160 },
-  testtube:   { minC: -18, warnC: 410, burstC: 455, shockDeltaC: 160 },
+  beaker:     { minC: -196, warnC: 460, burstC: 505, shockDeltaC: 160 },
+  flask:      { minC: -196, warnC: 440, burstC: 485, shockDeltaC: 160 },
+  roundflask: { minC: -196, warnC: 455, burstC: 500, shockDeltaC: 160 },
+  testtube:   { minC: -196, warnC: 410, burstC: 455, shockDeltaC: 160 },
   gaschamber: { minC: -273, warnC: 980, burstC: 1150, shockDeltaC: 280 },
 });
 
@@ -388,6 +401,7 @@ let gaschamberSeq = 1;
 let burnerSeq = 1;
 let scaleSeq = 1;
 let stirrerSeq = 1; // v2.14.7 — ST### ids for magnetic stirrers
+let freezerSeq = 1; // v2.16.0 — FZ### ids for lab freezers
 
 const defaultGasChamberSettings = {
   specId: "gas:nitrogen",
@@ -650,6 +664,8 @@ function setBurnerTempUnit(unit, { syncThermometer = true, announce = true } = {
   updateThermometerVisuals(true);
   updateThermometerHud();
   syncBurnerControlRoomUI();
+  for (const fz of getActiveFreezers()) syncFreezer3DVisuals(fz, simTimeSec);
+  syncFreezerControlRoomUI();
   populateBurnerSpectraSelect($("#burner-element-search")?.value || "");
   if (announce) {
     const label = unit === "K" ? "Kelvin (K)" : (unit === "F" ? "Fahrenheit (°F)" : "Centigrade (°C)");
@@ -829,12 +845,13 @@ let lastRotShadowMs = 0; // throttles shadow-map refreshes while rotating
 function rotateApparatusBy(item, stepRad) {
   if (!item?.group || !stepRad) return;
   item.group.rotation.y += stepRad;
-  if (item.type === "stirrer" || item.type === "burner" || item.type === "scale") {
+  if (item.type === "stirrer" || item.type === "burner" || item.type === "scale" || item.type === "freezer") {
     for (const other of activeApparatusMap.values()) {
       if (!other || other.deleted || other === item) continue;
       const mountedHere = other.mountedOnStirrerId === item.id
         || other.mountedOnBurnerId === item.id
-        || other.mountedOnScaleId === item.id;
+        || other.mountedOnScaleId === item.id
+        || other.mountedOnFreezerId === item.id;
       if (!mountedHere || !other.group) continue;
       const cx = item.group.position.x, cz = item.group.position.z;
       const dx = other.group.position.x - cx;
@@ -880,6 +897,7 @@ function getApparatusDisplayName(item) {
   if (!item || !item.preset) return "Apparatus";
   if (item.type === "burner") return `${item.preset.label} Electric Burner`;
   if (item.type === "stirrer") return `${item.preset.label} Magnetic Stirrer`;
+  if (item.type === "freezer") return `${item.preset.label} Lab Freezer`;
   if (item.type === "scale") return `${item.preset.label} Digital Balance`;
   if (item.type === "gaschamber") {
     // v2.14.5 — an empty chamber is named honestly instead of "(—)".
@@ -909,7 +927,7 @@ function getPreset(type, capacity) {
               ? SCALE_PRESETS
               : (type === "stirrer"
                 ? STIRRER_PRESETS
-                : (type === "burner" ? BURNER_PRESETS : BEAKER_PRESETS))))));
+                : (type === "burner" ? BURNER_PRESETS : (type === "freezer" ? FREEZER_PRESETS : BEAKER_PRESETS)))))));
   return list.find(p => p.capacityMl === Number(capacity)) || list[0];
 }
 
@@ -3079,11 +3097,12 @@ function syncLabSoundUI() {
     soundBtn.setAttribute("title", labSoundOn ? "Mute lab sounds" : "Unmute lab sounds");
     soundBtn.textContent = labSoundOn ? "🔊" : "🔇";
   }
-  const chip = $("#stirrer-sound-chip");
-  if (chip) {
-    chip.textContent = labSoundOn ? "🔊 Sound: On" : "🔇 Sound: Off — tap to unmute";
-    chip.setAttribute("aria-pressed", String(labSoundOn));
-    chip.classList.toggle("is-off", !labSoundOn);
+  for (const chip of [$("#stirrer-sound-chip"), $("#freezer-sound-chip")]) {
+    if (chip) {
+      chip.textContent = labSoundOn ? "🔊 Sound: On" : "🔇 Sound: Off — tap to unmute";
+      chip.setAttribute("aria-pressed", String(labSoundOn));
+      chip.classList.toggle("is-off", !labSoundOn);
+    }
   }
 }
 function toggleLabSound() {
@@ -3094,8 +3113,10 @@ function toggleLabSound() {
   // user gesture, so running stirrers may start humming right away.
   if (labSoundOn) {
     for (const st of getActiveStirrers()) if (st.stirrerState?.on) startStirrerHum(st);
+    for (const fz of getActiveFreezers()) if (fz.freezerState?.on) startFreezerHum(fz);
   } else {
     stopAllStirrerHums();
+    stopAllFreezerHums();
   }
   showToast(labSoundOn ? "Lab sounds on" : "Lab sounds muted");
 }
@@ -3776,6 +3797,47 @@ function findAvailableStirrerAt(x, z, excludeVesselId = null, candidateRadius = 
   return closest;
 }
 
+// ── v2.16.0 — Lab Freezer stations ──
+function getActiveFreezers() {
+  const res = [];
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "freezer" && !it.deleted) res.push(it);
+  }
+  return res;
+}
+function getPrimaryFreezer() {
+  if (selectedApparatusId) {
+    const sel = activeApparatusMap.get(selectedApparatusId);
+    if (sel?.type === "freezer" && !sel.deleted) return sel;
+  }
+  let last = null;
+  for (const it of activeApparatusMap.values()) {
+    if (it.type === "freezer" && !it.deleted) last = it;
+  }
+  return last;
+}
+function getVesselMountedOnFreezer(freezerId) {
+  for (const it of activeApparatusMap.values()) {
+    if (it.type !== "burner" && it.type !== "scale" && it.type !== "stirrer" && it.type !== "freezer" && !it.deleted && it.mountedOnFreezerId === freezerId) return it;
+  }
+  return null;
+}
+function findAvailableFreezerAt(x, z, excludeVesselId = null, candidateRadius = 0.42) {
+  let closest = null;
+  let minDist = Infinity;
+  for (const fz of getActiveFreezers()) {
+    const occupiedBy = getVesselMountedOnFreezer(fz.id);
+    if (occupiedBy && occupiedBy.id !== excludeVesselId) continue;
+    const snapRadius = Math.max(fz.radiusWorld * 0.92, fz.radiusWorld * 0.45 + candidateRadius * 0.70);
+    const dist = Math.hypot(x - fz.position.x, z - fz.position.z);
+    if (dist <= snapRadius && dist < minDist) {
+      closest = fz;
+      minDist = dist;
+    }
+  }
+  return closest;
+}
+
 function getScalePanWorldXZ(scaleItem) {
   if (!scaleItem) return { x: 0, z: 0 };
   const offZ = scaleItem.scaleState?.panOffsetZ ?? 0;
@@ -3807,6 +3869,7 @@ function findAvailableMountStation(x, z, excludeVesselId = null, candidateRadius
   const b = findAvailableBurnerAt(x, z, excludeVesselId, candidateRadius);
   const s = findAvailableScaleAt(x, z, excludeVesselId, candidateRadius);
   const st = findAvailableStirrerAt(x, z, excludeVesselId, candidateRadius);
+  const fz = findAvailableFreezerAt(x, z, excludeVesselId, candidateRadius);
   // Nearest free station wins; a vessel mounts on ONE station at a time.
   const cands = [];
   if (b) cands.push({ kind: "burner", item: b, d: Math.hypot(x - b.position.x, z - b.position.z) });
@@ -3815,6 +3878,7 @@ function findAvailableMountStation(x, z, excludeVesselId = null, candidateRadius
     cands.push({ kind: "scale", item: s, d: Math.hypot(x - sp.x, z - sp.z) });
   }
   if (st) cands.push({ kind: "stirrer", item: st, d: Math.hypot(x - st.position.x, z - st.position.z) });
+  if (fz) cands.push({ kind: "freezer", item: fz, d: Math.hypot(x - fz.position.x, z - fz.position.z) });
   if (!cands.length) return null;
   cands.sort((a, b2) => a.d - b2.d);
   return { kind: cands[0].kind, item: cands[0].item };
@@ -3828,7 +3892,7 @@ function getVesselMountedOnBurner(burnerId) {
 }
 
 function getVesselBaseY(item) {
-  if (!item || item.type === "burner" || item.type === "scale" || item.type === "stirrer") return 0;
+  if (!item || item.type === "burner" || item.type === "scale" || item.type === "stirrer" || item.type === "freezer") return 0;
   if (item.mountedOnBurnerId) {
     const burner = activeApparatusMap.get(item.mountedOnBurnerId);
     if (burner && !burner.deleted && burner.burnerState) {
@@ -3845,6 +3909,12 @@ function getVesselBaseY(item) {
     const stirrer = activeApparatusMap.get(item.mountedOnStirrerId);
     if (stirrer && !stirrer.deleted && stirrer.stirrerState) {
       return stirrer.stirrerState.plateTopY;
+    }
+  }
+  if (item.mountedOnFreezerId) {
+    const freezer = activeApparatusMap.get(item.mountedOnFreezerId);
+    if (freezer && !freezer.deleted && freezer.freezerState) {
+      return freezer.freezerState.plateTopY;
     }
   }
   return item.baseY || 0;
@@ -5261,6 +5331,10 @@ function startShaking() {
     showToast("Select a vessel with liquid first, then hold Shake (S)");
     return;
   }
+  if (isLiquidFrozen(item)) {
+    showToast("❄ Frozen solid — shaking cannot mix ice. Melt it first.", 3800);
+    return;
+  }
   if (!item.liquid.layers) {
     // v2.14.10 — visible "nothing to mix": a short wiggle + a toast that
     // names the missing step, instead of a silent no-op.
@@ -5432,7 +5506,8 @@ function tickMixing(dt, simDt = dt) {
     const refs = st.group?.userData?.stirrerRefs;
     if (refs?.spinner) refs.spinner.rotation.y = state.angle;
     const bar = vessel?.stirBarMesh;
-    if (bar) bar.rotation.y = state.angle;
+    // v2.16.0 — stir bar stalls in ice: plate spins, bar cannot.
+    if (bar && !isLiquidFrozen(vessel)) bar.rotation.y = state.angle;
     if (refs?.blurMat) {
       const visRadPerRealSec = visRadPerLabSec * Math.max(0, timeScale);
       refs.blurMat.opacity = Math.min(0.32, Math.max(0, (visRadPerRealSec - 10) / 60));
@@ -5455,7 +5530,7 @@ function tickMixing(dt, simDt = dt) {
     // 1200 RPM): fast enough to read as violent stirring, slow enough that
     // the asymmetric foam arms never strobe into a static pattern.
     state.swirlAngle = (state.swirlAngle + inc * 0.4) % (Math.PI * 2);
-    if (vessel?.liquid && (vessel.liquid.volumeMl ?? 0) > 0) {
+    if (vessel?.liquid && (vessel.liquid.volumeMl ?? 0) > 0 && !isLiquidFrozen(vessel)) {
       const ud = vessel.liquid.meshGroup?.userData;
       // v2.15.4 — deeper funnel (was 0.58R/0.62H): at Abuzer's bench angle
       // the surface ellipse is thin, so the dip must be dramatic to read.
@@ -5491,7 +5566,7 @@ function tickMixing(dt, simDt = dt) {
     }
     // Mixing merge on true lab time (at 50× a layered vessel homogenises
     // in a few frames — 50 lab-seconds really pass per real second).
-    if (vessel?.liquid?.layers && state.rpmCurrent > 5) {
+    if (vessel?.liquid?.layers && state.rpmCurrent > 5 && !isLiquidFrozen(vessel)) {
       const mg = vessel.liquid.meshGroup;
       if (mg) mg.position.x = Math.sin(state.angle * 3) * 0.012 * Math.min(1, state.rpmCurrent / 600);
       const rate = (Math.min(STIRRER_RPM_MAX, state.rpmCurrent) / STIRRER_RPM_MAX) * 0.45; // v2.15.11 no 23%-at-idle floor
@@ -5632,6 +5707,7 @@ function updateApparatusLiquid(item) {
   group.add(newLiqGroup);
   liquid.meshGroup = newLiqGroup;
   liquid.material = material;
+  syncIceVisual(item); // v2.16.0 — ice surface follows volume rebuilds
 }
 
 // --- HIGHLIGHTED SUBTLE UPPER-COLLAR THERMAL READOUT ON EVERY VESSEL ---
@@ -8389,6 +8465,421 @@ function create3DStirrerGroup(preset, id) {
   return group;
 }
 
+
+// ── v2.16.0 — Lab Freezer: builder, display, visuals, panel, hum ──
+// Graphite/steel/gold family like burner+stirrer. Open-top chest with a
+// cold plate the vessel sits on, an open lid at the back, frost vapour
+// when cold, and an HD front display (set + actual, exact °C/°F/K).
+function freezerZoneLabel(setpointC) {
+  if (setpointC <= -260) return "HELIUM CRYO";
+  if (setpointC <= -180) return "LIQUID N₂ ZONE";
+  if (setpointC <= -60) return "ULTRA-LOW";
+  if (setpointC <= -5) return "FREEZER";
+  if (setpointC <= 2) return "ICE POINT";
+  return "CHILLER";
+}
+// Freezing point of the vessel contents. Pure water 0.00 °C exact; 0.1 M
+// solutions freeze a little below 0 (freezing-point depression, Kf=1.86:
+// 0.1 M NaCl i≈2 → −0.37, HCl/NaOH similar, CuSO4/AgNO3 i≈2 → −0.37).
+// Labelled typical — school-lab approximation, not analytical data.
+function liquidFreezingPointC(item) {
+  const comp = item?.liquid?.chemComposition;
+  if (!comp) return { fpC: 0, label: "Water · 0.0 °C (exact)" };
+  const solute = (comp.hcl || 0) + (comp.naoh || 0) + (comp.nacl || 0) + (comp.agno3 || 0) + (comp.cuso4 || 0);
+  const volL = Math.max(0.001, (item.liquid.volumeMl || 0) / 1000);
+  const molality = solute / volL;
+  if (molality < 0.005) return { fpC: 0, label: "Water · 0.0 °C (exact)" };
+  const fpC = -1.86 * 2 * molality;
+  return { fpC, label: `Solution · ${fpC.toFixed(2)} °C (typical, freezing-point depression)` };
+}
+function isLiquidFrozen(item) {
+  return (item?.liquid?.frozenFraction ?? 0) > 0.5;
+}
+function drawFreezerDisplay(item) {
+  const refs = item?.group?.userData?.freezerRefs;
+  if (!refs?.dispCtx) return;
+  const st = item.freezerState;
+  const ctx = refs.dispCtx;
+  const W = 640, H = 400;
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#0b1622";
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#c8a464";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, W - 12, H - 12);
+  ctx.fillStyle = "#7dd3fc";
+  ctx.font = "700 34px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("LAB FREEZER", 28, 52);
+  ctx.textAlign = "right";
+  ctx.fillStyle = st.on ? "#4ade80" : "#94a3b8";
+  ctx.fillText(st.on ? "● COOLING" : "○ OFF", W - 28, 52);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "400 30px system-ui, sans-serif";
+  ctx.fillText("Actual", 28, 118);
+  ctx.font = "800 92px system-ui, sans-serif";
+  ctx.fillStyle = "#bae6fd";
+  ctx.fillText(formatBurnerTemp(st.actualC, burnerTempUnit, 1), 28, 212);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "400 30px system-ui, sans-serif";
+  ctx.fillText(`Set ${formatBurnerTemp(st.setpointC, burnerTempUnit, 1)} · ${freezerZoneLabel(st.setpointC)}`, 28, 272);
+  ctx.font = "400 27px system-ui, sans-serif";
+  ctx.fillStyle = "#94a3b8";
+  ctx.fillText(`${st.setpointC.toFixed(2)} °C = ${(st.setpointC * 9 / 5 + 32).toFixed(2)} °F = ${(st.setpointC + 273.15).toFixed(2)} K`, 28, 322);
+  ctx.fillText("Absolute zero −273.15 °C is the limit", 28, 362);
+  refs.dispTex.needsUpdate = true;
+}
+function create3DFreezerGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Lab Freezer ${id} · ${preset.label}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = "freezer";
+  group.userData.capacityMl = preset.capacityMl;
+  const R = (preset.diameterMm / 2) * SCALE_FACTOR; // 220 mm → 1.32
+  const W = R * 2, D = R * 1.72, H = 0.92;
+  const plateTopY = 0.58;
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, metalness: 0.58, roughness: 0.36 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x1b212a, metalness: 0.58, roughness: 0.42 });
+  const brushedSteel = new THREE.MeshStandardMaterial({ color: 0x8a97a5, metalness: 0.90, roughness: 0.26 });
+  const satinSteel = new THREE.MeshStandardMaterial({ color: 0x5c6774, metalness: 0.82, roughness: 0.30 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xc8a464, emissive: 0xc8a464, emissiveIntensity: 0.30, metalness: 0.9, roughness: 0.22 });
+  const coldMat = new THREE.MeshStandardMaterial({ color: 0x9fc6d8, metalness: 0.55, roughness: 0.38, emissive: 0x1d4e63, emissiveIntensity: 0.25 });
+  const add = (mesh, x, y, z) => { mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); return mesh; };
+  // Plinth + body shell (open top: floor + 4 walls so the vessel sits IN)
+  add(new THREE.Mesh(new THREE.BoxGeometry(W * 1.04, 0.09, D * 1.04), plinthMat), 0, 0.045, 0);
+  add(new THREE.Mesh(new THREE.BoxGeometry(W, plateTopY - 0.06, D), graphite), 0, (plateTopY - 0.06) / 2 + 0.06, 0);
+  const wallT = 0.09, wallH = H - plateTopY;
+  add(new THREE.Mesh(new THREE.BoxGeometry(W, wallH, wallT), graphite), 0, plateTopY + wallH / 2, D / 2 - wallT / 2);
+  add(new THREE.Mesh(new THREE.BoxGeometry(W, wallH, wallT), graphite), 0, plateTopY + wallH / 2, -D / 2 + wallT / 2);
+  add(new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, D), graphite), -W / 2 + wallT / 2, plateTopY + wallH / 2, 0);
+  add(new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, D), graphite), W / 2 - wallT / 2, plateTopY + wallH / 2, 0);
+  // Cold plate (seat) + frost ring + gold rim trim
+  const plate = add(new THREE.Mesh(new THREE.CylinderGeometry(R * 0.78, R * 0.78, 0.05, 56), coldMat), 0, plateTopY - 0.025, 0);
+  const frostMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0, depthWrite: false });
+  const frost = new THREE.Mesh(new THREE.RingGeometry(R * 0.30, R * 0.80, 56), frostMat);
+  frost.rotation.x = -Math.PI / 2;
+  frost.position.y = plateTopY + 0.004;
+  frost.renderOrder = 2;
+  group.add(frost);
+  // Gold rim FRAME (4 bars) — never a solid slab over the well.
+  add(new THREE.Mesh(new THREE.BoxGeometry(W + 0.04, 0.035, 0.10), goldMat), 0, H + 0.01, D / 2 - 0.03);
+  add(new THREE.Mesh(new THREE.BoxGeometry(W + 0.04, 0.035, 0.10), goldMat), 0, H + 0.01, -D / 2 + 0.03);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.035, D + 0.04), goldMat), -W / 2 + 0.03, H + 0.01, 0);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.035, D + 0.04), goldMat), W / 2 - 0.03, H + 0.01, 0);
+  // Open lid hinged at the back, steel inside face
+  const lid = new THREE.Group();
+  lid.position.set(0, H, -D / 2);
+  const lidPanel = new THREE.Mesh(new THREE.BoxGeometry(W, 0.07, D * 0.92), graphite);
+  lidPanel.position.set(0, 0.035, D * 0.46);
+  lidPanel.castShadow = true;
+  lid.add(lidPanel);
+  const lidInner = new THREE.Mesh(new THREE.BoxGeometry(W * 0.92, 0.02, D * 0.84), satinSteel);
+  lidInner.position.set(0, -0.005, D * 0.46);
+  lid.add(lidInner);
+  lid.rotation.x = -1.92; // open, leaning back
+  group.add(lid);
+  // Cold vapour: soft discs drifting up from the well when cold
+  const vapourMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const vapour = [];
+  for (let i = 0; i < 7; i++) {
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.30 + (i % 3) * 0.12, 24), vapourMat);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.set(Math.cos(i * 2.4) * R * 0.45, plateTopY + 0.10 + i * 0.07, Math.sin(i * 2.4) * R * 0.38);
+    disc.renderOrder = 3;
+    disc.userData.phase = i * 0.9;
+    group.add(disc);
+    vapour.push(disc);
+  }
+  // Front HD display + power button + LED
+  const dispCanvas = document.createElement("canvas");
+  dispCanvas.width = 1280; dispCanvas.height = 800;
+  const dispCtx = dispCanvas.getContext("2d");
+  const dispTex = hdDisplayTexture(new THREE.CanvasTexture(dispCanvas));
+  const bezel = add(new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.74, 0.04), satinSteel), -0.28, 0.34, D / 2 + 0.01);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.06, 0.66), new THREE.MeshBasicMaterial({ map: dispTex, toneMapped: false }));
+  screen.position.set(-0.28, 0.34, D / 2 + 0.035);
+  group.add(screen);
+  const powerMat = new THREE.MeshStandardMaterial({ color: 0xd8b978, emissive: 0xe8c987, emissiveIntensity: 0.18, metalness: 0.6, roughness: 0.35 });
+  const powerBtn = new THREE.Mesh(createChamferBoxGeometry(0.30, 0.22, 0.07, 0.01), powerMat);
+  powerBtn.position.set(0.72, 0.42, D / 2 + 0.03);
+  powerBtn.castShadow = true;
+  powerBtn.userData.freezerControl = "power";
+  group.add(powerBtn);
+  const powerHit = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.38, 0.24), new THREE.MeshBasicMaterial({ visible: false }));
+  powerHit.position.set(0.72, 0.42, D / 2 + 0.05);
+  powerHit.userData.freezerControl = "power";
+  group.add(powerHit);
+  const ledMat = new THREE.MeshStandardMaterial({ color: 0x3a434e, roughness: 0.3, metalness: 0.2, emissive: 0x0d1117 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 12), ledMat);
+  led.position.set(0.72, 0.16, D / 2 + 0.03);
+  group.add(led);
+  // Selection ring (direct child, stirrer pattern)
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
+    new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.scale.set(R * 1.22, R * 1.22, 1);
+  ring.position.y = 0.006;
+  ring.visible = false;
+  ring.renderOrder = 1;
+  ring.userData.isHighlightRing = true;
+  group.add(ring);
+  group.userData.freezerRefs = { plateTopY, dispCanvas, dispCtx, dispTex, ledMat, powerMat, frostMat, vapourMat, vapour, coldMat, lastDispSig: "" };
+  group.traverse(child => {
+    if (child.isMesh) {
+      child.userData.beakerId = id;
+      child.frustumCulled = false;
+    }
+  });
+  return group;
+}
+function syncFreezer3DVisuals(item, labTimeSec = simTimeSec) {
+  const refs = item?.group?.userData?.freezerRefs;
+  if (!refs || !item.freezerState) return;
+  const st = item.freezerState;
+  const coldFrac = Math.max(0, Math.min(1, (10 - st.actualC) / 90));
+  refs.frostMat.opacity = st.on ? coldFrac * 0.75 : coldFrac * 0.35;
+  refs.vapourMat.opacity = st.on ? coldFrac * 0.30 : 0;
+  for (const disc of refs.vapour) {
+    const bob = Math.sin(labTimeSec * 0.9 + disc.userData.phase) * 0.05;
+    disc.position.y = st.plateTopY + 0.16 + ((disc.userData.phase * 0.13 + labTimeSec * 0.05) % 0.45) + bob;
+    disc.rotation.z = labTimeSec * 0.15 + disc.userData.phase;
+  }
+  refs.ledMat.emissive.setHex(st.on ? 0x38bdf8 : 0x0d1117);
+  refs.ledMat.color.setHex(st.on ? 0x7dd3fc : 0x3a434e);
+  refs.powerMat.emissiveIntensity = st.on ? 0.65 : 0.18;
+  refs.coldMat.emissiveIntensity = st.on ? 0.25 + coldFrac * 0.55 : 0.12;
+  const sig = `${st.on}|${st.setpointC.toFixed(2)}|${st.actualC.toFixed(1)}|${burnerTempUnit}`;
+  if (sig !== refs.lastDispSig) {
+    refs.lastDispSig = sig;
+    drawFreezerDisplay(item);
+  }
+}
+// Compressor hum — stirrer-hum shape: low triangle + harmonics, gain
+// follows cooling load, silent when off/paused/muted.
+const freezerHumNodes = new Map();
+function ensureFreezerHumNode(fz) {
+  if (!fz || freezerHumNodes.has(fz.id)) return freezerHumNodes.get(fz?.id) || null;
+  if (!isSceneBooted || typeof window === "undefined" || !isLabSoundOn()) return null;
+  try {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return null;
+    if (!labAudioCtx) labAudioCtx = new AudioCtor();
+    if (labAudioCtx.state === "suspended") labAudioCtx.resume().catch(() => {});
+    const ctx = labAudioCtx;
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0, ctx.currentTime);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    master.connect(analyser);
+    analyser.connect(ctx.destination);
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(72, ctx.currentTime);
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.85, ctx.currentTime);
+    osc.connect(oscGain).connect(master);
+    const harm = ctx.createOscillator();
+    harm.type = "sine";
+    harm.frequency.setValueAtTime(144, ctx.currentTime);
+    const harmGain = ctx.createGain();
+    harmGain.gain.setValueAtTime(0.45, ctx.currentTime);
+    harm.connect(harmGain).connect(master);
+    osc.start();
+    harm.start();
+    const node = { osc, harm, master, analyser };
+    freezerHumNodes.set(fz.id, node);
+    return node;
+  } catch { return null; }
+}
+function startFreezerHum(fz) {
+  if (!fz?.freezerState?.on) return;
+  ensureFreezerHumNode(fz);
+  if (labAudioCtx && labAudioCtx.state !== "running") labAudioCtx.resume().catch(() => {});
+  syncFreezerHum(fz);
+}
+function syncFreezerHum(fz) {
+  const node = freezerHumNodes.get(fz?.id);
+  if (!node || !labAudioCtx) return;
+  const st = fz.freezerState;
+  const running = st.on && isLabSoundOn() && timeScale > 0;
+  const load = Math.max(0, Math.min(1, Math.abs(st.actualC - st.setpointC) / 60));
+  const target = running ? 0.05 + load * 0.10 : 0;
+  node.master.gain.setTargetAtTime(target, labAudioCtx.currentTime, 0.25);
+  const freq = 66 + load * 26;
+  node.osc.frequency.setTargetAtTime(freq, labAudioCtx.currentTime, 0.3);
+  node.harm.frequency.setTargetAtTime(freq * 2, labAudioCtx.currentTime, 0.3);
+}
+function stopFreezerHum(fz) {
+  const node = freezerHumNodes.get(typeof fz === "string" ? fz : fz?.id);
+  if (!node) return;
+  try {
+    node.master.gain.setTargetAtTime(0, labAudioCtx.currentTime, 0.08);
+    const n = node;
+    setTimeout(() => { try { n.osc.stop(); n.harm.stop(); n.master.disconnect(); } catch {} }, 350);
+  } catch {}
+  freezerHumNodes.delete(typeof fz === "string" ? fz : fz?.id);
+}
+function stopAllFreezerHums() {
+  for (const fz of getActiveFreezers()) stopFreezerHum(fz);
+}
+function setFreezerSetpoint(fz, setpointC, { announce = false } = {}) {
+  if (!fz?.freezerState) return null;
+  const raw = Number(setpointC);
+  if (!Number.isFinite(raw)) return null;
+  const clamped = Math.max(FREEZER_MIN_C, Math.min(FREEZER_MAX_C, raw));
+  if (raw < FREEZER_MIN_C) {
+    showToast("⚠️ Absolute zero is −273.15 °C (0 K) — nothing can be colder. Setpoint held at −273.15 °C.", 4200);
+  }
+  fz.freezerState.setpointC = clamped;
+  syncFreezer3DVisuals(fz);
+  syncFreezerControlRoomUI();
+  if (announce && raw >= FREEZER_MIN_C) showToast(`Freezer setpoint ${formatBurnerTemp(clamped, burnerTempUnit, 1)} (${freezerZoneLabel(clamped)})`);
+  return clamped;
+}
+function syncFreezerControlRoomUI() {
+  const fz = getPrimaryFreezer();
+  const statusEl = $("#freezer-status");
+  const unitEl = $("#freezer-selected-unit");
+  const powerLabel = $("#freezer-power-label");
+  const powerBtn = $("#freezer-power-toggle");
+  const slider = $("#freezer-temp-slider");
+  const valEl = $("#freezer-temp-val");
+  const readout = $("#freezer-target-readout");
+  const fpEl = $("#freezer-freezing-point");
+  if (!statusEl && !readout) return;
+  if (!fz) {
+    if (statusEl) statusEl.textContent = "No freezer on bench";
+    if (unitEl) unitEl.textContent = "No freezer on bench";
+    if (powerLabel) powerLabel.textContent = "START COOLING";
+    if (readout) readout.textContent = "Add a Lab Freezer, drag a vessel into it, then start cooling.";
+    if (fpEl) fpEl.textContent = "Freezing points: He −272.2 °C (needs pressure) · H₂ −259.2 · Ne −248.6 · O₂ −218.8 · N₂ −210.0 · Hg −38.8 · Water 0.0 °C";
+    syncLabSoundUI();
+    return;
+  }
+  const st = fz.freezerState;
+  const vessel = getVesselMountedOnFreezer(fz.id);
+  if (statusEl) statusEl.textContent = st.on
+    ? `${freezerZoneLabel(st.setpointC)} · ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)}`
+    : "STANDBY";
+  if (unitEl) unitEl.textContent = `Freezer ${fz.id}`;
+  if (powerLabel) powerLabel.textContent = st.on ? "STOP COOLING" : "START COOLING";
+  if (powerBtn) powerBtn.setAttribute("aria-pressed", String(st.on));
+  const led = $("#freezer-power-led");
+  if (led) led.classList.toggle("is-on", st.on);
+  if (slider && document.activeElement !== slider) slider.value = String(Math.round(st.setpointC));
+  if (valEl) valEl.textContent = formatBurnerTemp(st.setpointC, burnerTempUnit, 1);
+  const input = $("#freezer-temp-input");
+  if (input && document.activeElement !== input) input.value = st.setpointC.toFixed(2);
+  document.querySelectorAll("[data-freezer-preset]").forEach(btn => {
+    btn.classList.toggle("is-active", Math.abs(Number(btn.dataset.freezerPreset) - st.setpointC) < 0.01);
+  });
+  if (readout) {
+    const vesselLine = vessel
+      ? `${getApparatusDisplayName(vessel)} inside · ${formatBurnerTemp(vessel.liquid?.temperatureC ?? vessel.gasState?.temperatureC ?? 21.5, burnerTempUnit, 1)}${isLiquidFrozen(vessel) ? " · FROZEN ❄" : ""}`
+      : "No vessel inside — drag a vessel into the freezer";
+    readout.textContent = `Set ${st.setpointC.toFixed(2)} °C = ${(st.setpointC * 9 / 5 + 32).toFixed(2)} °F = ${(st.setpointC + 273.15).toFixed(2)} K · Actual ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)} · ${vesselLine}`;
+  }
+  if (fpEl) {
+    const contents = vessel?.liquid && vessel.liquid.volumeMl > 0.005
+      ? `Contents freezing point: ${liquidFreezingPointC(vessel).label}. `
+      : "";
+    fpEl.textContent = `${contents}Element freezing points: He −272.2 °C (needs pressure) · H₂ −259.2 · Ne −248.6 · O₂ −218.8 · N₂ −210.0 · Hg −38.8 · Water 0.0 °C. Glass limit ≈ −196 °C.`;
+  }
+  syncLabSoundUI();
+}
+
+// ── v2.16.0 — freezing / melting phase physics ──
+// Sensible cooling: exponential approach to the cold plate (fast when
+// far, slow when near — real heat transfer). At the freezing point the
+// temperature PINS and latent heat (334 J/g for water) is removed /
+// added as frozenFraction 0→1, exactly like boiling pins at 100 °C.
+function syncIceVisual(item) {
+  if (!item?.group || !item.liquid) return;
+  const frac = item.liquid.frozenFraction ?? 0;
+  let ice = item.group.children.find(c => c.name === "IceSurface");
+  if (frac <= 0.01 || item.liquid.volumeMl <= 0.005) {
+    if (ice) ice.visible = false;
+    return;
+  }
+  const info = getLiquidSurfaceInfo(item);
+  if (!ice) {
+    ice = new THREE.Group();
+    ice.name = "IceSurface";
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 48),
+      new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.55, metalness: 0.05, transparent: true, opacity: 0.92 })
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.name = "IceDisc";
+    ice.add(disc);
+    const frost = new THREE.Mesh(
+      new THREE.RingGeometry(0.72, 1.0, 48),
+      new THREE.MeshBasicMaterial({ color: 0xf0f9ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+    );
+    frost.rotation.x = -Math.PI / 2;
+    frost.position.y = 0.004;
+    frost.name = "IceFrost";
+    ice.add(frost);
+    item.group.add(ice);
+  }
+  ice.visible = true;
+  // Slight expansion on freezing (water ~9%): surface rises a touch.
+  ice.position.y = info.surfaceY + 0.006 + frac * info.surfaceR * 0.03;
+  ice.scale.set(info.surfaceR * 0.99, 1, info.surfaceR * 0.99);
+  const disc = ice.children.find(c => c.name === "IceDisc");
+  if (disc) disc.material.opacity = 0.35 + frac * 0.60;
+}
+function advanceVesselPhase(item, targetC, simDt) {
+  const liq = item.liquid;
+  if (!liq || simDt <= 0) return liq?.temperatureC ?? targetC;
+  const curT = liq.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+  const vol = liq.volumeMl ?? 0;
+  if (vol <= 0.005) {
+    const tau = 26;
+    liq.temperatureC = curT + (targetC - curT) * (1 - Math.exp(-simDt / tau));
+    if (Math.abs(liq.temperatureC - targetC) < 0.05) liq.temperatureC = targetC;
+    return liq.temperatureC;
+  }
+  const { fpC } = liquidFreezingPointC(item);
+  liq.frozenFraction = Math.max(0, Math.min(1, liq.frozenFraction ?? 0));
+  const massG = vol * 0.998;
+  // Cooling power proxy (W): plate coupling grows with ΔT, capped.
+  const powerW = Math.min(1500, 26 * Math.abs(targetC - fpC) + 30);
+  const latentRate = powerW / Math.max(1, massG * 334); // fraction / sim-second
+  if (targetC < fpC - 0.01 && curT <= fpC + 0.01 && liq.frozenFraction < 1) {
+    liq.temperatureC = fpC;
+    liq.frozenFraction = Math.min(1, liq.frozenFraction + latentRate * simDt);
+    if (liq.frozenFraction >= 1 && !item.frozenNotified) {
+      item.frozenNotified = true;
+      item.meltedNotified = false;
+      showToast(`❄ ${getApparatusDisplayName(item)} is FROZEN solid at ${formatBurnerTemp(fpC, burnerTempUnit, 1)} — ice expands ~9%, dropper and pH probe cannot read it.`, 4600);
+    }
+  } else if (targetC > fpC + 0.01 && curT >= fpC - 0.01 && liq.frozenFraction > 0) {
+    liq.temperatureC = fpC;
+    liq.frozenFraction = Math.max(0, liq.frozenFraction - latentRate * simDt);
+    if (liq.frozenFraction <= 0 && !item.meltedNotified) {
+      item.meltedNotified = true;
+      item.frozenNotified = false;
+      showToast(`💧 ${getApparatusDisplayName(item)} has melted — liquid again.`);
+    }
+  } else {
+    const tau = 16 + vol * 0.07; // 100 mL ≈ 23 s sensible time constant (cold-plate contact)
+    let nextT = curT + (targetC - curT) * (1 - Math.exp(-simDt / tau));
+    // Never jump across the freezing point in one frame: pin and let
+    // the latent-heat branch above convert the phase first.
+    if (targetC < fpC && curT > fpC && nextT < fpC && liq.frozenFraction < 1) nextT = fpC;
+    if (targetC > fpC && curT < fpC && nextT > fpC && liq.frozenFraction > 0) nextT = fpC;
+    if (Math.abs(nextT - targetC) < 0.05 && (liq.frozenFraction >= 1 || liq.frozenFraction <= 0)) nextT = targetC;
+    liq.temperatureC = Math.max(FREEZER_MIN_C, nextT);
+    if (liq.temperatureC > fpC + 2) item.frozenNotified = false;
+    if (liq.temperatureC < fpC - 2) item.meltedNotified = false;
+  }
+  syncIceVisual(item);
+  return liq.temperatureC;
+}
+
 function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 0, initialColor = CHEMICAL_BLUE) {
   if (preset.type === "burner") {
     return create3DBurnerGroup(preset, id);
@@ -8398,6 +8889,9 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
   }
   if (preset.type === "stirrer") {
     return create3DStirrerGroup(preset, id);
+  }
+  if (preset.type === "freezer") {
+    return create3DFreezerGroup(preset, id);
   }
   if (preset.type === "gaschamber") {
     return create3DGasChamberGroup(preset, id);
@@ -9400,6 +9894,11 @@ function generateNextId(type) {
     stirrerSeq++;
     return id;
   }
+  if (type === "freezer") {
+    const id = `FZ${String(freezerSeq).padStart(3, "0")}`;
+    freezerSeq++;
+    return id;
+  }
   const id = `B${String(beakerSeq).padStart(3, "0")}`;
   beakerSeq++;
   return id;
@@ -9757,6 +10256,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   const snapBurner = snapStation?.kind === "burner" ? snapStation.item : null;
   const snapScale = snapStation?.kind === "scale" ? snapStation.item : null;
   const snapStirrer = snapStation?.kind === "stirrer" ? snapStation.item : null;
+  const snapFreezer = snapStation?.kind === "freezer" ? snapStation.item : null;
 
   if (snapBurner) {
     targetPos = { x: snapBurner.position.x, z: snapBurner.position.z };
@@ -9764,6 +10264,8 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     targetPos = getScalePanWorldXZ(snapScale);
   } else if (snapStirrer) {
     targetPos = { x: snapStirrer.position.x, z: snapStirrer.position.z };
+  } else if (snapFreezer) {
+    targetPos = { x: snapFreezer.position.x, z: snapFreezer.position.z };
   } else if (!targetPos || !checkClearance(targetPos, rEff, allActive)) {
     targetPos = findOpenSpot(allActive, rEff);
   }
@@ -9775,7 +10277,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     : (type === "flask" ? CHEMICAL_PINK : (type === "roundflask" ? 0xa855f7 : (type === "testtube" ? 0x06b6d4 : CHEMICAL_BLUE))));
 
   const group = create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl, initialColor);
-  const crownY = snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? snapStirrer?.stirrerState?.plateTopY ?? 0;
+  const crownY = snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? snapStirrer?.stirrerState?.plateTopY ?? snapFreezer?.freezerState?.plateTopY ?? 0;
   group.position.set(targetPos.x, crownY, targetPos.z);
   group.userData.beakerId = id;
   scene.add(group);
@@ -9791,6 +10293,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     mountedOnBurnerId: snapBurner ? snapBurner.id : null,
     mountedOnScaleId: snapScale ? snapScale.id : null,
     mountedOnStirrerId: snapStirrer ? snapStirrer.id : null,
+    mountedOnFreezerId: snapFreezer ? snapFreezer.id : null,
     group,
     deleted: false,
     burnerState: preset.type === "burner"
@@ -9827,7 +10330,15 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           plateTopY: group.userData?.stirrerRefs?.plateTopY ?? 0.56
         }
       : null,
-    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "stirrer" || preset.type === "gaschamber")
+    freezerState: preset.type === "freezer"
+      ? {
+          on: false,
+          setpointC: FREEZER_DEFAULT_C,
+          actualC: BURNER_THERMAL_MODEL.ambientC,
+          plateTopY: group.userData?.freezerRefs?.plateTopY ?? 0.58
+        }
+      : null,
+    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "stirrer" || preset.type === "freezer" || preset.type === "gaschamber")
       ? null
       : {
           volumeMl: initialLiquidMl,
@@ -9837,6 +10348,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           material: null,
           layers: null, // v2.14.7 — top layer { color, volumeMl, chemComposition } (null = uniform)
           mixedness: 1, // v2.14.7 — 0–1, 1 = uniform, no layer
+          frozenFraction: 0, // v2.16.0 — 0 liquid … 1 fully frozen solid
           chemId: initialChemId, // v2.15 — derived from chemComposition by syncLiquidChemistry
           pH: 7,
           indicator: null,
@@ -9871,6 +10383,9 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   } else if (preset.type === "stirrer") {
     syncStirrer3DVisuals(record);
     syncStirrerControlRoomUI();
+  } else if (preset.type === "freezer") {
+    syncFreezer3DVisuals(record);
+    syncFreezerControlRoomUI();
   } else if (preset.type === "gaschamber") {
     syncGasChamberVisuals(record, performance.now() / 1000);
     syncVesselThermalBadge(record, true);
@@ -9881,13 +10396,15 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   activeApparatusMap.set(id, record);
   selectApparatus(id, { focus: false, render: false });
   updateUI();
-  playLabImpactSound((preset.type === "burner" || preset.type === "scale") ? "metal_metal" : "glass_metal");
+  playLabImpactSound((preset.type === "burner" || preset.type === "scale" || preset.type === "freezer") ? "metal_metal" : "glass_metal");
   if (snapBurner) {
     showToast(`${getApparatusDisplayName(record)} placed on Electric Burner for heating`);
   } else if (snapScale) {
     showToast(`${getApparatusDisplayName(record)} placed on Digital Balance ${snapScale.id} for weighing`);
   } else if (snapStirrer) {
     showToast(`${getApparatusDisplayName(record)} placed on Magnetic Stirrer ${snapStirrer.id} — stir bar inside`);
+  } else if (snapFreezer) {
+    showToast(`${getApparatusDisplayName(record)} placed in Lab Freezer ${snapFreezer.id} for cooling`);
   }
   syncStirBarForVessel(record);
 
@@ -10168,6 +10685,15 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
       syncStirBarForVessel(mounted);
     }
   }
+  if (item.type === "freezer") {
+    stopFreezerHum(id);
+    const mounted = getVesselMountedOnFreezer(id);
+    if (mounted) {
+      mounted.mountedOnFreezerId = null;
+      mounted.baseY = 0;
+      mounted.group.position.y = 0;
+    }
+  }
 
   if (thermometerMountedContainerId === id) {
     thermometerMountedContainerId = null;
@@ -10208,6 +10734,9 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
   scene.remove(item.group);
   item.deleted = true;
   item.mountedOnBurnerId = null;
+  item.mountedOnScaleId = null;
+  item.mountedOnStirrerId = null;
+  item.mountedOnFreezerId = null;
   item.baseY = 0;
   activeApparatusMap.delete(id);
   recycledApparatusMap.set(id, item);
@@ -10253,6 +10782,15 @@ function returnApparatusToStorage(id) {
       syncStirBarForVessel(mounted);
     }
   }
+  if (item.type === "freezer") {
+    stopFreezerHum(id);
+    const mounted = getVesselMountedOnFreezer(id);
+    if (mounted) {
+      mounted.mountedOnFreezerId = null;
+      mounted.baseY = 0;
+      mounted.group.position.y = 0;
+    }
+  }
 
   if (thermometerMountedContainerId === id) {
     thermometerMountedContainerId = null;
@@ -10289,6 +10827,9 @@ function returnApparatusToStorage(id) {
   scene.remove(item.group);
   item.deleted = true;
   item.mountedOnBurnerId = null;
+  item.mountedOnScaleId = null;
+  item.mountedOnStirrerId = null;
+  item.mountedOnFreezerId = null;
   item.baseY = 0;
   activeApparatusMap.delete(id);
   recycledApparatusMap.set(id, item);
@@ -10313,7 +10854,9 @@ function restoreFromRecycleBin(id) {
   }
 
   item.mountedOnBurnerId = null;
+  item.mountedOnScaleId = null;
   item.mountedOnStirrerId = null;
+  item.mountedOnFreezerId = null;
   item.baseY = 0;
   item.shattered = false;
   syncStirBarForVessel(item);
@@ -10557,6 +11100,11 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
   }
   if (item.liquid.volumeMl <= 0) {
     showToast(`${getApparatusDisplayName(item)} (${item.id}) is empty (0 mL)`);
+    return false;
+  }
+  // v2.16.0 — a dropper cannot pick a frozen solid.
+  if (isLiquidFrozen(item)) {
+    showToast(`❄ ${getApparatusDisplayName(item)} (${item.id}) is FROZEN solid — melt it first (warm bench or burner), then pick.`, 4200);
     return false;
   }
   const maxAllowed = roundVolumeMl(pipetteMaxCapacityMl - pipetteVolumeMl);
@@ -11661,6 +12209,34 @@ function initPhExplorer() {
     probe: (() => { const r = resolveThermometerProbe(); return { kind: r.kind, id: r.item?.id ?? null, type: r.item?.type ?? null }; })(),
     zoneLabel: document.querySelector("#telemetry-gauge-zone-label")?.textContent ?? "",
   });
+  // v2.16.0 probe hook (read-only): freezer + frozen state.
+  window.__labFreezer = () => {
+    const proj = (item) => {
+      if (!item?.group || !camera || !renderer) return null;
+      const v = item.group.position.clone(); v.y += 0.5; v.project(camera);
+      const el = renderer.domElement; const rect = el.getBoundingClientRect();
+      return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) };
+    };
+    return ({
+    freezers: getActiveFreezers().map(fz => ({
+      id: fz.id, on: fz.freezerState.on, setpointC: fz.freezerState.setpointC,
+      actualC: fz.freezerState.actualC,
+      setpointF: fz.freezerState.setpointC * 9 / 5 + 32,
+      setpointK: fz.freezerState.setpointC + 273.15,
+      vesselId: getVesselMountedOnFreezer(fz.id)?.id ?? null,
+      screen: proj(fz),
+    })),
+    vessels: [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid).map(i => ({
+      id: i.id, type: i.type, tempC: i.liquid.temperatureC, volumeMl: i.liquid.volumeMl,
+      frozenFraction: i.liquid.frozenFraction ?? 0,
+      mountedOnFreezerId: i.mountedOnFreezerId ?? null,
+      mountedOnBurnerId: i.mountedOnBurnerId ?? null,
+      iceVisible: !!i.group?.children.find(c => c.name === "IceSurface")?.visible,
+      screen: proj(i),
+    })),
+    toast: document.querySelector("#toast")?.textContent ?? "",
+    });
+  };
   window.__labRotations = () => ({
     selected: selectedApparatusId,
     apparatus: Object.fromEntries([...activeApparatusMap.entries()].map(([id, it]) => [id, it.group?.rotation.y ?? null])),
@@ -11913,7 +12489,8 @@ function updatePhHud() {
   const liquidEl = $("#ph-liquid-label");
   const markerEl = $("#ph-scale-marker");
   let ph = null;
-  if (target?.liquid && target.liquid.volumeMl > 0) {
+  const targetFrozen = isLiquidFrozen(target);
+  if (target?.liquid && target.liquid.volumeMl > 0 && !targetFrozen) {
     syncLiquidChemistry(target);
     ph = target.liquid.pH;
   }
@@ -11924,7 +12501,7 @@ function updatePhHud() {
     valueEl.style.color = zone.colorHex;
   }
   if (zoneEl) {
-    zoneEl.textContent = ph == null ? "DIP PROBE IN LIQUID" : zone.label;
+    zoneEl.textContent = targetFrozen ? "FROZEN · NO READING" : (ph == null ? "DIP PROBE IN LIQUID" : zone.label);
     zoneEl.style.color = zone.colorHex;
   }
   if (targetEl) {
@@ -11950,7 +12527,7 @@ function updatePhHud() {
   if (hplusEl) {
     // Exact derived point: [H+] = 10^-pH mol/L (honest, from the reading).
     if (ph == null) {
-      hplusEl.textContent = "No liquid — no reading";
+      hplusEl.textContent = targetFrozen ? "Frozen solid — melt for a pH reading" : "No liquid — no reading";
     } else {
       const exp = Math.floor(-ph);
       const mantissa = Math.pow(10, -ph - exp);
@@ -12019,7 +12596,7 @@ function mountPhProbe(item, { announce = true } = {}) {
   syncOrbitInteractionLock();
   updatePhHud();
   if (announce) {
-    const reading = item.liquid.volumeMl > 0 ? `pH ${item.liquid.pH.toFixed(2)}` : "no liquid yet";
+    const reading = isLiquidFrozen(item) ? "FROZEN — no pH reading" : (item.liquid.volumeMl > 0 ? `pH ${item.liquid.pH.toFixed(2)}` : "no liquid yet");
     showToast(`pH probe dipped in ${getApparatusDisplayName(item)} (${item.id}) — ${reading}`);
   }
   return true;
@@ -12754,6 +13331,26 @@ function updateDetailsCard(preset, show = true) {
     return;
   }
 
+  if (preset.type === "freezer") {
+    $("#details-title").textContent = `${preset.label} Lab Freezer`;
+    $("#details-capacity").textContent = "+10 to −273.15 °C · °C/°F/K";
+    $("#details-diameter-label").textContent = "Chamber Ø";
+    $("#details-diameter").textContent = `≈ ${preset.diameterMm} mm`;
+    $("#details-height").textContent = `≈ ${preset.heightMm} mm (open chest)`;
+    $("#details-graduation").textContent = "Freezer −20 · Ultra-low −80 · LN₂ −196 · He −269";
+    $("#details-standard").textContent = preset.standard || "Lab Freezer";
+    $("#details-tag").textContent = "CRYO";
+    const neckWrap = $("#details-neck-wrap");
+    if (neckWrap) neckWrap.hidden = true;
+    const thermalWrapF = $("#details-thermal-wrap");
+    if (thermalWrapF) thermalWrapF.hidden = true;
+    const detailsCard = $("#capacity-details");
+    if (detailsCard) detailsCard.hidden = !show;
+    const infoBtn = $("#capacity-info");
+    if (infoBtn) infoBtn.setAttribute("aria-expanded", String(show));
+    return;
+  }
+
   if (preset.type === "stirrer") {
     $("#details-title").textContent = `${preset.label} Magnetic Stirrer`;
     $("#details-capacity").textContent = "200–1200 RPM · Not a heater";
@@ -13209,6 +13806,16 @@ function updateApparatusActionDock(type) {
         <option value="260">260 mm Plate (Large)</option>
       `;
     }
+  } else if (type === "freezer") {
+    if (tagElem) tagElem.textContent = "LAB FREEZER SELECTED";
+    if (subElem) subElem.textContent = "Cryogenic cold plate · +10 to −273.15 °C";
+    if (labelElem) labelElem.textContent = "Freezer Size:";
+    if (primaryLabel) primaryLabel.textContent = "Add Freezer to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="200" selected>20 L Lab Freezer (Cryo Cold Plate)</option>
+      `;
+    }
   } else if (type === "labspec") {
     if (tagElem) tagElem.textContent = "ISO & DIN CHEMICAL LAB STANDARDS";
     if (subElem) subElem.textContent = "Borosilicate 3.3 · DIN 12331 · ISO 1773";
@@ -13247,6 +13854,7 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-gassyringe")?.classList.toggle("is-active", type === "gassyringe");
   $("#card-labspec")?.classList.toggle("is-active", type === "labspec");
   $("#card-stirrer")?.classList.toggle("is-active", type === "stirrer");
+  $("#card-freezer")?.classList.toggle("is-active", type === "freezer");
 
   updateApparatusActionDock(type);
 
@@ -13298,6 +13906,7 @@ function setApparatusType(type, resetCapacity = true) {
     else if (type === "testtube") activeCap = ($("#testtube-capacity-select")?.value || 25);
     else if (isBurner) activeCap = 1200;
     else if (type === "stirrer") activeCap = 220;
+    else if (type === "freezer") activeCap = 200;
     else activeCap = ($("#beaker-capacity-select")?.value || 250);
 
     const capSelect = $("#capacity-select");
@@ -13314,6 +13923,12 @@ function setApparatusType(type, resetCapacity = true) {
 }
 
 function getApparatusSVGIcon(type) {
+  if (type === "freezer") {
+    return `<svg viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M12 3v16M5 7l14 8M19 7L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      <rect x="5" y="20" width="14" height="5" rx="1.2" stroke="currentColor" stroke-width="1.6"/>
+    </svg>`;
+  }
   if (type === "burner") {
     return `<svg viewBox="0 0 24 28" aria-hidden="true">
       <path d="M12 2.5c2.2 3.1 4.2 5.3 4.2 8.4a4.2 4.2 0 1 1-8.4 0c0-1.9.9-3.7 2.2-5.2.2 1.3 1 2.2 2 2.5 0-2.1.4-3.9 0-5.7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
@@ -13448,6 +14063,7 @@ function updateUI() {
   syncGasChamberControlRoomUI();
   syncScaleControlRoomUI();
   syncStirrerControlRoomUI();
+  syncFreezerControlRoomUI();
   syncShakeDockUI();
   updateApparatusActionDock(activeApparatusType); // v2.14.9 — dock follows held dropper volume, not only type changes
   for (const it of activeApparatusMap.values()) {
@@ -14364,6 +14980,18 @@ function onPointerDown(evt) {
     }
   }
 
+  // v2.16.0 — freezer on-object power button.
+  if (record.type === "freezer" && hitObject?.userData?.freezerControl === "power" && record.freezerState) {
+    record.freezerState.on = !record.freezerState.on;
+    if (record.freezerState.on) startFreezerHum(record); else stopFreezerHum(record);
+    syncFreezer3DVisuals(record);
+    syncFreezerControlRoomUI();
+    showToast(record.freezerState.on
+      ? `Lab Freezer ${record.id} cooling to ${formatBurnerTemp(record.freezerState.setpointC, burnerTempUnit, 1)}`
+      : `Lab Freezer ${record.id} off`);
+    return;
+  }
+
   const baseY = getVesselBaseY(record);
   const rawHitY = Number.isFinite(point?.y) ? Math.min(point.y, baseY + 0.35) : baseY;
   const dragCap = createDragPlaneCapture(evt, rawHitY, record.position.x, record.position.z, baseY);
@@ -14475,12 +15103,20 @@ function updatePointerInteractions(evt) {
         if (item.type === "burner" && it.mountedOnBurnerId === item.id) {
           continue; // Vessel riding on this burner moves with it
         }
+        if (isVessel && it.type === "freezer") {
+          const occupant = getVesselMountedOnFreezer(it.id);
+          if (!occupant || occupant.id === item.id) continue;
+        }
+        if (item.type === "freezer" && it.mountedOnFreezerId === item.id) {
+          continue; // Vessel riding in this freezer moves with it
+        }
         obstacles.push(it);
       }
 
       const carriedOnBurner = item.type === "burner" ? getVesselMountedOnBurner(item.id) : null;
       const carriedOnStirrer = item.type === "stirrer" ? getVesselMountedOnStirrer(item.id) : null;
-      const carriedAny = carriedOnBurner || carriedOnStirrer;
+      const carriedOnFreezer = item.type === "freezer" ? getVesselMountedOnFreezer(item.id) : null;
+      const carriedAny = carriedOnBurner || carriedOnStirrer || carriedOnFreezer;
       const dragRadius = carriedAny
         ? Math.max(item.radiusWorld, carriedAny.radiusWorld)
         : item.radiusWorld;
@@ -14511,7 +15147,8 @@ function updatePointerInteractions(evt) {
           let hoveredBurner = findAvailableBurnerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
           let hoveredScale = findAvailableScaleAt(item.position.x, item.position.z, item.id, item.radiusWorld);
           let hoveredStirrer = findAvailableStirrerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
-          if (!hoveredBurner || !hoveredScale || !hoveredStirrer) {
+          let hoveredFreezer = findAvailableFreezerAt(item.position.x, item.position.z, item.id, item.radiusWorld);
+          if (!hoveredBurner || !hoveredScale || !hoveredStirrer || !hoveredFreezer) {
             const aimPt = raycastPlaneIntersection(evt, _benchPlane);
             if (aimPt) {
               if (!hoveredBurner) {
@@ -14536,27 +15173,44 @@ function updatePointerInteractions(evt) {
                   if (centreDist <= aimStirrer.radiusWorld + item.radiusWorld) hoveredStirrer = aimStirrer;
                 }
               }
+              if (!hoveredFreezer) {
+                const aimFreezer = findAvailableFreezerAt(aimPt.x, aimPt.z, item.id, item.radiusWorld);
+                if (aimFreezer) {
+                  const centreDist = Math.hypot(item.position.x - aimFreezer.position.x, item.position.z - aimFreezer.position.z);
+                  if (centreDist <= aimFreezer.radiusWorld + item.radiusWorld) hoveredFreezer = aimFreezer;
+                }
+              }
             }
           }
           if (hoveredBurner && hoveredBurner.burnerState) {
             item.mountedOnBurnerId = hoveredBurner.id;
             item.mountedOnScaleId = null;
             item.mountedOnStirrerId = null;
+            item.mountedOnFreezerId = null;
             item.baseY = hoveredBurner.burnerState.crownWorldY;
+          } else if (hoveredFreezer && hoveredFreezer.freezerState) {
+            item.mountedOnFreezerId = hoveredFreezer.id;
+            item.mountedOnBurnerId = null;
+            item.mountedOnScaleId = null;
+            item.mountedOnStirrerId = null;
+            item.baseY = hoveredFreezer.freezerState.plateTopY;
           } else if (hoveredStirrer && hoveredStirrer.stirrerState) {
             item.mountedOnStirrerId = hoveredStirrer.id;
             item.mountedOnBurnerId = null;
             item.mountedOnScaleId = null;
+            item.mountedOnFreezerId = null;
             item.baseY = hoveredStirrer.stirrerState.plateTopY;
           } else if (hoveredScale) {
             item.mountedOnScaleId = hoveredScale.id;
             item.mountedOnBurnerId = null;
             item.mountedOnStirrerId = null;
+            item.mountedOnFreezerId = null;
             item.baseY = hoveredScale.scaleState?.panWorldY ?? 0;
           } else {
             item.mountedOnBurnerId = null;
             item.mountedOnScaleId = null;
             item.mountedOnStirrerId = null;
+            item.mountedOnFreezerId = null;
             item.baseY = 0;
           }
           syncStirBarForVessel(item);
@@ -14569,7 +15223,8 @@ function updatePointerInteractions(evt) {
         // If dragging an Electric Burner / Magnetic Stirrer, carry any vessel resting on top of it (and its tools)
         const carriedVessel = item.type === "burner"
           ? getVesselMountedOnBurner(item.id)
-          : (item.type === "stirrer" ? getVesselMountedOnStirrer(item.id) : null);
+          : (item.type === "stirrer" ? getVesselMountedOnStirrer(item.id)
+            : (item.type === "freezer" ? getVesselMountedOnFreezer(item.id) : null));
         if (carriedVessel) {
           carriedVessel.position.x = collisionResult.x;
           carriedVessel.position.z = collisionResult.z;
@@ -15158,7 +15813,7 @@ function onPointerUp(evt) {
     // by the vessel's own footprint: centre within grate radius + half its
     // own radius means it is seated — mount it and let the existing toast
     // ("X set on Electric Burner E001") confirm it below.
-    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId) {
+    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId && !draggedItem.mountedOnStirrerId && !draggedItem.mountedOnFreezerId) {
       let seatBurner = findAvailableBurnerAt(draggedItem.position.x, draggedItem.position.z, draggedItem.id, draggedItem.radiusWorld);
       if (!seatBurner) {
         for (const b of getActiveBurners()) {
@@ -15170,6 +15825,8 @@ function onPointerUp(evt) {
       if (seatBurner && seatBurner.burnerState) {
         draggedItem.mountedOnBurnerId = seatBurner.id;
         draggedItem.mountedOnScaleId = null;
+        draggedItem.mountedOnStirrerId = null;
+        draggedItem.mountedOnFreezerId = null;
         draggedItem.baseY = seatBurner.burnerState.crownWorldY;
       } else {
         // Near a lit burner but not on it: say so now, or the user watches the
@@ -15189,7 +15846,7 @@ function onPointerUp(evt) {
     // over the pan stayed on the bench with no explanation — the user could
     // never put a beaker INTO the Tarazo. Judge by the vessel's own footprint:
     // centre within pan radius + half its own radius means it is seated.
-    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId) {
+    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId && !draggedItem.mountedOnStirrerId && !draggedItem.mountedOnFreezerId) {
       let seatScale = findAvailableScaleAt(draggedItem.position.x, draggedItem.position.z, draggedItem.id, draggedItem.radiusWorld);
       if (!seatScale) {
         for (const sc of getActiveScales()) {
@@ -15202,6 +15859,8 @@ function onPointerUp(evt) {
       if (seatScale) {
         draggedItem.mountedOnScaleId = seatScale.id;
         draggedItem.mountedOnBurnerId = null;
+        draggedItem.mountedOnStirrerId = null;
+        draggedItem.mountedOnFreezerId = null;
         draggedItem.baseY = seatScale.scaleState?.panWorldY ?? 0;
       } else {
         // Near the pan but not on it: say so now, or the user cannot tell why
@@ -15217,7 +15876,7 @@ function onPointerUp(evt) {
       }
     }
     // v2.14.7 — same drop-time footprint snap for the Magnetic Stirrer plate.
-    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId && !draggedItem.mountedOnStirrerId) {
+    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId && !draggedItem.mountedOnStirrerId && !draggedItem.mountedOnFreezerId) {
       let seatStirrer = findAvailableStirrerAt(draggedItem.position.x, draggedItem.position.z, draggedItem.id, draggedItem.radiusWorld);
       if (!seatStirrer) {
         for (const st of getActiveStirrers()) {
@@ -15230,6 +15889,7 @@ function onPointerUp(evt) {
         draggedItem.mountedOnStirrerId = seatStirrer.id;
         draggedItem.mountedOnBurnerId = null;
         draggedItem.mountedOnScaleId = null;
+        draggedItem.mountedOnFreezerId = null;
         draggedItem.baseY = seatStirrer.stirrerState?.plateTopY ?? 0;
         syncStirBarForVessel(draggedItem);
       } else {
@@ -15290,6 +15950,37 @@ function onPointerUp(evt) {
         syncStirrerControlRoomUI();
         if (activeDragSession.moved) {
           showToast(`${getApparatusDisplayName(draggedItem)} set on Magnetic Stirrer ${targetStirrer.id}`);
+        }
+      }
+    }
+    // v2.16.0 — same drop-time footprint snap for the Lab Freezer.
+    if (activeDragSession.moved && isBurnerMountableType(draggedItem.type) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId && !draggedItem.mountedOnStirrerId && !draggedItem.mountedOnFreezerId) {
+      let seatFreezer = findAvailableFreezerAt(draggedItem.position.x, draggedItem.position.z, draggedItem.id, draggedItem.radiusWorld);
+      if (!seatFreezer) {
+        for (const fz of getActiveFreezers()) {
+          if (getVesselMountedOnFreezer(fz.id)) continue;
+          const d = Math.hypot(draggedItem.position.x - fz.position.x, draggedItem.position.z - fz.position.z);
+          if (d <= fz.radiusWorld + draggedItem.radiusWorld * 0.55) { seatFreezer = fz; break; }
+        }
+      }
+      if (seatFreezer) {
+        draggedItem.mountedOnFreezerId = seatFreezer.id;
+        draggedItem.mountedOnBurnerId = null;
+        draggedItem.mountedOnScaleId = null;
+        draggedItem.mountedOnStirrerId = null;
+        draggedItem.baseY = seatFreezer.freezerState?.plateTopY ?? 0;
+      }
+    }
+    if (draggedItem.mountedOnFreezerId) {
+      const targetFreezer = activeApparatusMap.get(draggedItem.mountedOnFreezerId);
+      if (targetFreezer && !targetFreezer.deleted) {
+        draggedItem.position.x = targetFreezer.position.x;
+        draggedItem.position.z = targetFreezer.position.z;
+        const baseY = getVesselBaseY(draggedItem);
+        draggedItem.group.position.set(targetFreezer.position.x, baseY, targetFreezer.position.z);
+        syncFreezerControlRoomUI();
+        if (activeDragSession.moved) {
+          showToast(`${getApparatusDisplayName(draggedItem)} set in Lab Freezer ${targetFreezer.id}`);
         }
       }
     }
@@ -15462,22 +16153,29 @@ function bindEventListeners() {
     const burnerDetails = $("#burner-details");
     const balanceDetails = $("#balance-details");
     const stirrerDetails = $("#stirrer-details");
+    const freezerDetails = $("#freezer-details");
     const burnerCard = $("#card-burner");
     const balanceCard = $("#card-balance");
     const stirrerCard = $("#card-stirrer");
+    const freezerCard = $("#card-freezer");
     const showBurner = which === "burner" && !!burnerDetails?.hidden;
     const showBalance = which === "balance" && !!balanceDetails?.hidden;
     const showStirrer = which === "stirrer" && !!stirrerDetails?.hidden;
+    const showFreezer = which === "freezer" && !!freezerDetails?.hidden;
     if (burnerDetails) burnerDetails.hidden = !showBurner;
     if (balanceDetails) balanceDetails.hidden = !showBalance;
     if (stirrerDetails) stirrerDetails.hidden = !showStirrer;
+    if (freezerDetails) freezerDetails.hidden = !showFreezer;
     burnerCard?.classList.toggle("is-active", showBurner);
     balanceCard?.classList.toggle("is-active", showBalance);
     stirrerCard?.classList.toggle("is-active", showStirrer);
+    freezerCard?.classList.toggle("is-active", showFreezer);
+    if (showFreezer) syncFreezerControlRoomUI();
   };
   on($("#card-burner"), "click", () => toggleHeatingDetails("burner"));
   on($("#card-balance"), "click", () => toggleHeatingDetails("balance"));
   on($("#card-stirrer"), "click", () => toggleHeatingDetails("stirrer"));
+  on($("#card-freezer"), "click", () => toggleHeatingDetails("freezer"));
 
   // v2.14.2 — Heating & Weighing cards work like the measuring cards:
   // double-click adds to the bench (or focuses it if already there),
@@ -15521,6 +16219,19 @@ function bindEventListeners() {
   on($("#card-stirrer"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
     startDockDrag(evt, "stirrer", 220);
+  });
+  on($("#card-freezer"), "dblclick", () => {
+    setApparatusType("freezer");
+    const existing = getPrimaryFreezer();
+    const freezer = existing || addApparatus("freezer", 200);
+    if (freezer) {
+      selectApparatus(freezer.id, { focus: true });
+      showToast(existing ? `Focused Lab Freezer ${freezer.id} on bench` : `Lab Freezer (${freezer.id}) added to bench — drag a vessel into it`);
+    }
+  });
+  on($("#card-freezer"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "freezer", 200);
   });
   on($("#measuring-dropdown-toggle"), "click", () => {
     const grid = $(".measuring-grid");
@@ -16279,6 +16990,40 @@ function bindEventListeners() {
       syncStirrerControlRoomUI();
     });
   });
+
+  // v2.16.0 — Lab Freezer controls (Heating & Weighing page).
+  const ensureFreezer = () => {
+    let fz = getPrimaryFreezer();
+    if (!fz) fz = addApparatus("freezer", 200);
+    return fz;
+  };
+  on($("#freezer-power-toggle"), "click", () => {
+    const fz = ensureFreezer();
+    if (!fz) return;
+    fz.freezerState.on = !fz.freezerState.on;
+    if (fz.freezerState.on) startFreezerHum(fz); else stopFreezerHum(fz);
+    syncFreezer3DVisuals(fz);
+    syncFreezerControlRoomUI();
+    showToast(fz.freezerState.on
+      ? `Lab Freezer ${fz.id} cooling to ${formatBurnerTemp(fz.freezerState.setpointC, burnerTempUnit, 1)} (${freezerZoneLabel(fz.freezerState.setpointC)})`
+      : `Lab Freezer ${fz.id} off — warming back to room temperature`);
+  });
+  on($("#freezer-temp-slider"), "input", evt => {
+    const fz = ensureFreezer();
+    if (fz) setFreezerSetpoint(fz, Number(evt.target.value));
+  });
+  document.querySelectorAll("[data-freezer-preset]").forEach(btn => {
+    on(btn, "click", () => {
+      const fz = ensureFreezer();
+      if (fz) setFreezerSetpoint(fz, Number(btn.dataset.freezerPreset), { announce: true });
+    });
+  });
+  on($("#freezer-temp-set-btn"), "click", () => {
+    const fz = ensureFreezer();
+    const v = Number($("#freezer-temp-input")?.value);
+    if (fz && Number.isFinite(v)) setFreezerSetpoint(fz, v, { announce: true });
+  });
+  on($("#freezer-sound-chip"), "click", toggleLabSound);
 
   // v2.15 Liquid select: choosing stock loads the dropper; Pick stays vessel-based.
   const liquidSelect = $("#dropper-liquid-select");
@@ -17176,6 +17921,22 @@ function renderLoop() {
     syncBurner3DVisuals(burner, simTimeSec);
   }
 
+  // v2.16.0 — freezers: chamber actual temperature approaches setpoint
+  // when ON (fast far, slow near), drifts back to ambient when OFF.
+  // Time Machine coupling: simDt, like burner/stirrer chemistry.
+  for (const fz of getActiveFreezers()) {
+    const st = fz.freezerState;
+    const target = st.on ? st.setpointC : BURNER_THERMAL_MODEL.ambientC;
+    if (Math.abs(st.actualC - target) > 0.02) {
+      const tau = st.on ? 12 : 45;
+      st.actualC += (target - st.actualC) * (1 - Math.exp(-simDt / tau));
+      if (Math.abs(st.actualC - target) < 0.08) st.actualC = target;
+      anyThermalChanged = true;
+    }
+    syncFreezer3DVisuals(fz, simTimeSec);
+    syncFreezerHum(fz);
+  }
+
   // Keep every Digital Balance LCD live (mass changes on transfer, heating, tare…)
   for (const scale of getActiveScales()) {
     syncScale3DVisuals(scale);
@@ -17250,7 +18011,43 @@ function renderLoop() {
     // be watched liquefying/solidifying at its own point. Burner heat always
     // wins while a burner is on.
     const freezeTargetC = isGasChamber ? (vessel.gasState?.coldTargetC ?? null) : null;
-    if (freezeTargetC != null && totalHeatW <= 0.5) {
+    // v2.16.0 — vessel inside a running freezer cools toward the chamber
+    // actual temperature with freezing-point plateau (advanceVesselPhase).
+    const mountedFreezer = vessel.mountedOnFreezerId ? activeApparatusMap.get(vessel.mountedOnFreezerId) : null;
+    if (mountedFreezer?.freezerState?.on && !mountedFreezer.deleted) {
+      const fzSt = mountedFreezer.freezerState;
+      // Thermal shock: a HOT vessel plunged into deep cold cracks.
+      const shockKey = `${mountedFreezer.id}:on`;
+      if (vessel._freezerShockKey !== shockKey) {
+        vessel._freezerShockKey = shockKey;
+        const tLimShock = GLASS_THERMAL_LIMITS[vessel.type];
+        if (tLimShock && curT > 60 && (curT - fzSt.actualC) > tLimShock.shockDeltaC) {
+          showToast(`💥 Thermal shock! Hot ${getApparatusDisplayName(vessel)} plunged into deep cold cracked the glass.`, 5200);
+          shatterVessel(vessel, "cryo", curT);
+          continue;
+        }
+      }
+      if (isGasChamber) {
+        const coolT = curT + (fzSt.actualC - curT) * (1 - Math.exp(-simDt / 20));
+        vessel.gasState.temperatureC = Math.abs(coolT - fzSt.actualC) < 0.08 ? fzSt.actualC : coolT;
+      } else {
+        advanceVesselPhase(vessel, fzSt.actualC, simDt);
+      }
+      vessel.wasBurnerHeated = false;
+      anyThermalChanged = true;
+      syncVesselThermalBadge(vessel);
+      if (thermometerMountedContainerId === vessel.id || thermometerTargetApparatus?.id === vessel.id) {
+        currentMeasuredTempC = isGasChamber ? vessel.gasState.temperatureC : vessel.liquid.temperatureC;
+        autoSwitchModuleForTemp(currentMeasuredTempC);
+      }
+    } else if (!isGasChamber && (vessel.liquid?.frozenFraction ?? 0) > 0 && totalHeatW > 0.5) {
+      // Burner melts ice first (latent heat) — never snap frozen to ambient.
+      vessel._freezerShockKey = null;
+      advanceVesselPhase(vessel, BURNER_THERMAL_MODEL.boilingPointC, simDt * Math.min(3, 0.4 + totalHeatW / 250));
+      vessel.wasBurnerHeated = true;
+      anyThermalChanged = true;
+      syncVesselThermalBadge(vessel);
+    } else if (freezeTargetC != null && totalHeatW <= 0.5) {
       if (Math.abs(curT - freezeTargetC) > 0.05) {
         let coolT = curT + (freezeTargetC - curT) * Math.min(1, simDt * 0.05);
         // Snap the last half-degree: exponential cooling asymptotes just
@@ -17397,8 +18194,22 @@ function renderLoop() {
           vessel.dryWarned = false;
         }
       }
-    } else if (vessel.wasBurnerHeated) {
-      if (Math.abs(curT - BURNER_THERMAL_MODEL.ambientC) > 0.05) {
+    } else if (vessel.wasBurnerHeated || (!isGasChamber && (curT < BURNER_THERMAL_MODEL.ambientC - 0.05 || (vessel.liquid?.frozenFraction ?? 0) > 0))) {
+      vessel._freezerShockKey = null;
+      if (!isGasChamber && (curT < BURNER_THERMAL_MODEL.ambientC - 0.05 || (vessel.liquid?.frozenFraction ?? 0) > 0)) {
+        // v2.16.0 — cold/frozen vessel warms back to ambient, melting at
+        // the freezing-point plateau on the way.
+        advanceVesselPhase(vessel, BURNER_THERMAL_MODEL.ambientC, simDt);
+        anyThermalChanged = true;
+        syncVesselThermalBadge(vessel);
+        if (thermometerMountedContainerId === vessel.id || thermometerTargetApparatus?.id === vessel.id) {
+          currentMeasuredTempC = vessel.liquid.temperatureC;
+        }
+        if (Math.abs(vessel.liquid.temperatureC - BURNER_THERMAL_MODEL.ambientC) <= 0.05 && (vessel.liquid.frozenFraction ?? 0) <= 0) {
+          vessel.liquid.temperatureC = BURNER_THERMAL_MODEL.ambientC;
+          vessel.wasBurnerHeated = false;
+        }
+      } else if (Math.abs(curT - BURNER_THERMAL_MODEL.ambientC) > 0.05) {
         // Real cooling is gradual too (τ ≈ 50 s, was ≈ 17 s).
         const coolT = curT + (BURNER_THERMAL_MODEL.ambientC - curT) * Math.min(1, simDt * 0.02);
         if (isGasChamber) vessel.gasState.temperatureC = coolT;
@@ -17476,6 +18287,7 @@ function renderLoop() {
     syncBurnerControlRoomUI();
     syncGasChamberControlRoomUI();
     syncScaleControlRoomUI();
+    syncFreezerControlRoomUI();
   }
 
   // Real-time Thermometer Probe Thermal Exchange (Heats dynamically on active Burner, cools with environment when removed/off)
