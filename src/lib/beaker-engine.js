@@ -321,6 +321,11 @@ const SOLID_STOCK = Object.freeze({
   sugar: { id: "sugar", label: "Sugar (sucrose)", formula: "C₁₂H₂₂O₁₁", species: "sugar", molarMassG: 342.30, solubilityG100ml: 203.9, colorHex: 0xfff3d6, dissolveRate: 0.7, note: "Sweet crystals · neutral, very soluble" },
   naoh:  { id: "naoh",  label: "Sodium hydroxide pellets", formula: "NaOH", species: "naoh", molarMassG: 40.00, solubilityG100ml: 109, colorHex: 0xe2e8f0, dissolveRate: 0.8, note: "Caustic pellets · strong base, dissolving heats water" },
   ice:   { id: "ice",   label: "Ice cubes", formula: "H₂O (s)", species: null, molarMassG: 18.015, solubilityG100ml: Infinity, colorHex: 0xbae6fd, dissolveRate: 1.0, note: "Frozen water · melts at 0 °C and cools the liquid" },
+  // v2.18.0 — cuttable BLOCK solids (knife work, real world): soft solids
+  // are cut with a lab knife on a tile; crystals/pellets are ground.
+  iceblock: { id: "iceblock", label: "Ice block", formula: "H₂O (s) block", species: null, molarMassG: 18.015, solubilityG100ml: Infinity, colorHex: 0xbae6fd, dissolveRate: 0.35, form: "block", note: "One big ice block · cut it with the Lab Knife, pieces melt at 0 °C" },
+  sugarcube: { id: "sugarcube", label: "Sugar cube", formula: "C₁₂H₂₂O₁₁ cube", species: "sugar", molarMassG: 342.30, solubilityG100ml: 203.9, colorHex: 0xfff3d6, dissolveRate: 0.35, form: "block", note: "Pressed sugar cube · cut it, or grind it — powder dissolves much faster" },
+  sodium: { id: "sodium", label: "Sodium metal (in oil)", formula: "Na (s)", species: null, molarMassG: 22.99, solubilityG100ml: Infinity, colorHex: 0xd7dde6, dissolveRate: 1.0, form: "block", note: "⚠ Soft metal stored under paraffin oil · cut under oil, never touch, reacts violently with water" },
 });
 
 function emptyChemComposition() {
@@ -817,12 +822,29 @@ let spatulaBenchPos = new THREE.Vector3(2.6, 0.12, 2.2);
 let spatulaBenchRotZ = 0.35;
 let selectedSolidId = "nacl";        // Solid select stock source
 let spatulaDoseG = 5;                // exact scoop/drop dose in grams (0.1–100)
-let spatulaLoad = { solidId: null, grams: 0 }; // what the spoon carries now
+let spatulaLoad = { solidId: null, grams: 0, form: "crystal" }; // what the spoon carries now
 let spatula3DGroup = null;
 let spatulaGrainMesh = null;         // grain mound on the spoon
 let spatulaIceGroup = null;          // ice cubes on the spoon
 let spatulaTargetApparatus = null;
 const activeSolidStreams = [];       // falling grain-stream visuals
+
+// --- MORTAR & KNIFE STATE (v2.18.0 cutting/grinding, Abuzer directed) ---
+let isMortarToolActive = false;
+let isKnifeToolActive = false;
+let mortar3DGroup = null;            // bowl + pestle on the bench
+let mortarPestleMesh = null;
+let mortarPileMesh = null;           // crystals/powder inside the bowl
+let mortarContents = { solidId: null, grams: 0, form: "crystal" };
+let mortarGrindUntilMs = 0;          // pestle animation end (real time)
+let knife3DGroup = null;             // cutting tile + knife + block + pieces
+let knifeBlockMesh = null;
+let knifePiecesGroup = null;
+let tileBlock = { solidId: null, grams: 0, freshCutMs: 0 }; // block on tile
+let tilePieces = [];                 // [{ solidId, grams }] cut pieces on tile
+let selectedBlockId = "iceblock";
+let blockGrams = 20;                 // block size placed on tile
+let cutGrams = 8;                    // piece size cut off the block
 
 const MODULE_SPECS = {
   mod_a: {
@@ -9558,7 +9580,9 @@ function toggleGasSyringeTool(forceState) {
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
-    if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0 one tool in hand
+    if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
+    if (isMortarToolActive) toggleMortarTool(false); // v2.18.0
+    if (isKnifeToolActive) toggleKnifeTool(false); // v2.18.0 one tool in hand
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
     isGasSyringeHeld = true;
@@ -10744,6 +10768,17 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
     return;
   }
 
+  if (id === "mortar" || id === "knife") { // v2.18.0
+    selectedApparatusId = id;
+    for (const item of activeApparatusMap.values()) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) ring.visible = false;
+    }
+    syncToolRings(null);
+    if (render) updateUI();
+    return;
+  }
+
   if (id === "gassyringe") {
     selectedApparatusId = "gassyringe";
     for (const item of activeApparatusMap.values()) {
@@ -11269,6 +11304,8 @@ function togglePipetteTool(forceState) {
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
+    if (isMortarToolActive) toggleMortarTool(false); // v2.18.0
+    if (isKnifeToolActive) toggleKnifeTool(false); // v2.18.0
     // v2.14.11 — a card click re-holds even a mounted tool: the card is the
     // recovery path; "click the 12 px stem in the scene" is not one. The
     // scene pickup stays as well.
@@ -11939,8 +11976,26 @@ function solidPileLabel(item) {
   const parts = Object.entries(piles)
     .filter(([, g]) => g > 0.005)
     .sort((a, b) => b[1] - a[1])
-    .map(([id, g]) => `${SOLID_STOCK[id]?.formula || id} ${formatGrams(g)}`);
+    .map(([id, g]) => `${SOLID_STOCK[id]?.formula || id}${solidFormLabel(solidFormOf(item, id))} ${formatGrams(g)}`);
   return parts.join(" + ");
+}
+
+// v2.18.0 — solid FORM per pile: crystal (stock), powder (ground in
+// mortar — far more surface area, dissolves ~4x faster), block (cut
+// with knife — little surface, dissolves/melts slower). Real world.
+function solidFormOf(item, solidId) {
+  return item?.solidForms?.[solidId] || SOLID_STOCK[solidId]?.form || "crystal";
+}
+function setSolidForm(item, solidId, form) {
+  if (!item) return;
+  if (!item.solidForms) item.solidForms = {};
+  item.solidForms[solidId] = form;
+}
+function solidFormFactor(form) {
+  return form === "powder" ? 4 : form === "block" ? 0.35 : 1;
+}
+function solidFormLabel(form) {
+  return form === "powder" ? " powder" : form === "block" ? " block" : "";
 }
 
 function setSpatulaDose(grams, announce = false) {
@@ -11998,6 +12053,8 @@ function toggleSpatulaTool(forceState) {
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
+    if (isMortarToolActive) toggleMortarTool(false); // v2.18.0
+    if (isKnifeToolActive) toggleKnifeTool(false); // v2.18.0
     isSpatulaHeld = true; // card click re-holds, like every other tool
     if (!previousActive && !spatulaFirstUseToastShown) {
       spatulaFirstUseToastShown = true;
@@ -12116,14 +12173,14 @@ function updateSpatulaVisuals() {
   const solid = loaded ? SOLID_STOCK[spatulaLoad.solidId] : null;
   const scale = loaded ? Math.max(0.45, Math.min(1.9, Math.cbrt(spatulaLoad.grams / 5))) : 1;
   if (spatulaGrainMesh) {
-    spatulaGrainMesh.visible = !!loaded && spatulaLoad.solidId !== "ice";
+    spatulaGrainMesh.visible = !!loaded && spatulaLoad.solidId !== "ice" && spatulaLoad.solidId !== "iceblock";
     if (solid && spatulaGrainMesh.userData.material) {
       spatulaGrainMesh.userData.material.color.setHex(solid.colorHex);
     }
     spatulaGrainMesh.scale.set(scale, scale, scale);
   }
   if (spatulaIceGroup) {
-    spatulaIceGroup.visible = !!loaded && spatulaLoad.solidId === "ice";
+    spatulaIceGroup.visible = !!loaded && (spatulaLoad.solidId === "ice" || spatulaLoad.solidId === "iceblock");
     spatulaIceGroup.scale.set(scale, scale, scale);
   }
 }
@@ -12151,7 +12208,18 @@ function syncSolidPileVisual(item) {
   entries.forEach(([id, grams], idx) => {
     const solid = SOLID_STOCK[id];
     if (!solid) return;
-    if (id === "ice") {
+    if (solidFormOf(item, id) === "block" && id !== "ice") {
+      const size = Math.max(0.14, Math.min(0.42, 0.16 * Math.cbrt(grams / 5)));
+      const mat = new THREE.MeshStandardMaterial({ color: solid.colorHex, roughness: id === "sodium" ? 0.35 : 0.8, metalness: id === "sodium" ? 0.85 : 0.0, transparent: id === "iceblock", opacity: id === "iceblock" ? 0.9 : 1 });
+      const block = new THREE.Mesh(new THREE.BoxGeometry(size, size * 0.8, size), mat);
+      const floatY = id === "iceblock" && item.liquid.volumeMl > 0.005 ? info.surfaceY - size * 0.25 : info.bottomY + size * 0.4;
+      block.position.set(0, floatY, 0);
+      block.rotation.y = 0.5;
+      block.renderOrder = 2.65;
+      pileGroup.add(block);
+      return;
+    }
+    if (id === "ice" || id === "iceblock") {
       const iceMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, roughness: 0.15, transparent: true, opacity: 0.9 });
       const count = Math.max(1, Math.min(6, Math.round(grams / 8)));
       const floatY = (item.liquid.volumeMl > 0.005 ? info.surfaceY - 0.03 : info.bottomY + 0.09);
@@ -12166,8 +12234,9 @@ function syncSolidPileVisual(item) {
       }
       return;
     }
-    const radius = Math.min(bottomR * 0.82, 0.10 + 0.17 * Math.cbrt(grams / 5));
-    const height = Math.max(0.03, radius * 0.55);
+    const isPowder = solidFormOf(item, id) === "powder";
+    const radius = Math.min(bottomR * 0.82, (0.10 + 0.17 * Math.cbrt(grams / 5)) * (isPowder ? 1.25 : 1));
+    const height = Math.max(0.03, radius * (isPowder ? 0.32 : 0.55));
     const mat = new THREE.MeshStandardMaterial({ color: solid.colorHex, roughness: 0.95, metalness: 0.0 });
     const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 36), mat);
     const off = entries.length > 1 ? bottomR * 0.35 : 0;
@@ -12280,7 +12349,7 @@ function resolveSpatulaVesselTarget() {
   return { vessels, hovered, selected, target: selected || hovered || vessels[0] || null };
 }
 
-function loadSpatula(solidId, grams, sourceLabel) {
+function loadSpatula(solidId, grams, sourceLabel, form = null) {
   const solid = SOLID_STOCK[solidId];
   if (!solid || grams <= 0.001) return false;
   if (spatulaLoad.grams > 0.001 && spatulaLoad.solidId !== solidId) {
@@ -12288,6 +12357,7 @@ function loadSpatula(solidId, grams, sourceLabel) {
     return false;
   }
   spatulaLoad.solidId = solidId;
+  spatulaLoad.form = form || SOLID_STOCK[solidId]?.form || "crystal";
   spatulaLoad.grams = Math.round((spatulaLoad.grams + grams) * 1000) / 1000;
   updateSpatulaVisuals();
   syncSpatulaPanel();
@@ -12304,7 +12374,7 @@ function scoopSolidFromVessel(item, solidIdWanted = null) {
     return false;
   }
   const grams = Math.min(spatulaDoseG, piles[solidId]);
-  if (!loadSpatula(solidId, grams, `from ${getApparatusDisplayName(item)} (${item.id})`)) return false;
+  if (!loadSpatula(solidId, grams, `from ${getApparatusDisplayName(item)} (${item.id})`, solidFormOf(item, solidId))) return false;
   piles[solidId] = Math.max(0, piles[solidId] - grams);
   if (piles[solidId] <= 0.005) delete piles[solidId];
   item._solidPileSig = null;
@@ -12319,7 +12389,7 @@ function scoopSolidFromPan(scaleItem) {
   const panSolid = scaleItem?.scaleState?.panSolid;
   if (!panSolid || panSolid.grams <= 0.005) return false;
   const grams = Math.min(spatulaDoseG, panSolid.grams);
-  if (!loadSpatula(panSolid.solidId, grams, `from balance pan ${scaleItem.id}`)) return false;
+  if (!loadSpatula(panSolid.solidId, grams, `from balance pan ${scaleItem.id}`, panSolid.form || "crystal")) return false;
   panSolid.grams = Math.max(0, panSolid.grams - grams);
   if (panSolid.grams <= 0.005) scaleItem.scaleState.panSolid = null;
   scaleItem._panSolidSig = null;
@@ -12373,6 +12443,10 @@ function dropSolidIntoVessel(item) {
   }
   const piles = ensureSolidPiles(item);
   piles[spatulaLoad.solidId] = (piles[spatulaLoad.solidId] || 0) + grams;
+  setSolidForm(item, spatulaLoad.solidId, spatulaLoad.form || "crystal"); // v2.18.0
+  if (spatulaLoad.solidId === "sodium" && grams > 2 && (item.liquid.volumeMl || 0) > 0.005) {
+    showToast(`⚠⚠ ${formatGrams(grams)} sodium into water is DANGEROUS — real lab uses a pea-sized piece behind a safety screen. It will react violently!`, 6500);
+  }
   spatulaLoad.grams = Math.max(0, spatulaLoad.grams - grams);
   if (spatulaLoad.grams <= 0.001) { spatulaLoad.grams = 0; spatulaLoad.solidId = null; }
   item._solidPileSig = null;
@@ -12412,7 +12486,7 @@ function dropSolidOnPan(scaleItem) {
   }
   const solid = SOLID_STOCK[spatulaLoad.solidId];
   const grams = Math.min(spatulaDoseG, spatulaLoad.grams);
-  scaleItem.scaleState.panSolid = { solidId: spatulaLoad.solidId, grams: (existing?.grams || 0) + grams };
+  scaleItem.scaleState.panSolid = { solidId: spatulaLoad.solidId, grams: (existing?.grams || 0) + grams, form: spatulaLoad.form || "crystal" };
   spatulaLoad.grams = Math.max(0, spatulaLoad.grams - grams);
   if (spatulaLoad.grams <= 0.001) { spatulaLoad.grams = 0; spatulaLoad.solidId = null; }
   scaleItem._panSolidSig = null;
@@ -12435,8 +12509,10 @@ function executeSpatulaDrop() {
   if (!isSpatulaToolActive) toggleSpatulaTool(true);
   const selectedItem = activeApparatusMap.get(selectedApparatusId);
   const hovered = spatulaTargetApparatus && !spatulaTargetApparatus.deleted ? spatulaTargetApparatus : null;
+  // v2.18.0 — explicit balance selection wins over a hovered vessel:
+  // the user selected the balance to weigh, Drop must land on the pan.
+  if (selectedItem?.type === "scale") { dropSolidOnPan(selectedItem); return; }
   if (hovered?.type === "scale") { dropSolidOnPan(hovered); return; }
-  if (selectedItem?.type === "scale" && !hovered?.liquid) { dropSolidOnPan(selectedItem); return; }
   const { target } = resolveSpatulaVesselTarget();
   if (!target) {
     showToast("Add a Beaker or Conical Flask first — or a balance to weigh the solid");
@@ -12455,6 +12531,381 @@ function returnSpatulaSolid() {
   spatulaLoad = { solidId: null, grams: 0 };
   updateSpatulaVisuals();
   syncSpatulaPanel();
+}
+
+
+// ── v2.18.0 CUTTING & GRINDING (Abuzer: solid ko kaatenge kaise?) ──────
+// Real-world advice, built in:
+//  · Soft solids (sodium metal, wax, ice, sugar cube) → lab knife on a
+//    cutting tile. Sodium/potassium are cut UNDER paraffin oil, never
+//    touched with hands, and react violently with water.
+//  · Crystals/pellets → mortar & pestle, ground to powder. Powder has
+//    far more surface area, so it dissolves much faster.
+//  · Hard solids (rock, metal bar) → hammer/chisel or saw in real lab
+//    (guide only — not a bench tool here).
+
+function parkOtherToolsForCutting(keep) {
+  if (keep !== "mortar" && isMortarToolActive) toggleMortarTool(false);
+  if (keep !== "knife" && isKnifeToolActive) toggleKnifeTool(false);
+  if (isPipetteToolActive) togglePipetteTool(false);
+  if (isGasSyringeToolActive) toggleGasSyringeTool(false);
+  if (isThermometerToolActive) toggleThermometerTool(false);
+  if (isPhMeterToolActive) togglePhMeterTool(false);
+  if (isSpatulaToolActive) toggleSpatulaTool(false);
+}
+
+function toggleMortarTool(forceState) {
+  isMortarToolActive = typeof forceState === "boolean" ? forceState : !isMortarToolActive;
+  if (isMortarToolActive) {
+    if (isPlacementActive) togglePlacementMode(false);
+    parkOtherToolsForCutting("mortar");
+    showToast("Mortar & Pestle: drop crystals in with the spatula, then GRIND to powder — powder dissolves ~4x faster (more surface area)", 4600);
+  }
+  if (mortar3DGroup) mortar3DGroup.visible = isMortarToolActive || mortarContents.grams > 0.005;
+  syncMortarPanel();
+  updateApparatusActionDock(activeApparatusType);
+}
+function toggleKnifeTool(forceState) {
+  isKnifeToolActive = typeof forceState === "boolean" ? forceState : !isKnifeToolActive;
+  if (isKnifeToolActive) {
+    if (isPlacementActive) togglePlacementMode(false);
+    parkOtherToolsForCutting("knife");
+    showToast("Lab Knife + cutting tile: place a soft block (ice / sugar cube / sodium in oil), set cut grams, CUT exact pieces", 4600);
+  }
+  if (knife3DGroup) knife3DGroup.visible = isKnifeToolActive || tileBlock.grams > 0.005 || tilePieces.length > 0;
+  syncKnifePanel();
+  updateApparatusActionDock(activeApparatusType);
+}
+
+// Mortar: heavy graphite/steel bowl, gold rim, pestle resting inside.
+function initMortar3DModel() {
+  if (mortar3DGroup || !scene) return;
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x2b333f, roughness: 0.6, metalness: 0.3 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9fb0c2, roughness: 0.35, metalness: 0.9, side: THREE.DoubleSide });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.3, metalness: 0.95 });
+  const group = new THREE.Group();
+  group.name = "MortarPestle";
+  const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.40, 0.10, 40), graphite);
+  foot.position.y = 0.05; foot.castShadow = true; group.add(foot);
+  const bowlOuter = new THREE.Mesh(new THREE.SphereGeometry(0.52, 44, 26, 0, Math.PI * 2, Math.PI * 0.42, Math.PI * 0.58), graphite);
+  bowlOuter.position.y = 0.52; bowlOuter.castShadow = true; group.add(bowlOuter);
+  const bowlInner = new THREE.Mesh(new THREE.SphereGeometry(0.46, 44, 26, 0, Math.PI * 2, Math.PI * 0.40, Math.PI * 0.60), steel);
+  bowlInner.position.y = 0.54; group.add(bowlInner);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.50, 0.035, 14, 48), gold);
+  rim.rotation.x = Math.PI / 2; rim.position.y = 0.56; group.add(rim);
+  // Pestle: club shape leaning in the bowl; grinding animates it.
+  const pestle = new THREE.Group();
+  const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 28, 20), steel);
+  pHead.scale.set(1, 0.85, 1); pHead.castShadow = true; pestle.add(pHead);
+  const pShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.62, 20), graphite);
+  pShaft.position.y = 0.36; pShaft.castShadow = true; pestle.add(pShaft);
+  const pCap = new THREE.Mesh(new THREE.SphereGeometry(0.075, 20, 14), gold);
+  pCap.position.y = 0.69; pestle.add(pCap);
+  pestle.position.set(0.16, 0.42, 0.05);
+  pestle.rotation.z = -0.55;
+  group.add(pestle);
+  mortarPestleMesh = pestle;
+  group.position.set(-2.75, 0, -1.15);
+  group.visible = false;
+  group.traverse(c => { if (c.isMesh) c.frustumCulled = false; });
+  scene.add(group);
+  mortar3DGroup = group;
+  syncMortarVisual();
+}
+
+function syncMortarVisual() {
+  if (!mortar3DGroup) return;
+  if (mortarPileMesh) {
+    mortar3DGroup.remove(mortarPileMesh);
+    mortarPileMesh.traverse(c => { c.geometry?.dispose?.(); c.material?.dispose?.(); });
+    mortarPileMesh = null;
+  }
+  if (mortarContents.grams <= 0.005 || !mortarContents.solidId) return;
+  const solid = SOLID_STOCK[mortarContents.solidId];
+  const powder = mortarContents.form === "powder";
+  const radius = Math.min(0.38, 0.14 + 0.16 * Math.cbrt(mortarContents.grams / 5));
+  const height = radius * (powder ? 0.30 : 0.55);
+  const pile = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: solid.colorHex, roughness: 0.95 });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 36), mat);
+  cone.position.y = 0.30 + height / 2;
+  pile.add(cone);
+  if (!powder) {
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const speck = new THREE.Mesh(new THREE.OctahedronGeometry(0.035), mat);
+      speck.position.set(Math.cos(a) * radius * 0.6, 0.32 + height * 0.4, Math.sin(a) * radius * 0.6);
+      pile.add(speck);
+    }
+  }
+  pile.traverse(c => { if (c.isMesh) c.frustumCulled = false; });
+  mortar3DGroup.add(pile);
+  mortarPileMesh = pile;
+}
+
+function syncMortarPanel() {
+  const line = $("#mortar-contents-line");
+  if (line) {
+    line.textContent = mortarContents.grams > 0.005
+      ? `In mortar: ${formatGrams(mortarContents.grams)} ${SOLID_STOCK[mortarContents.solidId].formula} (${mortarContents.form}) — ${mortarContents.form === "powder" ? "scoop it out with the spatula, it dissolves fast" : "press GRIND to make powder"}`
+      : "Mortar is empty — scoop crystals/pellets with the Spatula, then Drop them in here.";
+  }
+  const primaryLabel = $("#primary-btn-label");
+  if (primaryLabel && activeApparatusType === "mortar") {
+    primaryLabel.textContent = isMortarToolActive ? "Mortar Active in Lab" : "Use Mortar & Pestle";
+  }
+}
+
+// Spatula load → mortar (exact grams, form preserved until ground).
+function dropSpatulaIntoMortar() {
+  if (spatulaLoad.grams <= 0.001 || !spatulaLoad.solidId) {
+    showToast("Spatula is empty — Pick (P) scoops crystals first, then drop them in the mortar");
+    return false;
+  }
+  if (spatulaLoad.solidId === "ice" || spatulaLoad.solidId === "iceblock" || spatulaLoad.solidId === "sodium") {
+    showToast("Ice and sodium are CUT with the knife, not ground — crystals and pellets go in the mortar", 4400);
+    return false;
+  }
+  if (mortarContents.grams > 0.005 && mortarContents.solidId !== spatulaLoad.solidId) {
+    showToast(`Mortar already holds ${formatGrams(mortarContents.grams)} ${SOLID_STOCK[mortarContents.solidId].formula} — scoop it out first (one solid at a time)`, 4400);
+    return false;
+  }
+  const grams = spatulaLoad.grams;
+  mortarContents.solidId = spatulaLoad.solidId;
+  mortarContents.grams = Math.round((mortarContents.grams + grams) * 1000) / 1000;
+  mortarContents.form = spatulaLoad.form === "powder" && mortarContents.grams <= grams + 0.001 ? "powder" : "crystal";
+  spatulaLoad = { solidId: null, grams: 0, form: "crystal" };
+  updateSpatulaVisuals(); syncSpatulaPanel(); syncMortarVisual(); syncMortarPanel();
+  if (mortar3DGroup) mortar3DGroup.visible = true;
+  showToast(`Dropped ${formatGrams(grams)} ${SOLID_STOCK[mortarContents.solidId].formula} into the mortar — now GRIND it to powder`);
+  playLabImpactSound("glass_metal");
+  return true;
+}
+
+function grindMortar() {
+  if (mortarContents.grams <= 0.005) {
+    showToast("Mortar is empty — drop crystals in with the spatula first");
+    return false;
+  }
+  if (mortarContents.form === "powder") {
+    showToast("Already fine powder — scoop it out with the spatula; it will dissolve fast");
+    return false;
+  }
+  mortarGrindUntilMs = performance.now() + 1800; // pestle circles, real time
+  mortarContents.form = "powder";
+  syncMortarVisual(); syncMortarPanel();
+  showToast(`Grinding ${formatGrams(mortarContents.grams)} ${SOLID_STOCK[mortarContents.solidId].formula} to powder — same mass, far more surface area, dissolves ~4x faster`, 4800);
+  playLabImpactSound("tool_metal");
+  setTimeout(() => playLabImpactSound("tool_metal"), 450);
+  setTimeout(() => playLabImpactSound("tool_metal"), 900);
+  return true;
+}
+
+function scoopFromMortar() {
+  if (mortarContents.grams <= 0.005) {
+    showToast("Mortar is empty — nothing to scoop");
+    return false;
+  }
+  const grams = Math.min(spatulaDoseG, mortarContents.grams);
+  if (!loadSpatula(mortarContents.solidId, grams, "from the mortar", mortarContents.form)) return false;
+  mortarContents.grams = Math.max(0, Math.round((mortarContents.grams - grams) * 1000) / 1000);
+  if (mortarContents.grams <= 0.005) mortarContents = { solidId: null, grams: 0, form: "crystal" };
+  syncMortarVisual(); syncMortarPanel();
+  return true;
+}
+
+// Knife + cutting tile: tile slab, knife resting, block, cut pieces.
+function initKnife3DModel() {
+  if (knife3DGroup || !scene) return;
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.55, metalness: 0.35 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xd6dee9, roughness: 0.22, metalness: 0.95 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.3, metalness: 0.95 });
+  const tileMat = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.85, metalness: 0.0 });
+  const group = new THREE.Group();
+  group.name = "KnifeTile";
+  const tile = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 1.05), tileMat);
+  tile.position.y = 0.045; tile.castShadow = true; tile.receiveShadow = true; group.add(tile);
+  const tileTrim = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.035, 1.11), gold);
+  tileTrim.position.y = 0.018; group.add(tileTrim);
+  // Knife: flat steel blade + graphite handle, resting on the tile.
+  const knife = new THREE.Group();
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.025, 0.16), steel);
+  blade.castShadow = true; knife.add(blade);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.30, 4), steel);
+  tip.rotation.z = -Math.PI / 2; tip.scale.set(1, 1, 0.18); tip.position.x = 0.57; knife.add(tip);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.55, 20), graphite);
+  handle.rotation.z = Math.PI / 2; handle.position.x = -0.68; handle.castShadow = true; knife.add(handle);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.07, 20), gold);
+  collar.rotation.z = Math.PI / 2; collar.position.x = -0.43; knife.add(collar);
+  knife.position.set(0.05, 0.13, 0.34);
+  knife.rotation.y = -0.35;
+  group.add(knife);
+  group.userData.knifeMesh = knife;
+  group.position.set(-0.95, 0, -1.45);
+  group.visible = false;
+  group.traverse(c => { if (c.isMesh) c.frustumCulled = false; });
+  scene.add(group);
+  knife3DGroup = group;
+  syncKnifeVisual();
+}
+
+function blockMeshFor(solidId, grams, freshCut = false) {
+  const solid = SOLID_STOCK[solidId];
+  const size = Math.max(0.16, Math.min(0.55, 0.20 * Math.cbrt(grams / 5)));
+  const mat = new THREE.MeshStandardMaterial({
+    color: solid.colorHex,
+    roughness: solidId === "sodium" ? (freshCut ? 0.12 : 0.45) : 0.7,
+    metalness: solidId === "sodium" ? 0.9 : 0.0,
+    transparent: solidId === "iceblock", opacity: solidId === "iceblock" ? 0.9 : 1,
+    emissive: solidId === "sodium" && freshCut ? 0x555f6e : 0x000000,
+  });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(size, size * 0.8, size * 0.9), mat);
+  mesh.castShadow = true;
+  mesh.frustumCulled = false;
+  mesh.userData.size = size;
+  return mesh;
+}
+
+function syncKnifeVisual() {
+  if (!knife3DGroup) return;
+  if (knifeBlockMesh) { knife3DGroup.remove(knifeBlockMesh); knifeBlockMesh.geometry?.dispose?.(); knifeBlockMesh.material?.dispose?.(); knifeBlockMesh = null; }
+  if (knifePiecesGroup) {
+    knife3DGroup.remove(knifePiecesGroup);
+    knifePiecesGroup.traverse(c => { c.geometry?.dispose?.(); c.material?.dispose?.(); });
+    knifePiecesGroup = null;
+  }
+  if (tileBlock.grams > 0.005 && tileBlock.solidId) {
+    const fresh = tileBlock.solidId === "sodium" && performance.now() - tileBlock.freshCutMs < 20000;
+    knifeBlockMesh = blockMeshFor(tileBlock.solidId, tileBlock.grams, fresh);
+    knifeBlockMesh.position.set(-0.32, 0.09 + knifeBlockMesh.userData.size * 0.4, -0.12);
+    knifeBlockMesh.rotation.y = 0.4;
+    knife3DGroup.add(knifeBlockMesh);
+    if (tileBlock.solidId === "sodium") {
+      // Paraffin oil sheen puddle under sodium (real storage).
+      const oil = new THREE.Mesh(new THREE.CircleGeometry(0.42, 36),
+        new THREE.MeshStandardMaterial({ color: 0xf5d98b, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.55 }));
+      oil.rotation.x = -Math.PI / 2;
+      oil.position.set(-0.32, 0.095, -0.12);
+      oil.frustumCulled = false;
+      knife3DGroup.add(oil);
+      knifePiecesGroup = oil; // disposed with pieces slot on next sync
+    }
+  }
+  const pieces = new THREE.Group();
+  tilePieces.forEach((piece, i) => {
+    const mesh = blockMeshFor(piece.solidId, piece.grams, piece.solidId === "sodium");
+    mesh.position.set(0.28 + (i % 3) * 0.34, 0.09 + mesh.userData.size * 0.4, -0.28 + Math.floor(i / 3) * 0.36);
+    mesh.rotation.y = 0.3 + i * 0.5;
+    pieces.add(mesh);
+  });
+  knife3DGroup.add(pieces);
+  if (!knifePiecesGroup) knifePiecesGroup = pieces;
+  else { const oil = knifePiecesGroup; knifePiecesGroup = new THREE.Group(); knifePiecesGroup.add(oil); knifePiecesGroup.add(pieces); }
+}
+
+function syncKnifePanel() {
+  const solid = SOLID_STOCK[selectedBlockId];
+  const hint = $("#knife-block-hint");
+  if (hint) hint.textContent = `${solid.label} ${solid.formula} · ${solid.note}`;
+  const line = $("#knife-tile-line");
+  if (line) {
+    const piecesText = tilePieces.length
+      ? ` Pieces on tile: ${tilePieces.map(pc => `${formatGrams(pc.grams)} ${SOLID_STOCK[pc.solidId].formula}`).join(", ")}.`
+      : "";
+    line.textContent = tileBlock.grams > 0.005
+      ? `On tile: ${formatGrams(tileBlock.grams)} ${SOLID_STOCK[tileBlock.solidId].formula} block.${piecesText} Set cut grams and CUT — mass is conserved exact.`
+      : `Tile is empty — place a block first.${piecesText}`;
+  }
+  const pieceRow = $("#knife-piece-row");
+  if (pieceRow) {
+    pieceRow.innerHTML = "";
+    tilePieces.forEach((piece, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dock-action-btn pick-btn";
+      btn.textContent = `Pick piece ${formatGrams(piece.grams)}`;
+      btn.addEventListener("click", () => pickTilePiece(i));
+      pieceRow.appendChild(btn);
+    });
+  }
+  const primaryLabel = $("#primary-btn-label");
+  if (primaryLabel && activeApparatusType === "knife") {
+    primaryLabel.textContent = isKnifeToolActive ? "Knife Active in Lab" : "Use Lab Knife";
+  }
+}
+
+function placeBlockOnTile() {
+  if (tileBlock.grams > 0.005) {
+    showToast(`Tile already holds a ${formatGrams(tileBlock.grams)} ${SOLID_STOCK[tileBlock.solidId].formula} block — cut it or pick its pieces first`, 4400);
+    return false;
+  }
+  tileBlock = { solidId: selectedBlockId, grams: Math.round(blockGrams * 100) / 100, freshCutMs: 0 };
+  if (knife3DGroup) knife3DGroup.visible = true;
+  syncKnifeVisual(); syncKnifePanel();
+  const solid = SOLID_STOCK[selectedBlockId];
+  showToast(selectedBlockId === "sodium"
+    ? `⚠ ${formatGrams(tileBlock.grams)} sodium on the tile under paraffin oil — cut it under oil with the knife, never touch it with hands, keep water away!`
+    : `${formatGrams(tileBlock.grams)} ${solid.formula} block on the cutting tile — set cut grams and CUT`);
+  playLabImpactSound("tool_metal");
+  return true;
+}
+
+function cutTileBlock() {
+  if (tileBlock.grams <= 0.005 || !tileBlock.solidId) {
+    showToast("No block on the tile — place an ice block, sugar cube or sodium piece first");
+    return false;
+  }
+  const pieceG = Math.round(Math.min(cutGrams, tileBlock.grams - 0.1) * 100) / 100;
+  if (pieceG < 0.1) {
+    showToast(`Block is only ${formatGrams(tileBlock.grams)} — cut a smaller piece (min 0.10 g, leave some block)`);
+    return false;
+  }
+  const solidId = tileBlock.solidId;
+  tileBlock.grams = Math.round((tileBlock.grams - pieceG) * 100) / 100;
+  tileBlock.freshCutMs = performance.now();
+  tilePieces.push({ solidId, grams: pieceG });
+  syncKnifeVisual(); syncKnifePanel();
+  const solid = SOLID_STOCK[solidId];
+  showToast(solidId === "sodium"
+    ? `Cut ${formatGrams(pieceG)} sodium — fresh cut surface is shiny silver, it will dull in air (oxidises). Block left ${formatGrams(tileBlock.grams)}. Total mass conserved.`
+    : `Cut ${formatGrams(pieceG)} ${solid.formula} piece — block left ${formatGrams(tileBlock.grams)}. Mass conserved exact. Pick the piece onto the spatula.`, 5200);
+  playLabImpactSound("tool_metal");
+  // Knife chop animation (real time, brief).
+  const knife = knife3DGroup?.userData?.knifeMesh;
+  if (knife) {
+    knife.position.y = 0.42;
+    setTimeout(() => { knife.position.y = 0.13; }, 160);
+  }
+  return true;
+}
+
+function pickTilePiece(index) {
+  const piece = tilePieces[index];
+  if (!piece) return false;
+  if (!loadSpatula(piece.solidId, piece.grams, "from the cutting tile", "block")) return false;
+  tilePieces.splice(index, 1);
+  syncKnifeVisual(); syncKnifePanel();
+  showToast(`Piece on spatula: ${formatGrams(piece.grams)} ${SOLID_STOCK[piece.solidId].formula} — Drop it into a vessel (D) or onto the balance pan`);
+  return true;
+}
+
+// Pestle circles while grinding; sodium fresh-cut sheen dulls in air.
+function updateCuttingVisuals() {
+  if (mortarPestleMesh) {
+    const grinding = performance.now() < mortarGrindUntilMs;
+    if (grinding) {
+      const t = performance.now() / 1000;
+      mortarPestleMesh.position.set(Math.cos(t * 7) * 0.14, 0.42 + Math.abs(Math.sin(t * 7)) * 0.05, Math.sin(t * 7) * 0.14);
+      mortarPestleMesh.rotation.z = -0.55 + Math.sin(t * 7) * 0.18;
+    } else {
+      mortarPestleMesh.position.set(0.16, 0.42, 0.05);
+      mortarPestleMesh.rotation.z = -0.55;
+    }
+  }
+  if (tileBlock.solidId === "sodium" && tileBlock.freshCutMs && performance.now() - tileBlock.freshCutMs > 20000 && knifeBlockMesh) {
+    tileBlock.freshCutMs = 0;
+    syncKnifeVisual(); // dull oxidised surface
+  }
 }
 
 // Dissolving + ice melting on lab time (simDt). Rates are honest
@@ -12486,23 +12937,46 @@ function tickDissolving(simDt) {
     for (const [solidId, pileG] of entries) {
       const solid = SOLID_STOCK[solidId];
       if (!solid) continue;
-      if (solidId === "ice") {
+      if (solidId === "sodium") {
+        // v2.18.0 — sodium + water: violent, famous school demo.
+        // 2Na + 2H2O -> 2NaOH + H2 (gas) + heat. Small piece fizzes
+        // and darts on the surface; the solution turns strongly basic.
+        if (liq.volumeMl <= 0.005 || frozen) continue;
+        ensureLiquidChemistry(item);
+        const rate = (0.15 + pileG * 0.55) * solidFormFactor(solidFormOf(item, solidId));
+        const dg = Math.min(pileG, rate * simDt);
+        if (dg <= 1e-6) continue;
+        piles.sodium = Math.max(0, pileG - dg);
+        const moles = dg / solid.molarMassG;
+        liq.chemComposition.naoh = (liq.chemComposition.naoh || 0) + moles;
+        const heatC = (moles * 184000) / (Math.max(10, liq.volumeMl) * 4.18); // ~-184 kJ/mol Na
+        liq.temperatureC = Math.min(100, (liq.temperatureC ?? tempC) + heatC);
+        if (!item._sodiumWarned) {
+          item._sodiumWarned = true;
+          showToast(`⚠ Sodium reacting with water in ${item.id}: fizzing, hydrogen gas, heat — solution turning to NaOH. Real lab: tiny piece only, safety screen, never touch sodium!`, 6200);
+        }
+        spawnSolidStream(new THREE.Vector3(item.position.x, getVesselBaseY(item) + getLiquidSurfaceInfo(item).surfaceY + 0.05, item.position.z), 0xffffff, Math.max(2, dg * 6));
+        if (piles.sodium <= 0.005) { delete piles.sodium; item._sodiumWarned = false; }
+        changed = true;
+        continue;
+      }
+      if (solidId === "ice" || solidId === "iceblock") {
         if (frozen) continue; // ice on ice: nothing melts until the vessel warms
         let dg = 0;
         if (liq.volumeMl > 0.005) {
           if (tempC <= 0.01) continue; // 0 °C equilibrium: ice + water coexist
-          const rate = (0.05 + pileG * 0.06) * tempFactor * stirFactor;
+          const rate = (0.05 + pileG * 0.06) * tempFactor * stirFactor * solidFormFactor(solidFormOf(item, solidId));
           const energyLimitG = (liq.volumeMl * 4.18 * tempC) / 334; // latent heat 334 J/g
           dg = Math.min(pileG, rate * simDt, energyLimitG);
           if (dg <= 1e-6) continue;
           liq.temperatureC = Math.max(0, tempC - (dg * 334) / (liq.volumeMl * 4.18));
         } else {
           // Ice alone in a vessel melts slowly from room warmth.
-          dg = Math.min(pileG, 0.03 * simDt * (tempC > 1 ? 1 : 0.25));
+          dg = Math.min(pileG, 0.03 * simDt * (tempC > 1 ? 1 : 0.25) * solidFormFactor(solidFormOf(item, solidId)));
           if (dg <= 1e-6) continue;
           liq.temperatureC = 1.5; // meltwater is near 0 °C, not room temperature
         }
-        piles.ice = Math.max(0, pileG - dg);
+        piles[solidId] = Math.max(0, pileG - dg);
         liq.volumeMl = Math.min(item.capacityMl, liq.volumeMl + dg); // 1 g ice ≈ 1 mL water
         changed = true; volumeChanged = true;
         continue;
@@ -12518,7 +12992,7 @@ function tickDissolving(simDt) {
         }
         continue;
       }
-      const rate = (0.05 + pileG * 0.08) * solid.dissolveRate * tempFactor * stirFactor;
+      const rate = (0.05 + pileG * 0.08) * solid.dissolveRate * tempFactor * stirFactor * solidFormFactor(solidFormOf(item, solidId)); // v2.18.0 powder >> crystal >> block
       const dg = Math.min(pileG, headroomG, rate * simDt);
       if (dg <= 1e-6) continue;
       piles[solidId] = Math.max(0, pileG - dg);
@@ -12553,6 +13027,7 @@ function tickDissolving(simDt) {
       }
     }
     if (piles.ice != null && piles.ice <= 0.005) delete piles.ice;
+    if (piles.iceblock != null && piles.iceblock <= 0.005) delete piles.iceblock;
     if (!changed) continue;
     anyChanged = true;
     syncLiquidChemistry(item);
@@ -12589,6 +13064,8 @@ function toggleThermometerTool(forceState) {
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
+    if (isMortarToolActive) toggleMortarTool(false); // v2.18.0
+    if (isKnifeToolActive) toggleKnifeTool(false); // v2.18.0
     // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
     isThermometerHeld = true;
     thermometerMountedContainerId = null;
@@ -13608,6 +14085,8 @@ function togglePhMeterTool(forceState) {
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
+    if (isMortarToolActive) toggleMortarTool(false); // v2.18.0
+    if (isKnifeToolActive) toggleKnifeTool(false); // v2.18.0
     isPhMeterHeld = true;
     phMeterMountedContainerId = null;
     if (phMeter3DGroup) phMeter3DGroup.visible = true;
@@ -14523,6 +15002,11 @@ function updateApparatusActionDock(type) {
     spatulaExactDock.hidden = (type !== "spatula" && !isSpatulaToolActive && spatulaLoad.grams <= 0);
   }
 
+  const mortarDock = $("#mortar-exact-dock"); // v2.18.0
+  if (mortarDock) mortarDock.hidden = (type !== "mortar" && !isMortarToolActive);
+  const knifeDock = $("#knife-exact-dock"); // v2.18.0
+  if (knifeDock) knifeDock.hidden = (type !== "knife" && !isKnifeToolActive);
+
   const gasSyringeExactDock = $("#gassyringe-exact-dock");
   if (gasSyringeExactDock) {
     gasSyringeExactDock.hidden = (type !== "gassyringe");
@@ -14731,6 +15215,26 @@ function updateApparatusActionDock(type) {
       selectElem.value = curStr;
     }
     syncSpatulaPanel();
+  } else if (type === "mortar") { // v2.18.0
+    if (tagElem) tagElem.textContent = "MORTAR & PESTLE · GRIND";
+    if (subElem) subElem.textContent = "Crystals/pellets → powder · dissolves ~4x faster";
+    if (labelElem) labelElem.textContent = "Grind Action:";
+    if (primaryLabel) primaryLabel.textContent = isMortarToolActive ? "Mortar Active in Lab" : "Use Mortar & Pestle";
+    if (selectElem) {
+      selectElem.innerHTML = `<option value="grind" selected>Grind to powder (surface area ↑)</option>`;
+      selectElem.value = "grind";
+    }
+    syncMortarPanel();
+  } else if (type === "knife") { // v2.18.0
+    if (tagElem) tagElem.textContent = "LAB KNIFE · CUTTING TILE";
+    if (subElem) subElem.textContent = "Soft solids: ice · sugar cube · sodium in oil";
+    if (labelElem) labelElem.textContent = "Cut Action:";
+    if (primaryLabel) primaryLabel.textContent = isKnifeToolActive ? "Knife Active in Lab" : "Use Lab Knife";
+    if (selectElem) {
+      selectElem.innerHTML = `<option value="cut" selected>Cut exact gram pieces (mass conserved)</option>`;
+      selectElem.value = "cut";
+    }
+    syncKnifePanel();
   } else if (type === "gassyringe") {
     if (tagElem) tagElem.textContent = "GAS SYRINGE";
     if (subElem) subElem.textContent = "250 mL Gas Sampling Syringe · Exact mol";
@@ -14832,6 +15336,8 @@ function setApparatusType(type, resetCapacity = true) {
   const isPhMeter = type === "phmeter";
   const isGasSyringe = type === "gassyringe";
   const isSpatula = type === "spatula"; // v2.17.0
+  const isMortar = type === "mortar"; // v2.18.0
+  const isKnife = type === "knife"; // v2.18.0
   const isLabSpec = type === "labspec";
   const isBurner = type === "burner";
 
@@ -14843,6 +15349,8 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-testtube")?.classList.toggle("is-active", type === "testtube");
   $("#card-dropper")?.classList.toggle("is-active", type === "dropper");
   $("#card-spatula")?.classList.toggle("is-active", type === "spatula"); // v2.17.0
+  $("#card-mortar")?.classList.toggle("is-active", type === "mortar"); // v2.18.0
+  $("#card-knife")?.classList.toggle("is-active", type === "knife"); // v2.18.0
   $("#card-thermometer")?.classList.toggle("is-active", type === "thermometer");
   $("#card-ph")?.classList.toggle("is-active", type === "phmeter");
   $("#card-gassyringe")?.classList.toggle("is-active", type === "gassyringe");
@@ -14866,6 +15374,12 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isSpatula) { // v2.17.0
     toggleSpatulaTool(true);
     selectApparatus("spatula", { focus: false, render: false });
+  } else if (isMortar) { // v2.18.0
+    toggleMortarTool(true);
+    selectApparatus("mortar", { focus: false, render: false });
+  } else if (isKnife) { // v2.18.0
+    toggleKnifeTool(true);
+    selectApparatus("knife", { focus: false, render: false });
   } else if (isGasSyringe) {
     toggleGasSyringeTool(true);
     selectApparatus("gassyringe", { focus: false, render: false });
@@ -14873,7 +15387,7 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isLabSpec) {
     // lab spec standard card
   } else {
-    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe" || selectedApparatusId === "phmeter" || selectedApparatusId === "spatula") selectApparatus(null);
+    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe" || selectedApparatusId === "phmeter" || selectedApparatusId === "spatula" || selectedApparatusId === "mortar" || selectedApparatusId === "knife") selectApparatus(null);
 
     // v2.14.18 — make the dock-card selection real: a card click selects
     // the clicked type's vessel. If the current selection is not already
@@ -17610,6 +18124,12 @@ function bindEventListeners() {
     startDockDrag(evt, "spatula", 5);
   });
 
+  // 4a2. Mortar & Knife cards (v2.18.0 — cutting/grinding solids)
+  on($("#card-mortar"), "click", () => setApparatusType("mortar"));
+  on($("#card-mortar"), "dblclick", () => { setApparatusType("mortar"); toggleMortarTool(true); });
+  on($("#card-knife"), "click", () => setApparatusType("knife"));
+  on($("#card-knife"), "dblclick", () => { setApparatusType("knife"); toggleKnifeTool(true); });
+
   // 4b. Measuring Equipment Cards: Gas Syringe (Click, DblClick, Drag, Dose)
   on($("#card-gassyringe"), "click", () => {
     setApparatusType("gassyringe");
@@ -17924,6 +18444,8 @@ function bindEventListeners() {
     } else if (activeApparatusType === "testtube") {
       const cap = $("#apparatus-capacity-select")?.value || 25;
       addApparatus("testtube", cap);
+    } else if (activeApparatusType === "mortar") { toggleMortarTool(true); selectApparatus("mortar", { focus: false }); // v2.18.0
+    } else if (activeApparatusType === "knife") { toggleKnifeTool(true); selectApparatus("knife", { focus: false }); // v2.18.0
     } else if (activeApparatusType === "spatula") { // v2.17.0
       toggleSpatulaTool(!isSpatulaToolActive);
     } else if (activeApparatusType === "dropper") {
@@ -17984,6 +18506,8 @@ function bindEventListeners() {
       if (capSelect) capSelect.value = val;
       const preset = getPreset("testtube", val);
       updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+    } else if (activeApparatusType === "mortar") { toggleMortarTool(true); selectApparatus("mortar", { focus: false }); // v2.18.0
+    } else if (activeApparatusType === "knife") { toggleKnifeTool(true); selectApparatus("knife", { focus: false }); // v2.18.0
     } else if (activeApparatusType === "spatula") { // v2.17.0
       setSpatulaDose(Number(val), true);
     } else if (activeApparatusType === "dropper") {
@@ -18326,6 +18850,36 @@ function bindEventListeners() {
   on($("#spatula-drop-btn"), "click", () => executeSpatulaDrop());
   on($("#spatula-return-btn"), "click", () => returnSpatulaSolid());
   syncSpatulaPanel();
+  // v2.18.0 Mortar & Knife dock bindings.
+  on($("#mortar-drop-btn"), "click", () => dropSpatulaIntoMortar());
+  on($("#mortar-grind-btn"), "click", () => grindMortar());
+  on($("#mortar-scoop-btn"), "click", () => { toggleSpatulaTool(true); scoopFromMortar(); });
+  const blockSelect = $("#knife-block-select");
+  if (blockSelect) {
+    blockSelect.value = selectedBlockId;
+    on(blockSelect, "change", () => {
+      selectedBlockId = SOLID_STOCK[blockSelect.value] ? blockSelect.value : "iceblock";
+      syncKnifePanel();
+      const solid = SOLID_STOCK[selectedBlockId];
+      showToast(`Block: ${solid.label} — ${solid.note}`);
+    });
+  }
+  on($("#knife-block-grams"), "change", evt => { blockGrams = Math.max(1, Math.min(100, Number(evt.target.value) || 20)); evt.target.value = String(blockGrams); });
+  on($("#knife-cut-grams"), "change", evt => { cutGrams = Math.max(0.1, Math.min(100, Number(evt.target.value) || 8)); evt.target.value = String(cutGrams); });
+  on($("#knife-place-btn"), "click", () => placeBlockOnTile());
+  on($("#knife-cut-btn"), "click", () => cutTileBlock());
+  syncMortarPanel(); syncKnifePanel();
+  // v2.18.0 probe hook (read-only): mortar + tile + pieces.
+  window.__labCut = () => ({
+    mortarActive: isMortarToolActive, knifeActive: isKnifeToolActive,
+    mortarVisible: !!mortar3DGroup?.visible, knifeVisible: !!knife3DGroup?.visible,
+    mortarPos: mortar3DGroup ? [mortar3DGroup.position.x, mortar3DGroup.position.y, mortar3DGroup.position.z, mortar3DGroup.children.length, !!mortar3DGroup.parent] : null,
+    knifePos: knife3DGroup ? [knife3DGroup.position.x, knife3DGroup.position.y, knife3DGroup.position.z, knife3DGroup.children.length, !!knife3DGroup.parent] : null,
+    mortar: { ...mortarContents }, grinding: performance.now() < mortarGrindUntilMs,
+    tileBlock: { ...tileBlock }, tilePieces: tilePieces.map(pc => ({ ...pc })),
+    selectedBlockId, blockGrams, cutGrams,
+    toast: document.querySelector("#toast")?.textContent ?? "",
+  });
   // v2.17.0 probe hook (read-only): spatula + solid piles + balance mass.
   window.__labSolid = () => ({
     timeScale, docHidden: document.hidden,
@@ -18346,6 +18900,7 @@ function bindEventListeners() {
       pH: i.liquid.pH, chemId: i.liquid.chemId,
       composition: { ...totalLiquidComposition(i) },
       solidPiles: { ...ensureSolidPiles(i) },
+      solidForms: { ...(i.solidForms || {}) },
       pileVisible: !!i.group?.children.find(c => c.name === "SolidPileGroup"),
       mountedOnScaleId: i.mountedOnScaleId ?? null,
       screen: (() => {
@@ -18964,6 +19519,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`)
   initPlacementReticle();
   initPipette3DModel();
   initSpatula3DModel(); // v2.17.0
+  initMortar3DModel(); // v2.18.0
+  initKnife3DModel(); // v2.18.0
   initThermometer3DModel();
   initPhMeter3DModel();
   initGasSyringe3DModel();
@@ -19804,6 +20361,7 @@ function renderLoop() {
   updateDroplets(dt);
   updateSolidStreams(dt); // v2.17.0 grain stream visual
   tickDissolving(simDt); // v2.17.0 solid dissolving / ice melting on lab time
+  updateCuttingVisuals(); // v2.18.0 pestle grind + sodium dull
   updateDropletFx(); // v2.14.15 — ripple ring + specks after a droplet lands
   updateGlassShards(); // v2.11 — 10 s shard lifetime, fade 8→10 s
   tickMixing(dt, simDt); // shake = real time; stirrer = lab time (v2.14.22)
