@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.16.3 · 2026-12-15</span>
+              <span class="version-text">v2.17.0 · 2026-12-15</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -250,6 +250,28 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Dropper</strong>
+              </div>
+            </article>
+
+            <!-- Card 3b: Lab Spatula (v2.17.0 — solid handling, exact grams) -->
+            <article class="measuring-card" id="card-spatula" data-type="spatula" tabindex="0" role="button" aria-label="Select Spatula (Solid, exact grams)">
+              <div class="card-header-row">
+                <div class="card-type-icon spatula-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M13.5 10.5 20 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                    <path d="M17.5 3.5 20.5 6.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+                    <ellipse cx="8" cy="16" rx="5.2" ry="3.4" transform="rotate(-38 8 16)" stroke="currentColor" stroke-width="1.6"/>
+                    <circle cx="7" cy="15" r="0.9" fill="currentColor"/>
+                    <circle cx="9.5" cy="17.5" r="0.8" fill="currentColor"/>
+                    <circle cx="5.5" cy="17.8" r="0.7" fill="currentColor"/>
+                  </svg>
+                </div>
+                <span class="card-badges">
+                  <span class="card-standard-badge" id="spatula-dock-badge">5.00 g Dose</span>
+                </span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Spatula</strong>
               </div>
             </article>
 
@@ -427,6 +449,48 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
                 <button class="dock-action-btn flush-btn" id="dock-flush-btn" type="button" title="Flush / empty the dropper">Flush dropper</button>
                 <div class="dock-dropper-hint">Left-click / P: Pick · Right-click / D: Drop</div>
+              </div>
+
+              <!-- Exact Spatula Solid Controls (v2.17.0, visible when Spatula is selected) -->
+              <div class="transfer-dose-section" id="spatula-exact-dock" hidden>
+                <div class="dropper-liquid-row">
+                  <label class="action-dock-label" for="spatula-solid-select">Solid</label>
+                  <select class="action-dock-select" id="spatula-solid-select" aria-label="Stock solid for spatula">
+                    <option value="nacl" selected>Sodium chloride NaCl</option>
+                    <option value="cuso4">Copper(II) sulfate crystals CuSO₄·5H₂O</option>
+                    <option value="sugar">Sugar (sucrose)</option>
+                    <option value="naoh">Sodium hydroxide pellets NaOH</option>
+                    <option value="ice">Ice cubes</option>
+                  </select>
+                </div>
+                <div class="dock-dropper-hint" id="spatula-solid-hint">Sodium chloride NaCl · M = 58.44 g/mol</div>
+                <div class="transfer-dose-label-row">
+                  <span class="dose-subheading">Exact Scoop / Drop Mass</span>
+                  <span class="dose-capacity-hint" id="spatula-dose-val">5.00 g = 0.0050 kg · 0.0856 mol</span>
+                </div>
+                <div class="dose-pills-grid">
+                  <button class="solid-dose-pill" data-dose="0.5" type="button">0.5 g</button>
+                  <button class="solid-dose-pill" data-dose="1" type="button">1 g</button>
+                  <button class="solid-dose-pill is-active" data-dose="5" type="button">5 g</button>
+                  <button class="solid-dose-pill" data-dose="10" type="button">10 g</button>
+                  <button class="solid-dose-pill" data-dose="25" type="button">25 g</button>
+                  <button class="solid-dose-pill" data-dose="50" type="button">50 g</button>
+                  <button class="solid-dose-pill" data-dose="100" type="button">100 g</button>
+                </div>
+                <input class="spatula-dose-slider" id="spatula-dose-slider" type="range" min="0.1" max="100" step="0.1" value="5" aria-label="Spatula dose in grams"/>
+                <div class="custom-dose-row">
+                  <span class="custom-dose-prefix">Exact:</span>
+                  <input class="custom-dose-input" id="spatula-dose-input" type="number" min="0.1" max="100" step="any" value="5" placeholder="e.g. 0.5, 5, 25" aria-label="Custom exact mass in grams"/>
+                  <span class="custom-dose-unit">g</span>
+                  <button class="custom-dose-apply" id="spatula-dose-apply" type="button">Set</button>
+                </div>
+                <div class="dock-transfer-actions">
+                  <button class="dock-action-btn pick-btn" id="spatula-pick-btn" type="button" title="Scoop the exact grams from stock — or from the selected vessel's solid pile (P)"><span class="action-icon">⤓</span> Pick <strong id="spatula-pick-val">5.00 g</strong></button>
+                  <button class="dock-action-btn drop-btn" id="spatula-drop-btn" type="button" title="Pour the exact grams into the selected vessel or onto the balance pan (D)"><span class="action-icon">⤒</span> Drop <strong id="spatula-drop-val">5.00 g</strong></button>
+                </div>
+                <button class="dock-action-btn flush-btn" id="spatula-return-btn" type="button" title="Return the solid on the spatula back to stock">Return solid to stock</button>
+                <div class="dock-dropper-hint" id="spatula-load-line">Spatula is empty — Pick scoops the exact grams from stock.</div>
+                <div class="dock-dropper-hint">Weigh like a chemist: 1) vessel on balance 2) TARE 3) Pick + Drop solid in — balance reads exact grams added (1000 g = 1 kg). Left-click vessel scoops its pile · Right-click drops · P / D keys work too.</div>
               </div>
 
               <!-- Exact Gas Syringe Dose Controls (Visible when Gas Syringe is selected) -->

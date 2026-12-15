@@ -304,15 +304,27 @@ const REAGENT_STOCK = Object.freeze({
   "salt:nacl": { chemId: "salt:nacl", label: "0.1 M NaCl",     shortLabel: "NaCl",        molarity: 0.1, colorHex: 0xe0f2fe },
   "cuso4":     { chemId: "cuso4",     label: "CuSO₄ solution", shortLabel: "CuSO₄",       molarity: 0.1, colorHex: CHEMICAL_BLUE },
 });
-const CHEM_SPECIES = ["hcl", "naoh", "nacl", "agno3", "cuso4"];
-const CHEM_ID_BY_SPECIES = { hcl: "acid:hcl", naoh: "base:naoh", nacl: "salt:nacl", agno3: "salt:agno3", cuso4: "cuso4" };
-const CHEM_LABEL_BY_SPECIES = { hcl: "HCl", naoh: "NaOH", nacl: "NaCl", agno3: "AgNO₃", cuso4: "CuSO₄" };
+const CHEM_SPECIES = ["hcl", "naoh", "nacl", "agno3", "cuso4", "sugar"]; // v2.17.0 sugar = dissolved sucrose (neutral)
+const CHEM_ID_BY_SPECIES = { hcl: "acid:hcl", naoh: "base:naoh", nacl: "salt:nacl", agno3: "salt:agno3", cuso4: "cuso4", sugar: "sugar" };
+const CHEM_LABEL_BY_SPECIES = { hcl: "HCl", naoh: "NaOH", nacl: "NaCl", agno3: "AgNO₃", cuso4: "CuSO₄", sugar: "Sugar" };
 // Effective weak-acid constants chosen so 0.1 M stock reads CuSO4 ~4.2 and
 // AgNO3 ~5.5, and dilution moves both toward 7 (hydrolysis model).
 const CHEM_WEAK_ACID_KA = { cuso4: 3.98e-8, agno3: 1.0e-10 };
 
+// ── v2.17.0 SOLID handling: stock solids + spatula (Abuzer directed
+// 2026-12-15 — liquid via dropper, gas via syringe, solid via spatula,
+// measured in grams/kg on the balance). Solubility = g per 100 mL water
+// at ~20 °C (standard school-lab values); excess honestly stays solid.
+const SOLID_STOCK = Object.freeze({
+  nacl:  { id: "nacl",  label: "Sodium chloride", formula: "NaCl", species: "nacl", molarMassG: 58.44, solubilityG100ml: 35.9, colorHex: 0xf8fafc, dissolveRate: 1.0, note: "White crystals · neutral, pH stays 7" },
+  cuso4: { id: "cuso4", label: "Copper(II) sulfate crystals", formula: "CuSO₄·5H₂O", species: "cuso4", molarMassG: 249.68, solubilityG100ml: 31.7, colorHex: 0x1d6fe0, dissolveRate: 0.9, waterFraction: 90.08 / 249.68, note: "Blue crystals · blue solution, pH ~4.2 at 0.1 M" },
+  sugar: { id: "sugar", label: "Sugar (sucrose)", formula: "C₁₂H₂₂O₁₁", species: "sugar", molarMassG: 342.30, solubilityG100ml: 203.9, colorHex: 0xfff3d6, dissolveRate: 0.7, note: "Sweet crystals · neutral, very soluble" },
+  naoh:  { id: "naoh",  label: "Sodium hydroxide pellets", formula: "NaOH", species: "naoh", molarMassG: 40.00, solubilityG100ml: 109, colorHex: 0xe2e8f0, dissolveRate: 0.8, note: "Caustic pellets · strong base, dissolving heats water" },
+  ice:   { id: "ice",   label: "Ice cubes", formula: "H₂O (s)", species: null, molarMassG: 18.015, solubilityG100ml: Infinity, colorHex: 0xbae6fd, dissolveRate: 1.0, note: "Frozen water · melts at 0 °C and cools the liquid" },
+});
+
 function emptyChemComposition() {
-  return { hcl: 0, naoh: 0, nacl: 0, agno3: 0, cuso4: 0 };
+  return { hcl: 0, naoh: 0, nacl: 0, agno3: 0, cuso4: 0, sugar: 0 };
 }
 function cloneChemComposition(comp) {
   const out = emptyChemComposition();
@@ -796,6 +808,21 @@ let phMeterTargetApparatus = null;
 let currentMeasuredPh = null;
 let phStableLastPh = null; let phStableSinceMs = 0; // v2.15.11
 let phProbeDamaged = false; // v2.16.1 — pH glass bulb cracked below −5 °C (real: DO NOT FREEZE, storage 0…50 °C)
+
+// --- SPATULA & SOLID STATE (v2.17.0) ---
+let isSpatulaToolActive = false;
+let isSpatulaHeld = false;
+let spatulaFirstUseToastShown = false;
+let spatulaBenchPos = new THREE.Vector3(2.6, 0.12, 2.2);
+let spatulaBenchRotZ = 0.35;
+let selectedSolidId = "nacl";        // Solid select stock source
+let spatulaDoseG = 5;                // exact scoop/drop dose in grams (0.1–100)
+let spatulaLoad = { solidId: null, grams: 0 }; // what the spoon carries now
+let spatula3DGroup = null;
+let spatulaGrainMesh = null;         // grain mound on the spoon
+let spatulaIceGroup = null;          // ice cubes on the spoon
+let spatulaTargetApparatus = null;
+const activeSolidStreams = [];       // falling grain-stream visuals
 
 const MODULE_SPECS = {
   mod_a: {
@@ -5372,7 +5399,7 @@ function startShaking() {
     showToast("❄ Frozen solid — shaking cannot mix ice. Melt it first.", 3800);
     return;
   }
-  if (!item.liquid.layers) {
+  if (!item.liquid.layers && solidPileTotalG(item) <= 0.001) {
     // v2.14.10 — visible "nothing to mix": a short wiggle + a toast that
     // names the missing step, instead of a silent no-op.
     wiggleTargetId = item.id;
@@ -5476,7 +5503,7 @@ function applyVortex(item, depth, swirlAngle = 0, swirlOpacity = 0) {
 function tickMixing(dt, simDt = dt) {
   if (isShaking && shakeTargetId) {
     const item = activeApparatusMap.get(shakeTargetId);
-    if (!item || item.deleted || !item.liquid || (item.liquid.volumeMl ?? 0) <= 0 || !item.liquid.layers) {
+    if (!item || item.deleted || !item.liquid || (item.liquid.volumeMl ?? 0) <= 0 || (!item.liquid.layers && solidPileTotalG(item) <= 0.001)) {
       stopShaking(true);
     } else {
       shakePhase += dt * 6.5;
@@ -5488,7 +5515,7 @@ function tickMixing(dt, simDt = dt) {
         mg.position.x = Math.sin(shakePhase * 1.3) * 0.05; // slosh, ~5 cm
         mg.position.y = 0.02 + Math.abs(Math.sin(shakePhase)) * 0.03;
       }
-      mergeLiquidLayer(item, getShakeRatePerSec(item) * dt, { announce: true });
+      if (item.liquid.layers) mergeLiquidLayer(item, getShakeRatePerSec(item) * dt, { announce: true }); // v2.17.0 shake also speeds dissolving (tickDissolving reads isShaking)
     }
   }
   // v2.14.10 — uniform-vessel wiggle: a short visible "I heard you,
@@ -5878,6 +5905,21 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
   ctx.fillStyle = "#f8fafc";
   ctx.fillText(zone.label, w / 2 + 8, 130);
 
+  // v2.17.0 — undissolved solid label (honest: excess solid is named).
+  const pileLabel = !isGasChamber ? solidPileLabel(item) : "";
+  if (pileLabel) {
+    ctx.textAlign = "center";
+    let pileFont = 25;
+    ctx.font = `800 ${pileFont}px Inter, -apple-system, sans-serif`;
+    const pileText = `🧂 Solid: ${pileLabel}`;
+    while (ctx.measureText(pileText).width > w - 36 && pileFont > 16) {
+      pileFont -= 1;
+      ctx.font = `800 ${pileFont}px Inter, -apple-system, sans-serif`;
+    }
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText(pileText, w / 2, 178);
+  }
+
   // v2.11 — burst limit, always visible on the badge (third line, under the
   // zone pill). v2.16.1 (Abuzer) — cold break point too, directly with the
   // hot one: "⚠ Breaks below −196 °C · above 505 °C", auto-fit to width.
@@ -5996,7 +6038,8 @@ function syncVesselThermalBadge(item, forceRedraw = false) {
   const zoneLabel = isGasChamber
     ? `${ensureGasComponents(item.gasState, item.preset.capacityMl).map((c) => `${c.specId}:${(Number(c.moles) || 0).toFixed(4)}`).join(";")}|${!!item.gasState?.hvIonizerOn}|${item.gasState?.coldTargetC ?? "off"}`
     : getThermalZoneInfo(tempC, hasLiquid).label;
-  const metaSig = `${unit}|${vol.toFixed(2)}|${zoneLabel}`;
+  const solidSig = isGasChamber ? "" : solidPileLabel(item); // v2.17.0 badge solid line
+  const metaSig = `${unit}|${vol.toFixed(2)}|${zoneLabel}|${solidSig}`;
   const tempKey = Math.abs(tempC) >= 200 ? String(Math.round(tempC)) : (Math.round(tempC * 2) / 2).toFixed(1);
   const sig = `${metaSig}|${tempKey}`;
   if (!forceRedraw && sig === refs.lastSig) return;
@@ -7391,7 +7434,7 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
   let soluteMoles = null;
   if (mounted?.liquid && mounted.liquid.volumeMl > 0) {
     const comp = totalLiquidComposition(mounted);
-    const MOLAR = { hcl: 36.46, naoh: 40.0, nacl: 58.44, agno3: 169.87, cuso4: 159.61 };
+    const MOLAR = { hcl: 36.46, naoh: 40.0, nacl: 58.44, agno3: 169.87, cuso4: 159.61, sugar: 342.30 };
     let soluteMassG = 0; soluteMoles = 0; let dominant = null;
     for (const k of CHEM_SPECIES) {
       soluteMassG += (comp[k] || 0) * MOLAR[k];
@@ -7399,7 +7442,8 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
       if (!dominant || comp[k] > comp[dominant]) dominant = k;
     }
     const vol = mounted.liquid.volumeMl;
-    densityGml = (0.998 * vol + soluteMassG) / vol;
+    // v2.17.0 — undissolved solid pile in the vessel weighs too (exact g).
+    densityGml = (0.998 * vol + soluteMassG + solidPileTotalG(mounted)) / vol;
     if (soluteMoles > 1e-12 && dominant && comp[dominant] > 1e-12) {
       formula = CHEM_LABEL_BY_SPECIES[dominant];
       substanceName = `${chemCompositionLabel(comp, vol)} solution (vessel contents)`;
@@ -7408,13 +7452,22 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
       formula = "H₂O"; substanceName = "Water (vessel contents)"; molarMassG = 18.015; soluteMoles = null;
     }
   }
+  // v2.17.0 — solid dropped straight on the pan, and a solid-only vessel
+  // (0 mL, density trick cannot carry it), add their exact grams here.
+  const panSolidG = scaleItem?.scaleState?.panSolid?.grams || 0;
+  const pileOnlyG = (mounted && !(mounted.liquid?.volumeMl > 0)) ? solidPileTotalG(mounted) : 0;
+  if (pileOnlyG > 0 && mounted) {
+    substanceName = `${solidPileLabel(mounted)} (undissolved solid in vessel)`;
+    formula = SOLID_STOCK[dominantSolidId(mounted)]?.formula || formula;
+    molarMassG = SOLID_STOCK[dominantSolidId(mounted)]?.molarMassG || molarMassG;
+  }
   const tel = computeBalanceTelemetry({
     maxCapacityG: capG,
     readabilityG: readG,
     unitId: st.unitId || "g",
     formula, substanceName, molarMassG, densityGml,
     tareOffsetG: st.tareOffsetG || 0,
-    addedMassG: st.addedMassG || 0,
+    addedMassG: (st.addedMassG || 0) + panSolidG + pileOnlyG,
     mountedVessel: mounted
   });
   if (soluteMoles != null && mounted?.liquid?.volumeMl > 0) {
@@ -9505,6 +9558,7 @@ function toggleGasSyringeTool(forceState) {
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
+    if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0 one tool in hand
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
     isGasSyringeHeld = true;
@@ -10139,7 +10193,7 @@ function startDockDrag(evt, type = activeApparatusType, capacity = $("#capacity-
   const isThermometer = type === "thermometer";
   const isPhMeter = type === "phmeter";
   const isGasSyringe = type === "gassyringe";
-  const preset = (isDropper || isThermometer || isGasSyringe || isPhMeter) ? null : getPreset(type, capacity);
+  const preset = (isDropper || isThermometer || isGasSyringe || isPhMeter || type === "spatula") ? null : getPreset(type, capacity); // v2.17.0
   const rEff = preset ? getApparatusWorldRadius(preset) : 0.42;
 
   dockDragSession = {
@@ -10474,6 +10528,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           addedMassG: defaultScaleSettings.addedMassG,
           tareOffsetG: defaultScaleSettings.tareOffsetG,
           hold: defaultScaleSettings.hold,
+          panSolid: null, // v2.17.0 — { solidId, grams } dropped straight on the pan
           panWorldY: group.userData?.scaleRefs?.panWorldY ?? 0.52,
           panOffsetZ: group.userData?.scaleRefs?.panOffsetZ ?? -0.22
         }
@@ -10525,6 +10580,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           indicator: null,
           chemComposition: stockChemComposition(initialChemId, initialLiquidMl)
         },
+    solidPiles: {}, // v2.17.0 — undissolved solid grams per SOLID_STOCK id
     gasState: preset.type === "gaschamber"
       ? {
           // v2.14.5 — a chamber is born EMPTY: no nitrogen, no moles, no
@@ -10635,6 +10691,13 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
         if (selId === "phmeter") ring.material.color.setHex(0x22c55e);
       }
     }
+    if (spatula3DGroup) { // v2.17.0
+      const ring = spatula3DGroup.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = selId === "spatula";
+        if (selId === "spatula") ring.material.color.setHex(0xd8b978);
+      }
+    }
   };
 
   if (id === "thermometer") {
@@ -10666,6 +10729,17 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
       if (ring) ring.visible = false;
     }
     syncToolRings("phmeter");
+    if (render) updateUI();
+    return;
+  }
+
+  if (id === "spatula") { // v2.17.0
+    selectedApparatusId = "spatula";
+    for (const item of activeApparatusMap.values()) {
+      const ring = item.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) ring.visible = false;
+    }
+    syncToolRings("spatula");
     if (render) updateUI();
     return;
   }
@@ -10722,7 +10796,7 @@ function cancelCameraAnimation() {
 function syncOrbitInteractionLock() {
   if (!controls) return;
   controls.enabled = true;
-  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld || isPhMeterHeld;
+  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld || isPhMeterHeld || isSpatulaHeld; // v2.17.0
   controls.enableRotate = !isPointerLocked;
   controls.enablePan = !isPointerLocked;
   // Always allow mouse-wheel zoom unless actively mid-drag on a 3D apparatus
@@ -11194,6 +11268,7 @@ function togglePipetteTool(forceState) {
     // parks the thermometer, or it steals the scene click (thermometer first).
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
+    if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
     // v2.14.11 — a card click re-holds even a mounted tool: the card is the
     // recovery path; "click the 12 px stem in the scene" is not one. The
     // scene pickup stays as well.
@@ -11824,6 +11899,683 @@ function initThermometer3DModel() {
   scene.add(thermometer3DGroup);
 }
 
+// ── v2.17.0 SPATULA & SOLID HANDLING ────────────────────────────────────
+// Real lab workflow: choose a stock solid, set exact grams, Pick scoops
+// it onto the spatula, Drop pours it into a vessel (or onto the balance
+// pan). Weigh like a chemist: tare the balance with the empty vessel,
+// add solid, read exact grams (and kg). Solid in liquid dissolves over
+// lab time — stirring/shaking/heating faster, cold slower — up to the
+// honest solubility limit; excess stays as a labelled solid pile.
+// Undissolved solid can be scooped back out vessel-to-vessel.
+
+function formatGrams(g) {
+  const v = Math.max(0, Number(g) || 0);
+  return v >= 1000 ? `${(v / 1000).toFixed(3)} kg` : `${v.toFixed(2)} g`;
+}
+function formatKg(g) {
+  return `${((Number(g) || 0) / 1000).toFixed(4)} kg`;
+}
+function ensureSolidPiles(item) {
+  if (!item) return {};
+  if (!item.solidPiles) item.solidPiles = {};
+  return item.solidPiles;
+}
+function solidPileTotalG(item) {
+  if (!item?.solidPiles) return 0;
+  let total = 0;
+  for (const g of Object.values(item.solidPiles)) total += Math.max(0, Number(g) || 0);
+  return total;
+}
+function dominantSolidId(item) {
+  const piles = item?.solidPiles || {};
+  let best = null;
+  for (const [id, g] of Object.entries(piles)) {
+    if (g > 0.001 && (!best || g > piles[best])) best = id;
+  }
+  return best;
+}
+function solidPileLabel(item) {
+  const piles = item?.solidPiles || {};
+  const parts = Object.entries(piles)
+    .filter(([, g]) => g > 0.005)
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, g]) => `${SOLID_STOCK[id]?.formula || id} ${formatGrams(g)}`);
+  return parts.join(" + ");
+}
+
+function setSpatulaDose(grams, announce = false) {
+  const v = Math.max(0.1, Math.min(100, Number(grams) || 5));
+  spatulaDoseG = Math.round(v * 100) / 100;
+  syncSpatulaPanel();
+  if (announce) {
+    const solid = SOLID_STOCK[selectedSolidId];
+    showToast(`Spatula dose ${formatGrams(spatulaDoseG)} (${formatKg(spatulaDoseG)}) of ${solid.formula} = ${(spatulaDoseG / solid.molarMassG).toFixed(4)} mol`);
+  }
+}
+
+function syncSpatulaPanel() {
+  const solid = SOLID_STOCK[selectedSolidId] || SOLID_STOCK.nacl;
+  const doseText = formatGrams(spatulaDoseG);
+  const badge = $("#spatula-dock-badge");
+  if (badge) badge.textContent = `${doseText} Dose`;
+  const doseVal = $("#spatula-dose-val");
+  if (doseVal) doseVal.textContent = `${doseText} = ${formatKg(spatulaDoseG)} · ${(spatulaDoseG / solid.molarMassG).toFixed(4)} mol`;
+  const slider = $("#spatula-dose-slider");
+  if (slider && Number(slider.value) !== spatulaDoseG) slider.value = String(spatulaDoseG);
+  const input = $("#spatula-dose-input");
+  if (input && document.activeElement !== input) input.value = String(spatulaDoseG);
+  const pickVal = $("#spatula-pick-val");
+  if (pickVal) pickVal.textContent = doseText;
+  const dropVal = $("#spatula-drop-val");
+  if (dropVal) dropVal.textContent = doseText;
+  const hint = $("#spatula-solid-hint");
+  if (hint) hint.textContent = `${solid.label} ${solid.formula} · M = ${solid.molarMassG.toFixed(2)} g/mol · ${solid.note}`;
+  const loadLine = $("#spatula-load-line");
+  if (loadLine) {
+    if (spatulaLoad.grams > 0.001 && spatulaLoad.solidId) {
+      const ls = SOLID_STOCK[spatulaLoad.solidId];
+      loadLine.textContent = `On spatula: ${formatGrams(spatulaLoad.grams)} ${ls.formula} (${formatKg(spatulaLoad.grams)} · ${(spatulaLoad.grams / ls.molarMassG).toFixed(4)} mol) — Drop into a vessel or onto the balance pan.`;
+    } else {
+      loadLine.textContent = "Spatula is empty — Pick scoops the exact grams from stock (or from a vessel's solid pile).";
+    }
+  }
+  document.querySelectorAll(".solid-dose-pill").forEach(pill => {
+    pill.classList.toggle("is-active", Number(pill.dataset.dose) === spatulaDoseG);
+  });
+  const primaryLabel = $("#primary-btn-label");
+  if (primaryLabel && activeApparatusType === "spatula") {
+    primaryLabel.textContent = isSpatulaToolActive ? "Spatula Active in Lab" : "Use Spatula Tool";
+  }
+}
+
+function toggleSpatulaTool(forceState) {
+  const previousActive = isSpatulaToolActive;
+  isSpatulaToolActive = typeof forceState === "boolean" ? forceState : !isSpatulaToolActive;
+  if (isSpatulaToolActive) {
+    if (isPlacementActive) togglePlacementMode(false);
+    // One tool in hand (v2.14.6 pattern).
+    if (isPipetteToolActive) togglePipetteTool(false);
+    if (isGasSyringeToolActive) toggleGasSyringeTool(false);
+    if (isThermometerToolActive) toggleThermometerTool(false);
+    if (isPhMeterToolActive) togglePhMeterTool(false);
+    isSpatulaHeld = true; // card click re-holds, like every other tool
+    if (!previousActive && !spatulaFirstUseToastShown) {
+      spatulaFirstUseToastShown = true;
+      showToast("Spatula: choose Solid + grams, P = Pick (scoop), D = Drop into vessel · tare the balance first to weigh exact grams", 4600);
+    }
+  } else {
+    isSpatulaHeld = false;
+    restoreApparatusHighlightRing(spatulaTargetApparatus);
+    spatulaTargetApparatus = null;
+  }
+  syncOrbitInteractionLock();
+  $("#scene")?.classList.toggle("is-spatula", isSpatulaToolActive);
+  if (spatula3DGroup) spatula3DGroup.visible = isSpatulaToolActive;
+  syncSpatulaPanel();
+  updateApparatusActionDock(activeApparatusType);
+}
+
+// Lab spoon/spatula in the burner equipment family: graphite grip,
+// brushed-steel shaft + bowl, gold collar. Grain mound / ice cubes on
+// the bowl show the exact load, coloured per solid.
+function initSpatula3DModel() {
+  if (spatula3DGroup || !scene) return;
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.55, metalness: 0.35 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, roughness: 0.32, metalness: 0.9 });
+  const satin = new THREE.MeshStandardMaterial({ color: 0x5c6774, roughness: 0.45, metalness: 0.85 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.3, metalness: 0.95 });
+
+  const group = new THREE.Group();
+  group.name = "LabSpatula";
+  // Bowl: flattened steel spoon at the group origin.
+  const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.30, 40, 24), steel);
+  bowl.scale.set(1.15, 0.22, 0.85);
+  bowl.position.y = 0.02;
+  bowl.castShadow = true;
+  group.add(bowl);
+  const bowlInner = new THREE.Mesh(
+    new THREE.CircleGeometry(0.27, 40),
+    new THREE.MeshStandardMaterial({ color: 0x8fa0b3, roughness: 0.4, metalness: 0.9, side: THREE.DoubleSide })
+  );
+  bowlInner.rotation.x = -Math.PI / 2;
+  bowlInner.scale.set(1.15, 0.85, 1);
+  bowlInner.position.y = 0.075;
+  group.add(bowlInner);
+  // Shaft + graphite grip rising up-right, gold collar between.
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.85, 20), satin);
+  shaft.position.set(0.42, 0.34, 0);
+  shaft.rotation.z = -0.9;
+  shaft.castShadow = true;
+  group.add(shaft);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.10, 20), gold);
+  collar.position.set(0.72, 0.58, 0);
+  collar.rotation.z = -0.9;
+  group.add(collar);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.62, 24), graphite);
+  grip.position.set(0.98, 0.79, 0);
+  grip.rotation.z = -0.9;
+  grip.castShadow = true;
+  group.add(grip);
+  const gripCap = new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), gold);
+  gripCap.position.set(1.22, 0.99, 0);
+  group.add(gripCap);
+  // Grain mound (cone + speckles, one shared material recoloured per solid).
+  const grainMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95, metalness: 0.0 });
+  const grains = new THREE.Group();
+  grains.name = "SpatulaGrains";
+  const mound = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.20, 32), grainMat);
+  mound.position.y = 0.16;
+  mound.castShadow = true;
+  grains.add(mound);
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    const speck = new THREE.Mesh(new THREE.SphereGeometry(0.028 + (i % 3) * 0.008, 10, 8), grainMat);
+    speck.position.set(Math.cos(a) * 0.17, 0.10 + (i % 4) * 0.02, Math.sin(a) * 0.12);
+    grains.add(speck);
+  }
+  grains.visible = false;
+  group.add(grains);
+  spatulaGrainMesh = grains;
+  grains.userData.material = grainMat;
+  // Ice cubes load visual.
+  const iceGroup = new THREE.Group();
+  iceGroup.name = "SpatulaIce";
+  const iceMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.88 });
+  [[-0.10, 0.14, 0.02, 0.4], [0.09, 0.15, -0.05, 1.1], [0.0, 0.26, 0.04, 0.8]].forEach(([x, y, z, r]) => {
+    const cube = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.17, 0.17), iceMat);
+    cube.position.set(x, y, z);
+    cube.rotation.set(r, r * 1.7, r * 0.6);
+    cube.castShadow = true;
+    iceGroup.add(cube);
+  });
+  iceGroup.visible = false;
+  group.add(iceGroup);
+  spatulaIceGroup = iceGroup;
+  // Selection ring (gold, spatula family).
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.50, 48),
+    new THREE.MeshBasicMaterial({ color: 0xd8b978, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = -0.06;
+  ring.visible = false;
+  ring.userData.isHighlightRing = true;
+  group.add(ring);
+
+  group.position.copy(spatulaBenchPos);
+  group.rotation.z = spatulaBenchRotZ;
+  group.visible = false;
+  group.traverse(child => { if (child.isMesh) child.frustumCulled = false; });
+  scene.add(group);
+  spatula3DGroup = group;
+  updateSpatulaVisuals();
+}
+
+function updateSpatulaVisuals() {
+  const loaded = spatulaLoad.grams > 0.001 && spatulaLoad.solidId;
+  const solid = loaded ? SOLID_STOCK[spatulaLoad.solidId] : null;
+  const scale = loaded ? Math.max(0.45, Math.min(1.9, Math.cbrt(spatulaLoad.grams / 5))) : 1;
+  if (spatulaGrainMesh) {
+    spatulaGrainMesh.visible = !!loaded && spatulaLoad.solidId !== "ice";
+    if (solid && spatulaGrainMesh.userData.material) {
+      spatulaGrainMesh.userData.material.color.setHex(solid.colorHex);
+    }
+    spatulaGrainMesh.scale.set(scale, scale, scale);
+  }
+  if (spatulaIceGroup) {
+    spatulaIceGroup.visible = !!loaded && spatulaLoad.solidId === "ice";
+    spatulaIceGroup.scale.set(scale, scale, scale);
+  }
+}
+
+// Undissolved pile inside a vessel: flattened cone per solid at the
+// bottom (ice cubes float at the surface, like real ice).
+function syncSolidPileVisual(item) {
+  if (!item?.group || !item.liquid) return;
+  const piles = ensureSolidPiles(item);
+  const entries = Object.entries(piles).filter(([, g]) => g > 0.005);
+  const volKey = Math.round((item.liquid.volumeMl || 0) / 5);
+  const sig = entries.map(([id, g]) => `${id}:${Math.round(g * 20)}`).join("|") + `@${volKey}`;
+  if (sig === item._solidPileSig) return;
+  item._solidPileSig = sig;
+  let pileGroup = item.group.children.find(c => c.name === "SolidPileGroup");
+  if (pileGroup) {
+    item.group.remove(pileGroup);
+    pileGroup.traverse(c => { c.geometry?.dispose?.(); c.material?.dispose?.(); });
+  }
+  if (!entries.length) return;
+  pileGroup = new THREE.Group();
+  pileGroup.name = "SolidPileGroup";
+  const info = getLiquidSurfaceInfo(item);
+  const bottomR = Math.max(0.06, info.surfaceR);
+  entries.forEach(([id, grams], idx) => {
+    const solid = SOLID_STOCK[id];
+    if (!solid) return;
+    if (id === "ice") {
+      const iceMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, roughness: 0.15, transparent: true, opacity: 0.9 });
+      const count = Math.max(1, Math.min(6, Math.round(grams / 8)));
+      const floatY = (item.liquid.volumeMl > 0.005 ? info.surfaceY - 0.03 : info.bottomY + 0.09);
+      for (let i = 0; i < count; i++) {
+        const cube = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.16), iceMat);
+        const a = (i / Math.max(1, count)) * Math.PI * 2 + idx;
+        const rr = count === 1 ? 0 : bottomR * 0.42;
+        cube.position.set(Math.cos(a) * rr, floatY, Math.sin(a) * rr);
+        cube.rotation.set(0.4 + i * 0.3, i * 1.1, 0.2);
+        cube.renderOrder = 2.65;
+        pileGroup.add(cube);
+      }
+      return;
+    }
+    const radius = Math.min(bottomR * 0.82, 0.10 + 0.17 * Math.cbrt(grams / 5));
+    const height = Math.max(0.03, radius * 0.55);
+    const mat = new THREE.MeshStandardMaterial({ color: solid.colorHex, roughness: 0.95, metalness: 0.0 });
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 36), mat);
+    const off = entries.length > 1 ? bottomR * 0.35 : 0;
+    cone.position.set(Math.cos(idx * 2.4) * off, info.bottomY + height / 2 + 0.005, Math.sin(idx * 2.4) * off);
+    cone.renderOrder = 2.65;
+    pileGroup.add(cone);
+    // Crystal speckles so the pile reads as grains, not plastic.
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + idx;
+      const speck = new THREE.Mesh(new THREE.OctahedronGeometry(0.02 + (i % 3) * 0.008), mat);
+      speck.position.set(cone.position.x + Math.cos(a) * radius * 0.62, info.bottomY + height * 0.45, cone.position.z + Math.sin(a) * radius * 0.62);
+      speck.renderOrder = 2.66;
+      pileGroup.add(speck);
+    }
+  });
+  pileGroup.traverse(c => { if (c.isMesh) c.frustumCulled = false; });
+  item.group.add(pileGroup);
+}
+
+// Solid pile sitting directly on the balance pan.
+function syncPanSolidVisual(scaleItem) {
+  if (!scaleItem?.group) return;
+  const panSolid = scaleItem.scaleState?.panSolid;
+  const sig = panSolid ? `${panSolid.solidId}:${Math.round(panSolid.grams * 20)}` : "";
+  if (sig === scaleItem._panSolidSig) return;
+  scaleItem._panSolidSig = sig;
+  let pile = scaleItem.group.children.find(c => c.name === "PanSolidPile");
+  if (pile) {
+    scaleItem.group.remove(pile);
+    pile.traverse(c => { c.geometry?.dispose?.(); c.material?.dispose?.(); });
+  }
+  if (!panSolid || panSolid.grams <= 0.005) return;
+  const solid = SOLID_STOCK[panSolid.solidId];
+  pile = new THREE.Group();
+  pile.name = "PanSolidPile";
+  const panY = scaleItem.scaleState?.panWorldY ?? 0.52;
+  const panZ = scaleItem.scaleState?.panOffsetZ ?? -0.22;
+  if (panSolid.solidId === "ice") {
+    const iceMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, roughness: 0.15, transparent: true, opacity: 0.9 });
+    const count = Math.max(1, Math.min(5, Math.round(panSolid.grams / 8)));
+    for (let i = 0; i < count; i++) {
+      const cube = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.16), iceMat);
+      cube.position.set((i - (count - 1) / 2) * 0.17, panY + 0.10, panZ);
+      cube.rotation.set(0.4, i * 1.1, 0.2);
+      pile.add(cube);
+    }
+  } else {
+    const radius = Math.min(0.42, 0.12 + 0.18 * Math.cbrt(panSolid.grams / 5));
+    const height = Math.max(0.04, radius * 0.55);
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(radius, height, 36),
+      new THREE.MeshStandardMaterial({ color: solid?.colorHex ?? 0xf8fafc, roughness: 0.95 })
+    );
+    cone.position.set(0, panY + height / 2 + 0.02, panZ);
+    pile.add(cone);
+  }
+  pile.traverse(c => { if (c.isMesh) c.frustumCulled = false; });
+  scaleItem.group.add(pile);
+}
+
+// Falling grain stream when solid is poured (visual only — the grams
+// move synchronously, exactly like the dropper droplet rule v2.14.9).
+function spawnSolidStream(targetWorldPos, colorHex, grams) {
+  if (!scene) return;
+  const from = spatula3DGroup?.visible
+    ? spatula3DGroup.position.clone()
+    : new THREE.Vector3(targetWorldPos.x, targetWorldPos.y + 0.8, targetWorldPos.z);
+  const count = Math.max(10, Math.min(42, Math.round(grams * 4)));
+  const geo = new THREE.SphereGeometry(0.022, 8, 6);
+  const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.95 });
+  for (let i = 0; i < count; i++) {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(
+      from.x + (Math.random() - 0.5) * 0.16,
+      from.y - Math.random() * 0.25,
+      from.z + (Math.random() - 0.5) * 0.16
+    );
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    activeSolidStreams.push({
+      mesh, geo, mat,
+      targetY: targetWorldPos.y,
+      targetX: targetWorldPos.x + (Math.random() - 0.5) * 0.14,
+      targetZ: targetWorldPos.z + (Math.random() - 0.5) * 0.14,
+      vy: 0, delay: i * 0.012, age: 0
+    });
+  }
+}
+function updateSolidStreams(dt) {
+  for (let i = activeSolidStreams.length - 1; i >= 0; i--) {
+    const p = activeSolidStreams[i];
+    p.age += dt;
+    if (p.age < p.delay) continue;
+    p.vy += 9.8 * dt * 0.55; // gentle lab gravity, readable stream
+    p.mesh.position.y -= p.vy * dt;
+    p.mesh.position.x += (p.targetX - p.mesh.position.x) * Math.min(1, dt * 6);
+    p.mesh.position.z += (p.targetZ - p.mesh.position.z) * Math.min(1, dt * 6);
+    if (p.mesh.position.y <= p.targetY || p.age > 2.5) {
+      scene?.remove(p.mesh);
+      activeSolidStreams.splice(i, 1);
+    }
+  }
+}
+
+function resolveSpatulaVesselTarget() {
+  const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
+  const hovered = spatulaTargetApparatus?.liquid && !spatulaTargetApparatus.deleted ? spatulaTargetApparatus : null;
+  const selectedId = activeApparatusMap.get(selectedApparatusId)?.liquid ? selectedApparatusId : lastSelectedApparatusId;
+  const selected = (selectedId && activeApparatusMap.get(selectedId)?.liquid) ? activeApparatusMap.get(selectedId) : null;
+  return { vessels, hovered, selected, target: selected || hovered || vessels[0] || null };
+}
+
+function loadSpatula(solidId, grams, sourceLabel) {
+  const solid = SOLID_STOCK[solidId];
+  if (!solid || grams <= 0.001) return false;
+  if (spatulaLoad.grams > 0.001 && spatulaLoad.solidId !== solidId) {
+    showToast(`Spatula already carries ${formatGrams(spatulaLoad.grams)} ${SOLID_STOCK[spatulaLoad.solidId].formula} — Drop it or Return it first (one solid at a time, like a real spatula)`, 4200);
+    return false;
+  }
+  spatulaLoad.solidId = solidId;
+  spatulaLoad.grams = Math.round((spatulaLoad.grams + grams) * 1000) / 1000;
+  updateSpatulaVisuals();
+  syncSpatulaPanel();
+  showToast(`Scooped ${formatGrams(grams)} ${solid.formula} ${sourceLabel} — spatula carries ${formatGrams(spatulaLoad.grams)} (${formatKg(spatulaLoad.grams)})`);
+  playLabImpactSound("tool_metal");
+  return true;
+}
+
+function scoopSolidFromVessel(item, solidIdWanted = null) {
+  const piles = ensureSolidPiles(item);
+  const solidId = (solidIdWanted && piles[solidIdWanted] > 0.005) ? solidIdWanted : dominantSolidId(item);
+  if (!solidId) {
+    showToast(`${getApparatusDisplayName(item)} (${item.id}) has no undissolved solid to scoop`);
+    return false;
+  }
+  const grams = Math.min(spatulaDoseG, piles[solidId]);
+  if (!loadSpatula(solidId, grams, `from ${getApparatusDisplayName(item)} (${item.id})`)) return false;
+  piles[solidId] = Math.max(0, piles[solidId] - grams);
+  if (piles[solidId] <= 0.005) delete piles[solidId];
+  item._solidPileSig = null;
+  syncSolidPileVisual(item);
+  syncVesselThermalBadge(item, true);
+  selectApparatus(item.id, { focus: false });
+  updateUI();
+  return true;
+}
+
+function scoopSolidFromPan(scaleItem) {
+  const panSolid = scaleItem?.scaleState?.panSolid;
+  if (!panSolid || panSolid.grams <= 0.005) return false;
+  const grams = Math.min(spatulaDoseG, panSolid.grams);
+  if (!loadSpatula(panSolid.solidId, grams, `from balance pan ${scaleItem.id}`)) return false;
+  panSolid.grams = Math.max(0, panSolid.grams - grams);
+  if (panSolid.grams <= 0.005) scaleItem.scaleState.panSolid = null;
+  scaleItem._panSolidSig = null;
+  syncPanSolidVisual(scaleItem);
+  syncScale3DVisuals(scaleItem, true);
+  updateUI();
+  return true;
+}
+
+// P / Pick button: scoop from the selected vessel/pan pile when it holds
+// the chosen solid, otherwise scoop exact grams from stock.
+function executeSpatulaPick() {
+  if (!isSpatulaToolActive) toggleSpatulaTool(true);
+  const selectedItem = activeApparatusMap.get(selectedApparatusId);
+  if (selectedItem?.type === "scale" && selectedItem.scaleState?.panSolid?.solidId === selectedSolidId) {
+    scoopSolidFromPan(selectedItem);
+    return;
+  }
+  const { target } = resolveSpatulaVesselTarget();
+  if (target && ensureSolidPiles(target)[selectedSolidId] > 0.005) {
+    scoopSolidFromVessel(target, selectedSolidId);
+    return;
+  }
+  loadSpatula(selectedSolidId, spatulaDoseG, "from stock");
+}
+
+function dropSolidIntoVessel(item) {
+  if (!item?.liquid) {
+    showToast("Drop solid into a beaker, flask or test tube — or onto the balance pan");
+    return false;
+  }
+  if (spatulaLoad.grams <= 0.001 || !spatulaLoad.solidId) {
+    showToast("Spatula is empty — Pick (P) scoops exact grams first");
+    return false;
+  }
+  const solid = SOLID_STOCK[spatulaLoad.solidId];
+  const grams = Math.min(spatulaDoseG, spatulaLoad.grams);
+  const tempC = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+  if (tempC > 200) {
+    showToast(`⚠ ${getApparatusDisplayName(item)} is ${Math.round(tempC)} °C — too hot to add solid safely. Cool it first.`, 4400);
+    return false;
+  }
+  if (spatulaLoad.solidId === "ice" && tempC > 150) {
+    showToast("⚠ Ice into a very hot vessel flashes to steam — cool it below 150 °C first.", 4400);
+    return false;
+  }
+  const bulkMl = grams / 1.2;
+  if ((item.liquid.volumeMl || 0) + bulkMl > item.capacityMl + 60) {
+    showToast(`${getApparatusDisplayName(item)} (${item.id}) has no room for ${formatGrams(grams)} more solid`);
+    return false;
+  }
+  const piles = ensureSolidPiles(item);
+  piles[spatulaLoad.solidId] = (piles[spatulaLoad.solidId] || 0) + grams;
+  spatulaLoad.grams = Math.max(0, spatulaLoad.grams - grams);
+  if (spatulaLoad.grams <= 0.001) { spatulaLoad.grams = 0; spatulaLoad.solidId = null; }
+  item._solidPileSig = null;
+  item._satToastSolid = null;
+  syncSolidPileVisual(item);
+  syncVesselThermalBadge(item, true);
+  const info = getLiquidSurfaceInfo(item);
+  spawnSolidStream(
+    new THREE.Vector3(item.position.x, getVesselBaseY(item) + Math.max(info.surfaceY, info.bottomY + 0.05), item.position.z),
+    solid.colorHex, grams
+  );
+  updateSpatulaVisuals();
+  syncSpatulaPanel();
+  selectApparatus(item.id, { focus: false });
+  updateUI();
+  const frozen = isLiquidFrozen(item);
+  const hasLiquid = (item.liquid.volumeMl || 0) > 0.005;
+  showToast(frozen
+    ? `Dropped ${formatGrams(grams)} ${solid.formula} onto frozen ${item.id} — it will dissolve only after melting`
+    : hasLiquid
+      ? `Dropped ${formatGrams(grams)} ${solid.formula} into ${getApparatusDisplayName(item)} (${item.id}) — dissolving… stir/shake/heat to speed it`
+      : `Dropped ${formatGrams(grams)} ${solid.formula} into empty ${item.id} — add liquid with the dropper and it will dissolve`);
+  playLabImpactSound("glass_metal");
+  return true;
+}
+
+function dropSolidOnPan(scaleItem) {
+  if (!scaleItem?.scaleState) return false;
+  if (spatulaLoad.grams <= 0.001 || !spatulaLoad.solidId) {
+    showToast("Spatula is empty — Pick (P) scoops exact grams first");
+    return false;
+  }
+  const existing = scaleItem.scaleState.panSolid;
+  if (existing && existing.solidId !== spatulaLoad.solidId && existing.grams > 0.005) {
+    showToast(`Pan already holds ${formatGrams(existing.grams)} ${SOLID_STOCK[existing.solidId].formula} — scoop it back first`);
+    return false;
+  }
+  const solid = SOLID_STOCK[spatulaLoad.solidId];
+  const grams = Math.min(spatulaDoseG, spatulaLoad.grams);
+  scaleItem.scaleState.panSolid = { solidId: spatulaLoad.solidId, grams: (existing?.grams || 0) + grams };
+  spatulaLoad.grams = Math.max(0, spatulaLoad.grams - grams);
+  if (spatulaLoad.grams <= 0.001) { spatulaLoad.grams = 0; spatulaLoad.solidId = null; }
+  scaleItem._panSolidSig = null;
+  syncPanSolidVisual(scaleItem);
+  syncScale3DVisuals(scaleItem, true);
+  const pan = getScalePanWorldXZ(scaleItem);
+  spawnSolidStream(new THREE.Vector3(pan.x, (scaleItem.scaleState.panWorldY ?? 0.52) + 0.05, pan.z), solid.colorHex, grams);
+  updateSpatulaVisuals();
+  syncSpatulaPanel();
+  selectApparatus(scaleItem.id, { focus: false });
+  updateUI();
+  const tel = getActiveScaleTelemetry(scaleItem).tel;
+  showToast(`Dropped ${formatGrams(grams)} ${solid.formula} on balance pan ${scaleItem.id} — balance reads ${tel.netMassG.toFixed(2)} g net`);
+  playLabImpactSound("metal_metal");
+  return true;
+}
+
+// D / Drop button: selected balance pan wins, else selected/hovered vessel.
+function executeSpatulaDrop() {
+  if (!isSpatulaToolActive) toggleSpatulaTool(true);
+  const selectedItem = activeApparatusMap.get(selectedApparatusId);
+  const hovered = spatulaTargetApparatus && !spatulaTargetApparatus.deleted ? spatulaTargetApparatus : null;
+  if (hovered?.type === "scale") { dropSolidOnPan(hovered); return; }
+  if (selectedItem?.type === "scale" && !hovered?.liquid) { dropSolidOnPan(selectedItem); return; }
+  const { target } = resolveSpatulaVesselTarget();
+  if (!target) {
+    showToast("Add a Beaker or Conical Flask first — or a balance to weigh the solid");
+    return;
+  }
+  dropSolidIntoVessel(target);
+}
+
+function returnSpatulaSolid() {
+  if (spatulaLoad.grams <= 0.001 || !spatulaLoad.solidId) {
+    showToast("Spatula is already empty");
+    return;
+  }
+  const solid = SOLID_STOCK[spatulaLoad.solidId];
+  showToast(`Returned ${formatGrams(spatulaLoad.grams)} ${solid.formula} to stock — spatula empty`);
+  spatulaLoad = { solidId: null, grams: 0 };
+  updateSpatulaVisuals();
+  syncSpatulaPanel();
+}
+
+// Dissolving + ice melting on lab time (simDt). Rates are honest
+// school-lab approximations: faster with stirring/shaking/heat, slower
+// cold, hard stop at solubility — excess remains as labelled solid.
+let lastDissolvePanelSyncMs = 0;
+function tickDissolving(simDt) {
+  if (!(simDt > 0)) return;
+  let anyChanged = false;
+  for (const item of activeApparatusMap.values()) {
+    if (!item || item.deleted || !item.liquid) continue;
+    const piles = ensureSolidPiles(item);
+    const entries = Object.entries(piles).filter(([, g]) => g > 0.001);
+    if (!entries.length) continue;
+    const liq = item.liquid;
+    const frozen = isLiquidFrozen(item);
+    const tempC = liq.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
+    const tempFactor = Math.max(0.2, Math.min(3, 0.25 + Math.max(0, tempC) / 40));
+    let stirFactor = 1;
+    if (item.mountedOnStirrerId) {
+      const stirrer = activeApparatusMap.get(item.mountedOnStirrerId);
+      const rpm = stirrer?.stirrerState?.rpmCurrent ?? 0;
+      if (rpm > 5 && !frozen) stirFactor = 1 + 3 * Math.min(1, rpm / STIRRER_RPM_MAX);
+    }
+    if (isShaking && shakeTargetId === item.id) stirFactor = Math.max(stirFactor, 2.5);
+    if (item.isBoiling) stirFactor = Math.max(stirFactor, 2);
+    let changed = false;
+    let volumeChanged = false;
+    for (const [solidId, pileG] of entries) {
+      const solid = SOLID_STOCK[solidId];
+      if (!solid) continue;
+      if (solidId === "ice") {
+        if (frozen) continue; // ice on ice: nothing melts until the vessel warms
+        let dg = 0;
+        if (liq.volumeMl > 0.005) {
+          if (tempC <= 0.01) continue; // 0 °C equilibrium: ice + water coexist
+          const rate = (0.05 + pileG * 0.06) * tempFactor * stirFactor;
+          const energyLimitG = (liq.volumeMl * 4.18 * tempC) / 334; // latent heat 334 J/g
+          dg = Math.min(pileG, rate * simDt, energyLimitG);
+          if (dg <= 1e-6) continue;
+          liq.temperatureC = Math.max(0, tempC - (dg * 334) / (liq.volumeMl * 4.18));
+        } else {
+          // Ice alone in a vessel melts slowly from room warmth.
+          dg = Math.min(pileG, 0.03 * simDt * (tempC > 1 ? 1 : 0.25));
+          if (dg <= 1e-6) continue;
+          liq.temperatureC = 1.5; // meltwater is near 0 °C, not room temperature
+        }
+        piles.ice = Math.max(0, pileG - dg);
+        liq.volumeMl = Math.min(item.capacityMl, liq.volumeMl + dg); // 1 g ice ≈ 1 mL water
+        changed = true; volumeChanged = true;
+        continue;
+      }
+      if (frozen || liq.volumeMl <= 0.005) continue; // needs liquid water to dissolve
+      ensureLiquidChemistry(item);
+      const dissolvedEquivG = (liq.chemComposition[solid.species] || 0) * solid.molarMassG;
+      const headroomG = (solid.solubilityG100ml * liq.volumeMl) / 100 - dissolvedEquivG;
+      if (headroomG <= 0.001) {
+        if (item._satToastSolid !== solidId && pileG > 0.01) {
+          item._satToastSolid = solidId;
+          showToast(`Saturated: ${item.id} cannot dissolve more ${solid.formula} at this volume — ${formatGrams(pileG)} stays solid. Add water or heat to dissolve more.`, 5200);
+        }
+        continue;
+      }
+      const rate = (0.05 + pileG * 0.08) * solid.dissolveRate * tempFactor * stirFactor;
+      const dg = Math.min(pileG, headroomG, rate * simDt);
+      if (dg <= 1e-6) continue;
+      piles[solidId] = Math.max(0, pileG - dg);
+      const moles = dg / solid.molarMassG;
+      liq.chemComposition[solid.species] = (liq.chemComposition[solid.species] || 0) + moles;
+      if (solid.waterFraction) {
+        // Water of crystallisation becomes part of the solution volume.
+        liq.volumeMl = Math.min(item.capacityMl, liq.volumeMl + dg * solid.waterFraction);
+        volumeChanged = true;
+      }
+      if (solidId === "naoh") {
+        // Dissolving NaOH is strongly exothermic (ΔH ≈ −44.5 kJ/mol).
+        const heatC = (moles * 44500) / (Math.max(10, liq.volumeMl) * 4.18);
+        liq.temperatureC = Math.min(100, (liq.temperatureC ?? tempC) + heatC);
+      }
+      // Colour follows the dissolved solid, incrementally and honestly.
+      const blend = Math.min(1, dg * 1.5);
+      if (solidId === "cuso4") {
+        const molarity = (liq.chemComposition.cuso4 || 0) / Math.max(0.001, liq.volumeMl / 1000);
+        const target = new THREE.Color(0xdbeafe).lerp(new THREE.Color(CHEMICAL_BLUE), Math.min(1, 0.2 + (molarity / 0.1) * 0.8));
+        liq.color.lerp(target, blend);
+      } else if (solidId === "sugar" || solidId === "nacl") {
+        liq.color.lerp(new THREE.Color(0xe8f4fc), blend * 0.25);
+      } else if (solidId === "naoh") {
+        liq.color.lerp(new THREE.Color(0xe0e7ff), blend * 0.25);
+      }
+      if (liq.material) liq.material.color.copy(liq.color);
+      changed = true;
+      if (piles[solidId] <= 0.005 && pileG > 0.01) {
+        delete piles[solidId];
+        showToast(`${solid.formula} fully dissolved in ${item.id} — solution is now ${chemCompositionLabel(totalLiquidComposition(item), liq.volumeMl)}`);
+      }
+    }
+    if (piles.ice != null && piles.ice <= 0.005) delete piles.ice;
+    if (!changed) continue;
+    anyChanged = true;
+    syncLiquidChemistry(item);
+    item._solidPileSig = null;
+    syncSolidPileVisual(item);
+    syncVesselThermalBadge(item);
+    if (volumeChanged && Math.abs(liq.volumeMl - (item._solidVolAtBuild ?? -999)) > 0.4) {
+      item._solidVolAtBuild = liq.volumeMl;
+      updateApparatusLiquid(item);
+      item._solidPileSig = null;
+      syncSolidPileVisual(item);
+    }
+  }
+  if (anyChanged) {
+    const nowMs = performance.now();
+    if (nowMs - lastDissolvePanelSyncMs > 300) {
+      lastDissolvePanelSyncMs = nowMs;
+      updatePhHud();
+      if (isSpatulaToolActive) syncSpatulaPanel();
+    }
+  }
+}
+
 function toggleThermometerTool(forceState) {
   const previousActive = isThermometerToolActive;
   isThermometerToolActive = typeof forceState === "boolean" ? forceState : !isThermometerToolActive;
@@ -11836,6 +12588,7 @@ function toggleThermometerTool(forceState) {
     // parks the dropper, or the dropper steals the scene click back.
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
+    if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
     // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
     isThermometerHeld = true;
     thermometerMountedContainerId = null;
@@ -12551,6 +13304,11 @@ const COMPOUND_INFO = {
     bond: "Ionic",
     why: "Na⁺ and Cl⁻ ions separate in water. Neither changes pH, so it stays neutral.",
     molarMass: "58.44 g/mol", state: "Solid, dissolved in water here", melt: "801 °C", boil: "1,465 °C" },
+  sugar: { name: "Sugar (sucrose)", formula: "C₁₂H₂₂O₁₁",
+    elements: [["C", "Carbon", 12], ["H", "Hydrogen", 22], ["O", "Oxygen", 11]],
+    bond: "Covalent (molecular)",
+    why: "Whole sugar molecules spread between water molecules — no ions, so pH stays neutral.",
+    molarMass: "342.30 g/mol", state: "Solid, dissolved in water here", melt: "186 °C (decomposes)", boil: "No true boiling — caramelises first" },
   cuso4: { name: "Copper(II) sulfate", formula: "CuSO₄",
     elements: [["Cu", "Copper", 1], ["S", "Sulfur", 1], ["O", "Oxygen", 4]],
     bond: "Ionic",
@@ -12849,6 +13607,7 @@ function togglePhMeterTool(forceState) {
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
+    if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
     isPhMeterHeld = true;
     phMeterMountedContainerId = null;
     if (phMeter3DGroup) phMeter3DGroup.visible = true;
@@ -13759,6 +14518,11 @@ function updateApparatusActionDock(type) {
     dropperExactDock.hidden = (type !== "dropper" && pipetteVolumeMl <= 0 && !isPipetteToolActive);
   }
 
+  const spatulaExactDock = $("#spatula-exact-dock"); // v2.17.0
+  if (spatulaExactDock) {
+    spatulaExactDock.hidden = (type !== "spatula" && !isSpatulaToolActive && spatulaLoad.grams <= 0);
+  }
+
   const gasSyringeExactDock = $("#gassyringe-exact-dock");
   if (gasSyringeExactDock) {
     gasSyringeExactDock.hidden = (type !== "gassyringe");
@@ -13940,6 +14704,33 @@ function updateApparatusActionDock(type) {
       }
       selectElem.value = curStr;
     }
+  } else if (type === "spatula") { // v2.17.0
+    if (tagElem) tagElem.textContent = "LAB SPATULA · SOLID";
+    if (subElem) subElem.textContent = "Scoop exact grams · weigh on the balance (g / kg)";
+    if (labelElem) labelElem.textContent = "Exact Scoop / Drop Dose:";
+    if (primaryLabel) primaryLabel.textContent = isSpatulaToolActive ? "Spatula Active in Lab" : "Use Spatula Tool";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="0.1">0.10 g (Pinch)</option>
+        <option value="0.5">0.50 g</option>
+        <option value="1">1.00 g</option>
+        <option value="2">2.00 g</option>
+        <option value="5" selected>5.00 g (Standard scoop)</option>
+        <option value="10">10.00 g</option>
+        <option value="25">25.00 g</option>
+        <option value="50">50.00 g</option>
+        <option value="100">100.00 g (0.1000 kg)</option>
+      `;
+      const curStr = String(spatulaDoseG);
+      if (![...selectElem.options].some(o => o.value === curStr)) {
+        const opt = document.createElement("option");
+        opt.value = curStr;
+        opt.textContent = `${formatGrams(spatulaDoseG)} (Exact)`;
+        selectElem.appendChild(opt);
+      }
+      selectElem.value = curStr;
+    }
+    syncSpatulaPanel();
   } else if (type === "gassyringe") {
     if (tagElem) tagElem.textContent = "GAS SYRINGE";
     if (subElem) subElem.textContent = "250 mL Gas Sampling Syringe · Exact mol";
@@ -14040,6 +14831,7 @@ function setApparatusType(type, resetCapacity = true) {
   const isThermometer = type === "thermometer";
   const isPhMeter = type === "phmeter";
   const isGasSyringe = type === "gassyringe";
+  const isSpatula = type === "spatula"; // v2.17.0
   const isLabSpec = type === "labspec";
   const isBurner = type === "burner";
 
@@ -14050,6 +14842,7 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-gaschamber")?.classList.toggle("is-active", type === "gaschamber");
   $("#card-testtube")?.classList.toggle("is-active", type === "testtube");
   $("#card-dropper")?.classList.toggle("is-active", type === "dropper");
+  $("#card-spatula")?.classList.toggle("is-active", type === "spatula"); // v2.17.0
   $("#card-thermometer")?.classList.toggle("is-active", type === "thermometer");
   $("#card-ph")?.classList.toggle("is-active", type === "phmeter");
   $("#card-gassyringe")?.classList.toggle("is-active", type === "gassyringe");
@@ -14070,6 +14863,9 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isDropper) {
     togglePipetteTool(true);
     selectApparatus("dropper", { focus: false, render: false });
+  } else if (isSpatula) { // v2.17.0
+    toggleSpatulaTool(true);
+    selectApparatus("spatula", { focus: false, render: false });
   } else if (isGasSyringe) {
     toggleGasSyringeTool(true);
     selectApparatus("gassyringe", { focus: false, render: false });
@@ -14077,7 +14873,7 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isLabSpec) {
     // lab spec standard card
   } else {
-    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe" || selectedApparatusId === "phmeter") selectApparatus(null);
+    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe" || selectedApparatusId === "phmeter" || selectedApparatusId === "spatula") selectApparatus(null);
 
     // v2.14.18 — make the dock-card selection real: a card click selects
     // the clicked type's vessel. If the current selection is not already
@@ -14558,6 +15354,38 @@ function onPointerDown(evt) {
     evt.preventDefault();
     evt.stopImmediatePropagation();
 
+    // 0a. Spatula Right-Click (v2.17.0): Drop solid into vessel / on pan, bench = place.
+    if (isSpatulaToolActive && isSpatulaHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit?.record?.type === "scale") {
+        dropSolidOnPan(hit.record);
+      } else if (hit?.record?.liquid) {
+        dropSolidIntoVessel(hit.record);
+      } else if (hit) {
+        showToast("Drop solid into a vessel or onto the balance pan");
+      } else {
+        const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+        if (hitPt) {
+          isSpatulaHeld = false;
+          spatulaTargetApparatus = null;
+          if (spatula3DGroup) {
+            spatula3DGroup.position.set(hitPt.x, 0.12, hitPt.z);
+            spatula3DGroup.rotation.z = spatulaBenchRotZ;
+            spatulaBenchPos.copy(spatula3DGroup.position);
+            spatula3DGroup.visible = true;
+          }
+          showToast("Spatula placed on lab bench (Left-click to pick up)");
+          syncOrbitInteractionLock();
+        }
+      }
+      return;
+    }
+    if (isSpatulaToolActive && !isSpatulaHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit) showToast("Spatula is parked — left-click it to pick it up first");
+      return;
+    }
+
     // 0. pH Meter Right-Click: dip in vessel or place on bench
     if (isPhMeterToolActive && isPhMeterHeld) {
       const hit = findApparatusUnderPointer(evt);
@@ -14742,6 +15570,34 @@ function onPointerDown(evt) {
   // --- B. LEFT-CLICK ACTIONS (evt.button === 0) ---
   if (evt.button !== 0) return;
 
+  // 0a. Direct 3D Click & Drag on RESTING Spatula (v2.17.0)
+  updateRaycasterFromPointer(evt);
+  if (isSpatulaToolActive && !isSpatulaHeld && spatula3DGroup && spatula3DGroup.visible) {
+    const spatHits = raycaster.intersectObject(spatula3DGroup, true);
+    if (spatHits.length > 0) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isSpatulaHeld = true;
+      showToast("Spatula in hand — P scoops solid, left-click a vessel scoops its pile, right-click drops");
+      syncOrbitInteractionLock();
+      selectApparatus("spatula", { focus: false });
+      const dragCap = createDragPlaneCapture(evt, spatula3DGroup.position.y, spatula3DGroup.position.x, spatula3DGroup.position.z);
+      activeDragSession = {
+        toolType: "spatula",
+        pointerId: evt.pointerId,
+        startX: evt.clientX,
+        startY: evt.clientY,
+        startItemX: spatula3DGroup.position.x,
+        startItemZ: spatula3DGroup.position.z,
+        ...dragCap,
+        moved: false
+      };
+      try { renderer.domElement.setPointerCapture(evt.pointerId); } catch {}
+      $("#scene")?.classList.add("is-dragging");
+      return;
+    }
+  }
+
   // 0. Direct 3D Click & Drag on RESTING pH Meter
   updateRaycasterFromPointer(evt);
   if (isPhMeterToolActive && !isPhMeterHeld && phMeter3DGroup && phMeter3DGroup.visible) {
@@ -14881,6 +15737,47 @@ function onPointerDown(evt) {
       $("#scene")?.classList.add("is-dragging");
       return;
     }
+  }
+
+  // 3a. Spatula in hand (v2.17.0): left-click vessel/pan scoops its solid
+  // pile; bench click places the spatula. Stock scoop stays on P / Pick.
+  if (isSpatulaToolActive && isSpatulaHeld && !activeDragSession) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit?.record?.type === "scale") {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      if (hit.record.scaleState?.panSolid?.grams > 0.005) scoopSolidFromPan(hit.record);
+      else { selectApparatus(hit.record.id, { focus: false }); showToast(`Balance ${hit.record.id} selected — tare, then D drops solid on the pan`); }
+      return;
+    }
+    if (hit?.record?.liquid) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      if (solidPileTotalG(hit.record) > 0.005) scoopSolidFromVessel(hit.record);
+      else { selectApparatus(hit.record.id, { focus: false }); showToast(`${getApparatusDisplayName(hit.record)} (${hit.record.id}) selected — P scoops from stock, D drops solid in`); }
+      return;
+    }
+    if (hit) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      showToast("Spatula works with vessels and the balance pan");
+      return;
+    }
+    const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+    if (hitPt) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      isSpatulaHeld = false;
+      spatulaTargetApparatus = null;
+      if (spatula3DGroup) {
+        spatula3DGroup.position.set(hitPt.x, 0.12, hitPt.z);
+        spatula3DGroup.rotation.z = spatulaBenchRotZ;
+        spatulaBenchPos.copy(spatula3DGroup.position);
+      }
+      showToast("Spatula placed on lab bench (Left-click to pick up)");
+      syncOrbitInteractionLock();
+    }
+    return;
   }
 
   // 3. pH Meter in hand: click vessel to dip, bench to place.
@@ -15556,6 +16453,59 @@ function updatePointerInteractions(evt) {
     }
   }
 
+  // 2c. Spatula passive resting pose + active follow (v2.17.0)
+  if (isSpatulaToolActive && spatula3DGroup && !isSpatulaHeld) {
+    spatula3DGroup.position.copy(spatulaBenchPos);
+    spatula3DGroup.rotation.z = spatulaBenchRotZ;
+    spatula3DGroup.visible = true;
+  }
+  if (isSpatulaToolActive && spatula3DGroup && isSpatulaHeld) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit && (hit.record.liquid || hit.record.type === "scale")) {
+      const targetItem = hit.record;
+      spatulaTargetApparatus = targetItem;
+      const hW = targetItem.preset.heightMm * SCALE_FACTOR;
+      spatula3DGroup.position.set(
+        targetItem.position.x + 0.18,
+        getVesselBaseY(targetItem) + hW + 0.28,
+        targetItem.position.z
+      );
+      spatula3DGroup.rotation.z = 0.12;
+      spatula3DGroup.visible = true;
+      const ring = targetItem.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) {
+        ring.visible = true;
+        ring.material.color.setHex(spatulaLoad.grams > 0 ? COLOR_MINT : COLOR_HOVER);
+      }
+    } else {
+      if (spatulaTargetApparatus) {
+        const ring = spatulaTargetApparatus.group.children.find(c => c.userData.isHighlightRing);
+        if (ring) {
+          ring.visible = spatulaTargetApparatus.id === selectedApparatusId;
+          ring.material.color.setHex(COLOR_MINT);
+        }
+        spatulaTargetApparatus = null;
+      }
+      if (activeDragSession && activeDragSession.toolType === "spatula" && activeDragSession.startX !== undefined) {
+        const posXZ = resolveDragTargetXZ(evt, activeDragSession, activeDragSession.startItemX, activeDragSession.startItemZ);
+        spatula3DGroup.position.set(posXZ.x, 0.55, posXZ.z);
+      } else {
+        const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55));
+        if (hitPt) {
+          spatula3DGroup.position.set(Math.max(-45, Math.min(45, hitPt.x)), 0.55, Math.max(-45, Math.min(45, hitPt.z)));
+        }
+      }
+      spatula3DGroup.rotation.z = 0.12;
+      spatula3DGroup.visible = true;
+    }
+    if (activeDragSession && activeDragSession.toolType === "spatula" && activeDragSession.startX !== undefined) {
+      if (Math.hypot(evt.clientX - activeDragSession.startX, evt.clientY - activeDragSession.startY) > 5) {
+        activeDragSession.moved = true;
+      }
+    }
+    return;
+  }
+
   // 3. ACTIVE PIPETTE FOLLOW & HOVER DIP (When isPipetteHeld)
   if (isPipetteToolActive && pipette3DGroup && isPipetteHeld) {
     const hit = findApparatusUnderPointer(evt);
@@ -15858,6 +16808,28 @@ function onPointerUp(evt) {
   }
 
   const isCancelOrBlur = !evt || evt.type === "pointercancel" || typeof evt.clientX !== "number";
+
+  // A0a. Spatula Drag Session Finished (v2.17.0)
+  if (activeDragSession.toolType === "spatula") {
+    if (activeDragSession.moved) {
+      const hit = isCancelOrBlur ? null : findApparatusUnderPointer(evt);
+      if (hit?.record?.liquid && solidPileTotalG(hit.record) > 0.005) {
+        scoopSolidFromVessel(hit.record);
+      } else if (hit?.record?.type === "scale" && hit.record.scaleState?.panSolid?.grams > 0.005) {
+        scoopSolidFromPan(hit.record);
+      } else if (!hit && spatula3DGroup) {
+        isSpatulaHeld = false;
+        spatulaTargetApparatus = null;
+        spatula3DGroup.position.y = 0.12;
+        spatula3DGroup.rotation.z = spatulaBenchRotZ;
+        spatulaBenchPos.copy(spatula3DGroup.position);
+        if (!isCancelOrBlur) showToast("Spatula placed on lab bench (Left-click to pick up)");
+      }
+    }
+    activeDragSession = null;
+    syncOrbitInteractionLock();
+    return;
+  }
 
   // A0. pH Meter Drag Session Finished
   if (activeDragSession.toolType === "phmeter") {
@@ -16625,6 +17597,19 @@ function bindEventListeners() {
     startDockDrag(evt, "dropper", 5);
   });
 
+  // 4a. Spatula card (v2.17.0 — solid handling, after Dropper)
+  on($("#card-spatula"), "click", () => {
+    setApparatusType("spatula");
+  });
+  on($("#card-spatula"), "dblclick", () => {
+    setApparatusType("spatula");
+    toggleSpatulaTool(true);
+  });
+  on($("#card-spatula"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "spatula", 5);
+  });
+
   // 4b. Measuring Equipment Cards: Gas Syringe (Click, DblClick, Drag, Dose)
   on($("#card-gassyringe"), "click", () => {
     setApparatusType("gassyringe");
@@ -16939,6 +17924,8 @@ function bindEventListeners() {
     } else if (activeApparatusType === "testtube") {
       const cap = $("#apparatus-capacity-select")?.value || 25;
       addApparatus("testtube", cap);
+    } else if (activeApparatusType === "spatula") { // v2.17.0
+      toggleSpatulaTool(!isSpatulaToolActive);
     } else if (activeApparatusType === "dropper") {
       togglePipetteTool(!isPipetteToolActive);
     } else if (activeApparatusType === "gassyringe") {
@@ -16997,6 +17984,8 @@ function bindEventListeners() {
       if (capSelect) capSelect.value = val;
       const preset = getPreset("testtube", val);
       updateDetailsCard(preset, !$("#capacity-details")?.hidden);
+    } else if (activeApparatusType === "spatula") { // v2.17.0
+      setSpatulaDose(Number(val), true);
     } else if (activeApparatusType === "dropper") {
       setTransferDose(val, true);
     } else if (activeApparatusType === "gassyringe") {
@@ -17126,7 +18115,9 @@ function bindEventListeners() {
   });
   on($("#add-beaker"), "click", () => {
     if (dockDragSession?.hasMoved) return;
-    if (activeApparatusType === "dropper") {
+    if (activeApparatusType === "spatula") { // v2.17.0
+      toggleSpatulaTool();
+    } else if (activeApparatusType === "dropper") {
       togglePipetteTool();
     } else if (activeApparatusType === "thermometer") {
       toggleThermometerTool();
@@ -17301,6 +18292,77 @@ function bindEventListeners() {
     on(liquidSelect, "change", () => loadDropperFromStock(liquidSelect.value));
   }
   syncPipetteChemistry();
+  // v2.17.0 Spatula dock: Solid select + gram dose + Pick/Drop/Return.
+  const solidSelect = $("#spatula-solid-select");
+  if (solidSelect) {
+    solidSelect.value = selectedSolidId;
+    on(solidSelect, "change", () => {
+      selectedSolidId = SOLID_STOCK[solidSelect.value] ? solidSelect.value : "nacl";
+      syncSpatulaPanel();
+      const solid = SOLID_STOCK[selectedSolidId];
+      showToast(`Solid: ${solid.label} ${solid.formula} — dose ${formatGrams(spatulaDoseG)} = ${(spatulaDoseG / solid.molarMassG).toFixed(4)} mol. Press P to scoop.`);
+    });
+  }
+  on($("#spatula-dose-slider"), "input", evt => setSpatulaDose(Number(evt.target.value)));
+  const applySpatulaDoseInput = () => {
+    const inputEl = $("#spatula-dose-input");
+    const num = parseFloat((inputEl?.value ?? "").trim());
+    if (!Number.isFinite(num) || num <= 0) {
+      showToast("Enter exact grams between 0.1 and 100 (e.g. 0.5, 5, 25)");
+      inputEl?.focus();
+      return;
+    }
+    setSpatulaDose(num, true);
+    inputEl?.blur();
+  };
+  on($("#spatula-dose-apply"), "click", applySpatulaDoseInput);
+  on($("#spatula-dose-input"), "keydown", evt => {
+    if (evt.key === "Enter") { evt.preventDefault(); applySpatulaDoseInput(); }
+  });
+  document.querySelectorAll(".solid-dose-pill").forEach(pill => {
+    on(pill, "click", () => setSpatulaDose(Number(pill.dataset.dose), true));
+  });
+  on($("#spatula-pick-btn"), "click", () => executeSpatulaPick());
+  on($("#spatula-drop-btn"), "click", () => executeSpatulaDrop());
+  on($("#spatula-return-btn"), "click", () => returnSpatulaSolid());
+  syncSpatulaPanel();
+  // v2.17.0 probe hook (read-only): spatula + solid piles + balance mass.
+  window.__labSolid = () => ({
+    timeScale, docHidden: document.hidden,
+    spatulaActive: isSpatulaToolActive, spatulaHeld: isSpatulaHeld,
+    selectedSolidId, doseG: spatulaDoseG,
+    load: { ...spatulaLoad },
+    spatulaVisible: !!spatula3DGroup?.visible,
+    grainsVisible: !!spatulaGrainMesh?.visible,
+    iceVisible: !!spatulaIceGroup?.visible,
+    spatulaScreen: (() => {
+      if (!spatula3DGroup || !camera || !renderer) return null;
+      const v = spatula3DGroup.position.clone(); v.y += 0.3; v.project(camera);
+      const el = renderer.domElement; const rect = el.getBoundingClientRect();
+      return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) };
+    })(),
+    vessels: [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid).map(i => ({
+      id: i.id, type: i.type, volumeMl: i.liquid.volumeMl, tempC: i.liquid.temperatureC, frozenFraction: i.liquid.frozenFraction ?? 0,
+      pH: i.liquid.pH, chemId: i.liquid.chemId,
+      composition: { ...totalLiquidComposition(i) },
+      solidPiles: { ...ensureSolidPiles(i) },
+      pileVisible: !!i.group?.children.find(c => c.name === "SolidPileGroup"),
+      mountedOnScaleId: i.mountedOnScaleId ?? null,
+      screen: (() => {
+        if (!i.group || !camera || !renderer) return null;
+        const v = i.group.position.clone(); v.y += 0.5; v.project(camera);
+        const el = renderer.domElement; const rect = el.getBoundingClientRect();
+        return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) };
+      })(),
+    })),
+    scales: getActiveScales().map(sc => {
+      const { tel, mounted } = getActiveScaleTelemetry(sc);
+      return { id: sc.id, mountedId: mounted?.id ?? null, panSolid: sc.scaleState?.panSolid ?? null,
+        screen: (() => { if (!sc.group || !camera || !renderer) return null; const v = sc.group.position.clone(); v.y += 0.5; v.project(camera); const el = renderer.domElement; const rect = el.getBoundingClientRect(); return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) }; })(),
+        grossMassG: tel.grossMassG, netMassG: tel.netMassG, tareOffsetG: tel.tareOffsetG };
+    }),
+    toast: document.querySelector("#toast")?.textContent ?? "",
+  });
   on($("#ph-exit-btn"), "click", () => togglePhMeterTool(false));
   initPhExplorer(); // v2.15.5 — 118-element pH explorer (control display)
 
@@ -17360,7 +18422,7 @@ function bindEventListeners() {
     if (evt.key === "r" || evt.key === "R" || evt.code === "KeyR") {
       if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) return;
       evt.preventDefault();
-      if (!isRKeyDown && !selectedApparatusId && !isPipetteToolActive && !isThermometerToolActive && !isPhMeterToolActive) {
+      if (!isRKeyDown && !selectedApparatusId && !isPipetteToolActive && !isThermometerToolActive && !isPhMeterToolActive && !isSpatulaToolActive) {
         // Re-select the vessel you last touched (v2.6.2): clicking empty bench
         // space deselects, so plain R taps used to do nothing but toast.
         const reselectId = (lastRotatedTargetId && activeApparatusMap.has(lastRotatedTargetId))
@@ -17382,16 +18444,16 @@ function bindEventListeners() {
         // v2.15.6 — tap step works for every equipment/tool, Shift+R reverses.
         const step = (evt.shiftKey ? -1 : 1) * Math.PI / 12;
         const toolId = isPhMeterToolActive ? "phmeter"
-          : (isPipetteToolActive ? "dropper" : (isThermometerToolActive ? "thermometer" : null));
+          : (isSpatulaToolActive ? "spatula" : (isPipetteToolActive ? "dropper" : (isThermometerToolActive ? "thermometer" : null))); // v2.17.0
         const targetId = (selectedApparatusId && activeApparatusMap.has(selectedApparatusId))
           ? selectedApparatusId
           : (toolId || lastRotatedTargetId || lastSelectedApparatusId);
-        if (targetId && (activeApparatusMap.has(targetId) || targetId === "phmeter" || targetId === "dropper" || targetId === "thermometer")) {
+        if (targetId && (activeApparatusMap.has(targetId) || targetId === "phmeter" || targetId === "dropper" || targetId === "thermometer" || targetId === "spatula")) {
           rotateTurnTargetId = targetId;
           rotateTurnQueue += step;
           const item = activeApparatusMap.get(targetId);
           if (item) toastRotationTurn(item, step);
-          else showToast(`${targetId === "phmeter" ? "pH Meter" : targetId === "dropper" ? "Dropper" : "Thermometer"} rotated ${step > 0 ? "+" : ""}${Math.round(step * 180 / Math.PI)}°`);
+          else showToast(`${targetId === "phmeter" ? "pH Meter" : targetId === "dropper" ? "Dropper" : targetId === "spatula" ? "Spatula" : "Thermometer"} rotated ${step > 0 ? "+" : ""}${Math.round(step * 180 / Math.PI)}°`);
         }
       }
       return;
@@ -17430,7 +18492,9 @@ function bindEventListeners() {
     if (evt.code === "Space" && !isPlacementActive && !isButtonFocused) {
       evt.preventDefault();
       if (!evt.repeat) { // v2.15.11 holding Space must not machine-gun
-        if (evt.shiftKey) executeDirectDrop();
+        // v2.17.0 — Space follows the tool in hand.
+        if (isSpatulaToolActive) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); }
+        else if (evt.shiftKey) executeDirectDrop();
         else executeDirectPick();
       }
       return;
@@ -17438,6 +18502,14 @@ function bindEventListeners() {
 
     // 1. Backspace: RETURN TO STORAGE DOCK / SHELF (Wapis lab se hat kar apni jagah par wapis chala jaye)
     if (evt.key === "Backspace" || evt.code === "Backspace") {
+      if (isSpatulaToolActive || selectedApparatusId === "spatula") { // v2.17.0
+        evt.preventDefault();
+        toggleSpatulaTool(false);
+        returnSpatulaSolid();
+        if (selectedApparatusId === "spatula") selectApparatus(null);
+        showToast("Spatula returned to dock storage");
+        return;
+      }
       if (isPhMeterToolActive || selectedApparatusId === "phmeter") {
         evt.preventDefault();
         togglePhMeterTool(false);
@@ -17486,7 +18558,7 @@ function bindEventListeners() {
       // no vessel scene-selected, so a null selection must resolve through
       // lastSelectedApparatusId (refreshed by setApparatusType) instead of
       // falling through to the tool blocks below.
-      if (!deleteTargetId || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe" || deleteTargetId === "phmeter") {
+      if (!deleteTargetId || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe" || deleteTargetId === "phmeter" || deleteTargetId === "spatula") {
         deleteTargetId = lastSelectedApparatusId && activeApparatusMap.has(lastSelectedApparatusId) ? lastSelectedApparatusId : null;
       }
       if (deleteTargetId && deleteTargetId !== "dropper" && deleteTargetId !== "thermometer" && deleteTargetId !== "gassyringe") {
@@ -17536,12 +18608,13 @@ function bindEventListeners() {
     // Repeat-guarded: holding the key must not machine-gun picks.
     if ((evt.key === "p" || evt.key === "P" || evt.code === "KeyP") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
-      if (!evt.repeat) executeDirectPick();
+      // v2.17.0 — P follows the tool in hand: spatula scoops solid.
+      if (!evt.repeat) { if (isSpatulaToolActive) executeSpatulaPick(); else executeDirectPick(); }
       return;
     }
     if ((evt.key === "d" || evt.key === "D" || evt.code === "KeyD") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
-      if (!evt.repeat) executeDirectDrop();
+      if (!evt.repeat) { if (isSpatulaToolActive) executeSpatulaDrop(); else executeDirectDrop(); }
       return;
     }
 
@@ -17564,6 +18637,10 @@ function bindEventListeners() {
       if (isPhMeterToolActive) {
         evt.preventDefault();
         togglePhMeterTool(false);
+      }
+      if (isSpatulaToolActive) { // v2.17.0
+        evt.preventDefault();
+        toggleSpatulaTool(false);
       }
       if (isPlacementActive) {
         evt.preventDefault();
@@ -17886,6 +18963,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`)
 
   initPlacementReticle();
   initPipette3DModel();
+  initSpatula3DModel(); // v2.17.0
   initThermometer3DModel();
   initPhMeter3DModel();
   initGasSyringe3DModel();
@@ -18661,10 +19739,11 @@ function renderLoop() {
   orientVesselBadgesToCamera();
 
   // Instant-Stop Smooth Turntable Rotation (stops immediately when [R] or Rotate button is released!)
-  const isRotating = (isRKeyDown || isMouseRotatingId) && (selectedApparatusId || isMouseRotatingId || isPipetteToolActive || isThermometerToolActive || isPhMeterToolActive);
+  const isRotating = (isRKeyDown || isMouseRotatingId) && (selectedApparatusId || isMouseRotatingId || isPipetteToolActive || isThermometerToolActive || isPhMeterToolActive || isSpatulaToolActive);
   const rotTargetId = (selectedApparatusId && activeApparatusMap.has(selectedApparatusId) ? selectedApparatusId : null)
     || isMouseRotatingId
     || (isPhMeterToolActive ? "phmeter" : null)
+    || (isSpatulaToolActive ? "spatula" : null)
     || (isPipetteToolActive ? "dropper" : null)
     || (isThermometerToolActive ? "thermometer" : null);
   if (isRotating && rotTargetId) {
@@ -18680,6 +19759,8 @@ function renderLoop() {
       if (thermometer3DGroup) thermometer3DGroup.rotation.y += rotStep;
     } else if (lastRotatedTargetId === "phmeter") {
       if (phMeter3DGroup) phMeter3DGroup.rotation.y += rotStep;
+    } else if (lastRotatedTargetId === "spatula") { // v2.17.0
+      if (spatula3DGroup) spatula3DGroup.rotation.y += rotStep;
     } else {
       rotateApparatusBy(activeApparatusMap.get(lastRotatedTargetId), rotStep);
     }
@@ -18699,6 +19780,7 @@ function renderLoop() {
     const turnItem = activeApparatusMap.get(rotateTurnTargetId);
     const turnGroup = turnItem?.group
       || (rotateTurnTargetId === "phmeter" ? phMeter3DGroup
+        : rotateTurnTargetId === "spatula" ? spatula3DGroup
         : rotateTurnTargetId === "dropper" ? pipette3DGroup
         : rotateTurnTargetId === "thermometer" ? thermometer3DGroup : null);
     if (turnGroup) {
@@ -18720,6 +19802,8 @@ function renderLoop() {
   syncTimeMachineClock();
 
   updateDroplets(dt);
+  updateSolidStreams(dt); // v2.17.0 grain stream visual
+  tickDissolving(simDt); // v2.17.0 solid dissolving / ice melting on lab time
   updateDropletFx(); // v2.14.15 — ripple ring + specks after a droplet lands
   updateGlassShards(); // v2.11 — 10 s shard lifetime, fade 8→10 s
   tickMixing(dt, simDt); // shake = real time; stirrer = lab time (v2.14.22)
@@ -18794,6 +19878,12 @@ function disposeLabStage() {
   };
   disposeSimpleGroup(pipette3DGroup);
   pipette3DGroup = null;
+  disposeSimpleGroup(spatula3DGroup); // v2.17.0
+  spatula3DGroup = null;
+  spatulaGrainMesh = null;
+  spatulaIceGroup = null;
+  for (const p of activeSolidStreams) scene?.remove(p.mesh);
+  activeSolidStreams.length = 0;
   pipetteBulbMesh = null;
   pipetteInternalLiquidMesh = null;
   pipetteGraduationMesh = null;
@@ -18864,6 +19954,9 @@ function disposeLabStage() {
   isThermometerHeld = false;
   isPhMeterToolActive = false;
   isPhMeterHeld = false;
+  isSpatulaToolActive = false; // v2.17.0
+  isSpatulaHeld = false;
+  spatulaTargetApparatus = null;
   phMeterMountedContainerId = null;
   phMeterTargetApparatus = null;
   isPlacementActive = false;
