@@ -8714,7 +8714,7 @@ function create3DFreezerGroup(preset, id) {
   });
   return group;
 }
-function syncFreezer3DVisuals(item, labTimeSec = simTimeSec) {
+function syncFreezer3DVisuals(item, labTimeSec = simTimeSec, dtReal = 1 / 60) {
   const refs = item?.group?.userData?.freezerRefs;
   if (!refs || !item.freezerState) return;
   const st = item.freezerState;
@@ -8751,7 +8751,12 @@ function syncFreezer3DVisuals(item, labTimeSec = simTimeSec) {
         lidTarget = -Math.max(0.04, Math.min(1.55, restAngle));
       }
     }
-    refs.lid.rotation.x += (lidTarget - refs.lid.rotation.x) * 0.12;
+    // v2.16.3 — real-time easing (tau 0.35 s): lid fully lowers in
+    // ~1.5 s of wall-clock at ANY frame rate and any Time Machine
+    // speed (incl. paused) — it is a physical lid, not chemistry.
+    const lidK = 1 - Math.exp(-Math.max(0.001, dtReal) / 0.35);
+    refs.lid.rotation.x += (lidTarget - refs.lid.rotation.x) * lidK;
+    if (Math.abs(lidTarget - refs.lid.rotation.x) < 0.002) refs.lid.rotation.x = lidTarget;
   }
   refs.ledMat.emissive.setHex(st.alarmActive ? 0xef4444 : (st.on ? 0x38bdf8 : 0x0d1117));
   refs.ledMat.color.setHex(st.alarmActive ? 0xfca5a5 : (st.on ? 0x7dd3fc : 0x3a434e));
@@ -18161,7 +18166,13 @@ function renderLoop() {
     lastRenderTimeMs = nowMs;
     return;
   }
-  const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastRenderTimeMs) / 1000));
+  // v2.16.3 — rawDt is the uncapped real frame time. Physical UI
+  // motion (freezer lid) must ease on REAL time: the old per-frame
+  // 0.12 easing meant at low FPS (Abuzer's live Chrome, rotate/zoom
+  // already hanging) the lid took tens of seconds to lower and read
+  // as never moving. dt stays capped for chemistry stability.
+  const rawDt = Math.min(0.5, Math.max(0.001, (nowMs - lastRenderTimeMs) / 1000));
+  const dt = Math.min(0.1, rawDt);
   lastRenderTimeMs = nowMs;
   const timeSec = nowMs / 1000;
   // Time Machine (v2.6): lab time runs at timeScale × real time. simDt is
@@ -18234,7 +18245,7 @@ function renderLoop() {
       st.alarmActive = false;
       if (!st.on) st.alarmArmed = false;
     }
-    syncFreezer3DVisuals(fz, simTimeSec);
+    syncFreezer3DVisuals(fz, simTimeSec, rawDt);
     syncFreezerHum(fz);
   }
 
