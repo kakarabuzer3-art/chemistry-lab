@@ -4787,3 +4787,8 @@ body.is-resizing-panel * {
 .measuring-card.is-active .card-type-icon.freezer-accent { color: #7dd3fc; }
 .measuring-card[data-type="freezer"].is-active { border-color: rgba(56, 189, 248, 0.65); }
 #freezer-details .burner-preset-btn.is-active { border-color: rgba(56, 189, 248, 0.8); color: #7dd3fc; }
+
+/* v2.16.1 — freezer dimmer/settings rows stay compact, alarm input fits */
+#freezer-details .burner-preset-row { align-items: stretch; }
+#freezer-alarm-input { flex: 0 1 72px; min-width: 0; padding: 4px 6px; font-size: 11px; }
+#freezer-alarm-btn.is-active { border-color: rgba(248, 113, 113, 0.75); color: #fca5a5; }
