@@ -213,8 +213,44 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
   flask:      { minC: -196, warnC: 440, burstC: 485, shockDeltaC: 160 },
   roundflask: { minC: -196, warnC: 455, burstC: 500, shockDeltaC: 160 },
   testtube:   { minC: -196, warnC: 410, burstC: 455, shockDeltaC: 160 },
-  gaschamber: { minC: -273, warnC: 980, burstC: 1150, shockDeltaC: 280 },
+  gaschamber: { minC: -269, warnC: 980, burstC: 1150, shockDeltaC: 280 },
 });
+
+// v2.16.1 — every equipment's REAL cold/hot break limits (Abuzer: har
+// equipment ki freezing/break point exact set karo, boiling point ke
+// neeche display mein dikhao). Researched vs real lab data:
+//  · Borosilicate 3.3 (DURAN datasheet): usable in liquid N2 ≈ −196 °C,
+//    general use recommended to −70 °C, max short-term +500 °C, cool/heat
+//    slowly (ΔT ≤ 100 K steps). Vessel burst values above stay per shape.
+//  · pH glass electrode (Signet manual): storage 0…50 °C — "electrode
+//    glass will shatter if stored below 0 °C", DO NOT FREEZE. Enforced:
+//    warning below 0 °C dipped, bulb damage below −5 °C.
+//  · Polypropylene (dropper/syringe bulb+barrel, caps): −20…+135 °C,
+//    brittle below −20 °C. PTFE stir bar: −200…+260 °C.
+//  · Analytical balance electronics: operate ≈ +10…+30 °C (drift outside).
+//  · Stirrer/burner/freezer bodies: steel+electronics, store/operate
+//    ≈ −20…+50 °C (freezer chamber itself is the cryo exception).
+//  · Alcohol thermometer ≈ −70…+50 °C (mercury freezes at −38.8 °C).
+const EQUIPMENT_TEMP_LIMITS = Object.freeze({
+  beaker:     { material: "Borosilicate 3.3 glass", coldC: -196, hotC: 505 },
+  flask:      { material: "Borosilicate 3.3 glass", coldC: -196, hotC: 485 },
+  roundflask: { material: "Borosilicate 3.3 glass", coldC: -196, hotC: 500 },
+  testtube:   { material: "Borosilicate 3.3 glass", coldC: -196, hotC: 455 },
+  gaschamber: { material: "Quartz + cryo steel", coldC: -269, hotC: 1150 },
+  burner:     { material: "Steel + ceramic", coldC: -20, hotC: 1200 },
+  stirrer:    { material: "Steel plate · PTFE bar −200…+260 °C", coldC: 5, hotC: 50 },
+  scale:      { material: "Balance electronics", coldC: 10, hotC: 30 },
+  freezer:    { material: "Cryo chest (chamber −273.15…+10 °C)", coldC: -273.15, hotC: 50 },
+  phprobe:    { material: "pH glass electrode — DO NOT FREEZE", coldC: 0, hotC: 80 },
+  thermometer:{ material: "Alcohol thermometer", coldC: -70, hotC: 50 },
+  dropper:    { material: "Glass + polypropylene bulb", coldC: -20, hotC: 135 },
+  syringe:    { material: "Polypropylene barrel", coldC: -20, hotC: 80 },
+});
+function equipmentLimitsText(type) {
+  const lim = EQUIPMENT_TEMP_LIMITS[type];
+  if (!lim) return "";
+  return `Breaks below ${lim.coldC} °C · breaks above ${lim.hotC} °C`;
+}
 
 /** Glass shard meshes on the bench — live 10 s after a shatter, then fade out (v2.11). */
 const activeShards = [];
@@ -759,6 +795,7 @@ let phScreenLastText = "";
 let phMeterTargetApparatus = null;
 let currentMeasuredPh = null;
 let phStableLastPh = null; let phStableSinceMs = 0; // v2.15.11
+let phProbeDamaged = false; // v2.16.1 — pH glass bulb cracked below −5 °C (real: DO NOT FREEZE, storage 0…50 °C)
 
 const MODULE_SPECS = {
   mod_a: {
@@ -5105,7 +5142,7 @@ function syncBurnerControlRoomUI() {
       // v2.11 — the burst limit is written on the readout itself, so the
       // user sees "Breaks at 505 °C" BEFORE the glass gets there.
       const tLimMounted = GLASS_THERMAL_LIMITS[mounted.type];
-      const breaksTxt = tLimMounted ? ` · Breaks at ${tLimMounted.burstC} °C` : ""; // v2.11.1 — space before °C (was "505°C")
+      const breaksTxt = tLimMounted ? ` · Breaks below ${tLimMounted.minC} °C · breaks above ${tLimMounted.burstC} °C` : ""; // v2.16.1 — cold + hot limits together
       nextHtml = `Heating <strong>${getApparatusDisplayName(mounted)} (${mounted.id})</strong> with <strong>${spec.symbol}</strong> · Set <strong>${formatBurnerTemp(setFlameC, burnerTempUnit, 0)}</strong> · Vessel <strong>${formatBurnerTemp(tempC, burnerTempUnit, 1)}</strong>${vol > 0 ? ` (${formatVolume(vol)})` : " (Empty)"}${phaseTxt}${lowWaterTxt}${breaksTxt}`;
     } else if (isInert) {
       nextHtml = `Burner <strong>${burner.id}</strong> (${spec.symbol} · <strong>Non-Flammable Inert Gas</strong>). Switch to CH₄, H₂, C₃H₈, etc. to burn.`;
@@ -5842,14 +5879,20 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
   ctx.fillText(zone.label, w / 2 + 8, 130);
 
   // v2.11 — burst limit, always visible on the badge (third line, under the
-  // zone pill): "⚠ Breaks at 505 °C". Uses the vessel's real burstC.
-  // v2.13.2 — 28 px (was 21): the limit line must read, not just exist.
+  // zone pill). v2.16.1 (Abuzer) — cold break point too, directly with the
+  // hot one: "⚠ Breaks below −196 °C · above 505 °C", auto-fit to width.
   const tLimBadge = GLASS_THERMAL_LIMITS[item.type];
   if (tLimBadge) {
     ctx.textAlign = "center";
-    ctx.font = "700 28px Inter, -apple-system, sans-serif";
+    const limText = `⚠ Breaks below ${tLimBadge.minC} °C · above ${tLimBadge.burstC} °C`;
+    let limFont = 28;
+    ctx.font = `700 ${limFont}px Inter, -apple-system, sans-serif`;
+    while (ctx.measureText(limText).width > w - 36 && limFont > 17) {
+      limFont -= 1;
+      ctx.font = `700 ${limFont}px Inter, -apple-system, sans-serif`;
+    }
     ctx.fillStyle = "#fbbf24";
-    ctx.fillText(`⚠ Breaks at ${tLimBadge.burstC} °C`, w / 2, 196);
+    ctx.fillText(limText, w / 2, 196);
   }
 }
 
@@ -8506,30 +8549,40 @@ function drawFreezerDisplay(item) {
   ctx.fillStyle = "#0b1622";
   ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = "#c8a464";
-  ctx.lineWidth = 4;
-  ctx.strokeRect(6, 6, W - 12, H - 12);
+  ctx.lineWidth = 5;
+  ctx.strokeRect(7, 7, W - 14, H - 14);
+  // v2.16.1 — bigger, bolder type (Abuzer: freezer display blurry/small).
   ctx.fillStyle = "#7dd3fc";
-  ctx.font = "700 34px system-ui, sans-serif";
+  ctx.font = "800 40px system-ui, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("LAB FREEZER", 28, 52);
+  ctx.fillText("LAB FREEZER", 28, 58);
   ctx.textAlign = "right";
-  ctx.fillStyle = st.on ? "#4ade80" : "#94a3b8";
-  ctx.fillText(st.on ? "● COOLING" : "○ OFF", W - 28, 52);
+  const defrosting = simTimeSec < (st.defrostUntilSec || 0);
+  ctx.fillStyle = st.alarmActive ? "#f87171" : (st.on ? "#4ade80" : "#94a3b8");
+  ctx.fillText(st.alarmActive ? "⚠ ALARM" : (defrosting ? "DEFROST" : (st.on ? "● COOLING" : "○ OFF")), W - 28, 58);
   ctx.textAlign = "left";
   ctx.fillStyle = "#e2e8f0";
-  ctx.font = "400 30px system-ui, sans-serif";
-  ctx.fillText("Actual", 28, 118);
-  ctx.font = "800 92px system-ui, sans-serif";
+  ctx.font = "600 32px system-ui, sans-serif";
+  const vesselIn = getVesselMountedOnFreezer(item.id);
+  const showSample = st.displaySample && vesselIn;
+  ctx.fillText(showSample ? "Sample" : "Chamber air", 28, 122);
+  ctx.font = "800 104px system-ui, sans-serif";
   ctx.fillStyle = "#bae6fd";
-  ctx.fillText(formatBurnerTemp(st.actualC, burnerTempUnit, 1), 28, 212);
+  const shownC = showSample
+    ? (vesselIn.liquid?.temperatureC ?? vesselIn.gasState?.temperatureC ?? st.actualC)
+    : st.actualC;
+  ctx.fillText(formatBurnerTemp(shownC, burnerTempUnit, 1), 28, 226);
   ctx.fillStyle = "#e2e8f0";
-  ctx.font = "400 30px system-ui, sans-serif";
-  ctx.fillText(`Set ${formatBurnerTemp(st.setpointC, burnerTempUnit, 1)} · ${freezerZoneLabel(st.setpointC)}`, 28, 272);
-  ctx.font = "400 27px system-ui, sans-serif";
+  ctx.font = "600 33px system-ui, sans-serif";
+  ctx.fillText(`Set ${formatBurnerTemp(st.setpointC, burnerTempUnit, 1)} · ${freezerZoneLabel(st.setpointC)}`, 28, 284);
+  ctx.font = "600 30px system-ui, sans-serif";
+  ctx.fillStyle = "#cbd5e1";
+  ctx.fillText(`${st.setpointC.toFixed(2)} °C = ${(st.setpointC * 9 / 5 + 32).toFixed(2)} °F = ${(st.setpointC + 273.15).toFixed(2)} K`, 28, 332);
   ctx.fillStyle = "#94a3b8";
-  ctx.fillText(`${st.setpointC.toFixed(2)} °C = ${(st.setpointC * 9 / 5 + 32).toFixed(2)} °F = ${(st.setpointC + 273.15).toFixed(2)} K`, 28, 322);
-  ctx.fillText("Absolute zero −273.15 °C is the limit", 28, 362);
+  ctx.font = "600 28px system-ui, sans-serif";
+  ctx.fillText(`Power ${Math.round(st.powerPct ?? 100)}%${st.eco ? " · ECO" : ""} · Lid ${st.lidOpen ? "OPEN" : "CLOSED"}${st.locked ? " · 🔒" : ""}`, 28, 374);
   refs.dispTex.needsUpdate = true;
+  refs.dispRedraws = (refs.dispRedraws || 0) + 1;
 }
 function create3DFreezerGroup(preset, id) {
   const group = new THREE.Group();
@@ -8557,8 +8610,35 @@ function create3DFreezerGroup(preset, id) {
   add(new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, D), graphite), W / 2 - wallT / 2, plateTopY + wallH / 2, 0);
   // Cold plate (seat) + frost ring + gold rim trim
   const plate = add(new THREE.Mesh(new THREE.CylinderGeometry(R * 0.78, R * 0.78, 0.05, 56), coldMat), 0, plateTopY - 0.025, 0);
-  const frostMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0, depthWrite: false });
-  const frost = new THREE.Mesh(new THREE.RingGeometry(R * 0.30, R * 0.80, 56), frostMat);
+  // v2.16.1 — frost/vapour use soft radial-gradient alpha textures. Flat
+  // hard-edged translucent discs read as milky BLUR over the whole
+  // freezer (Abuzer); a gradient puff + speckled frost stays crisp.
+  const puffCanvas = document.createElement("canvas");
+  puffCanvas.width = 256; puffCanvas.height = 256;
+  const puffCtx = puffCanvas.getContext("2d");
+  const puffGrad = puffCtx.createRadialGradient(128, 128, 8, 128, 128, 126);
+  puffGrad.addColorStop(0, "rgba(224,242,254,0.85)");
+  puffGrad.addColorStop(0.55, "rgba(186,230,253,0.38)");
+  puffGrad.addColorStop(1, "rgba(186,230,253,0)");
+  puffCtx.fillStyle = puffGrad;
+  puffCtx.fillRect(0, 0, 256, 256);
+  const puffTex = hdDisplayTexture(new THREE.CanvasTexture(puffCanvas));
+  const frostCanvas = document.createElement("canvas");
+  frostCanvas.width = 512; frostCanvas.height = 512;
+  const frostCtx = frostCanvas.getContext("2d");
+  frostCtx.clearRect(0, 0, 512, 512);
+  for (let i = 0; i < 2600; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const rr = Math.sqrt(Math.random()) * 248;
+    const x = 256 + Math.cos(a) * rr, y = 256 + Math.sin(a) * rr;
+    frostCtx.fillStyle = `rgba(240,249,255,${0.25 + Math.random() * 0.65})`;
+    frostCtx.beginPath();
+    frostCtx.arc(x, y, 0.8 + Math.random() * 2.4, 0, Math.PI * 2);
+    frostCtx.fill();
+  }
+  const frostTex = hdDisplayTexture(new THREE.CanvasTexture(frostCanvas));
+  const frostMat = new THREE.MeshBasicMaterial({ map: frostTex, transparent: true, opacity: 0, depthWrite: false });
+  const frost = new THREE.Mesh(new THREE.CircleGeometry(R * 0.80, 56), frostMat);
   frost.rotation.x = -Math.PI / 2;
   frost.position.y = plateTopY + 0.004;
   frost.renderOrder = 2;
@@ -8580,8 +8660,8 @@ function create3DFreezerGroup(preset, id) {
   lid.add(lidInner);
   lid.rotation.x = -1.92; // open, leaning back
   group.add(lid);
-  // Cold vapour: soft discs drifting up from the well when cold
-  const vapourMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  // Cold vapour: soft gradient puffs drifting up from the well when cold
+  const vapourMat = new THREE.MeshBasicMaterial({ map: puffTex, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   const vapour = [];
   for (let i = 0; i < 7; i++) {
     const disc = new THREE.Mesh(new THREE.CircleGeometry(0.30 + (i % 3) * 0.12, 24), vapourMat);
@@ -8625,7 +8705,7 @@ function create3DFreezerGroup(preset, id) {
   ring.renderOrder = 1;
   ring.userData.isHighlightRing = true;
   group.add(ring);
-  group.userData.freezerRefs = { plateTopY, dispCanvas, dispCtx, dispTex, ledMat, powerMat, frostMat, vapourMat, vapour, coldMat, lastDispSig: "" };
+  group.userData.freezerRefs = { plateTopY, dispCanvas, dispCtx, dispTex, ledMat, powerMat, frostMat, frost, vapourMat, vapour, coldMat, lid, lastDispSig: "", lastDispRedrawMs: 0, dispRedraws: 0, lastHumSig: "" };
   group.traverse(child => {
     if (child.isMesh) {
       child.userData.beakerId = id;
@@ -8639,21 +8719,44 @@ function syncFreezer3DVisuals(item, labTimeSec = simTimeSec) {
   if (!refs || !item.freezerState) return;
   const st = item.freezerState;
   const coldFrac = Math.max(0, Math.min(1, (10 - st.actualC) / 90));
-  refs.frostMat.opacity = st.on ? coldFrac * 0.75 : coldFrac * 0.35;
-  refs.vapourMat.opacity = st.on ? coldFrac * 0.30 : 0;
+  // v2.16.1 — lighter frost/vapour (was milky blur), skipped entirely
+  // when invisible so orbit/zoom never pays for hidden transparency.
+  const frostOpacity = (st.on ? coldFrac * 0.55 : coldFrac * 0.25) * (0.35 + 0.65 * (st.frostLevel ?? 0));
+  refs.frostMat.opacity = frostOpacity;
+  if (refs.frost) refs.frost.visible = frostOpacity > 0.01;
+  const vapourOpacity = st.on && st.lidOpen ? coldFrac * 0.16 : 0;
+  refs.vapourMat.opacity = vapourOpacity;
   for (const disc of refs.vapour) {
+    disc.visible = vapourOpacity > 0.005;
+    if (!disc.visible) continue;
     const bob = Math.sin(labTimeSec * 0.9 + disc.userData.phase) * 0.05;
     disc.position.y = st.plateTopY + 0.16 + ((disc.userData.phase * 0.13 + labTimeSec * 0.05) % 0.45) + bob;
     disc.rotation.z = labTimeSec * 0.15 + disc.userData.phase;
   }
-  refs.ledMat.emissive.setHex(st.on ? 0x38bdf8 : 0x0d1117);
-  refs.ledMat.color.setHex(st.on ? 0x7dd3fc : 0x3a434e);
+  // Lid eases open/closed (real freezer: closed lid cools far faster).
+  if (refs.lid) {
+    const lidTarget = st.lidOpen ? -1.92 : -0.04;
+    refs.lid.rotation.x += (lidTarget - refs.lid.rotation.x) * 0.12;
+  }
+  refs.ledMat.emissive.setHex(st.alarmActive ? 0xef4444 : (st.on ? 0x38bdf8 : 0x0d1117));
+  refs.ledMat.color.setHex(st.alarmActive ? 0xfca5a5 : (st.on ? 0x7dd3fc : 0x3a434e));
   refs.powerMat.emissiveIntensity = st.on ? 0.65 : 0.18;
   refs.coldMat.emissiveIntensity = st.on ? 0.25 + coldFrac * 0.55 : 0.12;
-  const sig = `${st.on}|${st.setpointC.toFixed(2)}|${st.actualC.toFixed(1)}|${burnerTempUnit}`;
+  // v2.16.1 HANG FIX: the display used to redraw its 1280×800 canvas +
+  // re-upload the texture (with mipmap regen) EVERY frame while cooling
+  // (actualC changed 0.1 °C constantly) — orbit/zoom hung. Same throttle
+  // pattern as the burner OLED: ≤1 redraw / 240 ms + global upload gate.
+  const vesselIn = st.displaySample ? getVesselMountedOnFreezer(item.id) : null;
+  const shownC = vesselIn ? (vesselIn.liquid?.temperatureC ?? vesselIn.gasState?.temperatureC ?? st.actualC) : st.actualC;
+  const sig = `${st.on}|${st.setpointC.toFixed(2)}|${shownC.toFixed(1)}|${burnerTempUnit}|${Math.round(st.powerPct ?? 100)}|${st.lidOpen}|${st.eco}|${st.locked}|${st.alarmActive}|${simTimeSec < (st.defrostUntilSec || 0)}|${st.displaySample}`;
   if (sig !== refs.lastDispSig) {
-    refs.lastDispSig = sig;
-    drawFreezerDisplay(item);
+    const nowMs = performance.now();
+    if (refs.lastDispRedrawMs === 0 || (nowMs - refs.lastDispRedrawMs >= 240 && nowMs - lastLiveTexUploadMs >= 60)) {
+      refs.lastDispSig = sig;
+      refs.lastDispRedrawMs = nowMs;
+      lastLiveTexUploadMs = nowMs;
+      drawFreezerDisplay(item);
+    }
   }
 }
 // Compressor hum — stirrer-hum shape: low triangle + harmonics, gain
@@ -8705,9 +8808,14 @@ function syncFreezerHum(fz) {
   const st = fz.freezerState;
   const running = st.on && isLabSoundOn() && timeScale > 0;
   const load = Math.max(0, Math.min(1, Math.abs(st.actualC - st.setpointC) / 60));
-  const target = running ? 0.05 + load * 0.10 : 0;
-  node.master.gain.setTargetAtTime(target, labAudioCtx.currentTime, 0.25);
+  const target = running ? (0.03 + load * 0.10) * ((st.powerPct ?? 100) / 100) : 0;
   const freq = 66 + load * 26;
+  // v2.16.1 — audio params only when they actually change (was 3
+  // setTargetAtTime calls every frame, forever).
+  const sig = `${running}|${target.toFixed(3)}|${Math.round(freq)}`;
+  if (sig === node.lastHumSig) return;
+  node.lastHumSig = sig;
+  node.master.gain.setTargetAtTime(target, labAudioCtx.currentTime, 0.25);
   node.osc.frequency.setTargetAtTime(freq, labAudioCtx.currentTime, 0.3);
   node.harm.frequency.setTargetAtTime(freq * 2, labAudioCtx.currentTime, 0.3);
 }
@@ -8726,6 +8834,7 @@ function stopAllFreezerHums() {
 }
 function setFreezerSetpoint(fz, setpointC, { announce = false } = {}) {
   if (!fz?.freezerState) return null;
+  if (fz.freezerState.locked) { showToast("🔒 Freezer controls are locked — tap Lock to unlock"); return fz.freezerState.setpointC; }
   const raw = Number(setpointC);
   if (!Number.isFinite(raw)) return null;
   const clamped = Math.max(FREEZER_MIN_C, Math.min(FREEZER_MAX_C, raw));
@@ -8775,17 +8884,42 @@ function syncFreezerControlRoomUI() {
   document.querySelectorAll("[data-freezer-preset]").forEach(btn => {
     btn.classList.toggle("is-active", Math.abs(Number(btn.dataset.freezerPreset) - st.setpointC) < 0.01);
   });
+  // v2.16.1 — dimmer + real settings sync
+  const dimmer = $("#freezer-power-slider");
+  if (dimmer && document.activeElement !== dimmer) dimmer.value = String(Math.round(st.powerPct ?? 100));
+  const dimmerVal = $("#freezer-power-val");
+  if (dimmerVal) dimmerVal.textContent = `${Math.round(st.powerPct ?? 100)}%${st.eco ? " · ECO" : ""}`;
+  const setToggle = (sel, active, label) => {
+    const el = $(sel);
+    if (!el) return;
+    el.classList.toggle("is-active", !!active);
+    el.setAttribute("aria-pressed", String(!!active));
+    if (label) el.textContent = label;
+  };
+  setToggle("#freezer-lid-btn", !st.lidOpen, st.lidOpen ? "Lid: OPEN" : "Lid: CLOSED");
+  setToggle("#freezer-eco-btn", st.eco, st.eco ? "Eco: ON" : "Eco: OFF");
+  setToggle("#freezer-lock-btn", st.locked, st.locked ? "🔒 Locked" : "Lock");
+  setToggle("#freezer-display-btn", st.displaySample, st.displaySample ? "Display: SAMPLE" : "Display: AIR");
+  setToggle("#freezer-alarm-btn", st.alarmEnabled, st.alarmActive ? "🚨 ALARM!" : (st.alarmEnabled ? "Alarm: ON" : "Alarm: OFF"));
+  const alarmInput = $("#freezer-alarm-input");
+  if (alarmInput && document.activeElement !== alarmInput) alarmInput.value = String(st.alarmC);
+  if (statusEl && st.alarmActive) statusEl.textContent = `🚨 ALARM · ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)}`;
   if (readout) {
     const vesselLine = vessel
-      ? `${getApparatusDisplayName(vessel)} inside · ${formatBurnerTemp(vessel.liquid?.temperatureC ?? vessel.gasState?.temperatureC ?? 21.5, burnerTempUnit, 1)}${isLiquidFrozen(vessel) ? " · FROZEN ❄" : ""}`
+      ? `${getApparatusDisplayName(vessel)} inside · ${formatBurnerTemp(vessel.liquid?.temperatureC ?? vessel.gasState?.temperatureC ?? 21.5, burnerTempUnit, 1)}${isLiquidFrozen(vessel) ? " · FROZEN ❄" : ""} · ${equipmentLimitsText(vessel.type)}`
       : "No vessel inside — drag a vessel into the freezer";
-    readout.textContent = `Set ${st.setpointC.toFixed(2)} °C = ${(st.setpointC * 9 / 5 + 32).toFixed(2)} °F = ${(st.setpointC + 273.15).toFixed(2)} K · Actual ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)} · ${vesselLine}`;
+    const frostTxt = (st.frostLevel ?? 0) > 0.25 ? ` · Frost ${Math.round(st.frostLevel * 100)}% (defrost to clear)` : "";
+    readout.textContent = `Set ${st.setpointC.toFixed(2)} °C = ${(st.setpointC * 9 / 5 + 32).toFixed(2)} °F = ${(st.setpointC + 273.15).toFixed(2)} K · Actual ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)} · Power ${Math.round(st.powerPct ?? 100)}% · Lid ${st.lidOpen ? "OPEN" : "CLOSED"}${frostTxt} · ${vesselLine}`;
   }
   if (fpEl) {
     const contents = vessel?.liquid && vessel.liquid.volumeMl > 0.005
       ? `Contents freezing point: ${liquidFreezingPointC(vessel).label}. `
       : "";
-    fpEl.textContent = `${contents}Element freezing points: He −272.2 °C (needs pressure) · H₂ −259.2 · Ne −248.6 · O₂ −218.8 · N₂ −210.0 · Hg −38.8 · Water 0.0 °C. Glass limit ≈ −196 °C.`;
+    fpEl.textContent = `${contents}Element freezing points: He −272.2 °C (needs pressure) · H₂ −259.2 · Ne −248.6 · O₂ −218.8 · N₂ −210.0 · Hg −38.8 · Water 0.0 °C.`;
+  }
+  const limEl = $("#freezer-equipment-limits");
+  if (limEl) {
+    limEl.textContent = "Equipment break limits (real world): glass beaker/flask breaks below −196 °C (liquid N₂) · above 455–505 °C · pH probe below 0 °C (bulb cracks — never freeze it) · dropper/syringe plastic below −20 °C (brittle) · PTFE stir bar −200…+260 °C · balance works +10…+30 °C. Cool and warm glass slowly (steps under 100 °C).";
   }
   syncLabSoundUI();
 }
@@ -8798,7 +8932,8 @@ function syncFreezerControlRoomUI() {
 function syncIceVisual(item) {
   if (!item?.group || !item.liquid) return;
   const frac = item.liquid.frozenFraction ?? 0;
-  let ice = item.group.children.find(c => c.name === "IceSurface");
+  // v2.16.1 — cached refs (was children.find every frame while freezing).
+  let ice = item.group.userData.iceSurface || null;
   if (frac <= 0.01 || item.liquid.volumeMl <= 0.005) {
     if (ice) ice.visible = false;
     return;
@@ -8822,13 +8957,15 @@ function syncIceVisual(item) {
     frost.position.y = 0.004;
     frost.name = "IceFrost";
     ice.add(frost);
+    ice.userData.disc = disc;
     item.group.add(ice);
+    item.group.userData.iceSurface = ice;
   }
   ice.visible = true;
   // Slight expansion on freezing (water ~9%): surface rises a touch.
   ice.position.y = info.surfaceY + 0.006 + frac * info.surfaceR * 0.03;
   ice.scale.set(info.surfaceR * 0.99, 1, info.surfaceR * 0.99);
-  const disc = ice.children.find(c => c.name === "IceDisc");
+  const disc = ice.userData.disc;
   if (disc) disc.material.opacity = 0.35 + frac * 0.60;
 }
 function advanceVesselPhase(item, targetC, simDt) {
@@ -10335,7 +10472,21 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           on: false,
           setpointC: FREEZER_DEFAULT_C,
           actualC: BURNER_THERMAL_MODEL.ambientC,
-          plateTopY: group.userData?.freezerRefs?.plateTopY ?? 0.58
+          plateTopY: group.userData?.freezerRefs?.plateTopY ?? 0.58,
+          // v2.16.1 — real lab-freezer settings (Abuzer): cooling-power
+          // dimmer, lid, defrost, high-temp alarm, air/sample display,
+          // eco mode, control lock. All affect the simulation honestly.
+          powerPct: 100,        // compressor dimmer 10–100 %
+          lidOpen: true,        // open lid = slower cooling + frost builds
+          frostLevel: 0,        // 0–1, insulates the plate until defrost
+          defrostUntilSec: 0,   // sim-time when defrost cycle ends
+          alarmEnabled: true,
+          alarmC: -10,          // high-temperature alarm setpoint
+          alarmArmed: false,    // arms once actual first reaches ≤ alarmC
+          alarmActive: false,
+          displaySample: false, // false = chamber air, true = sample (vessel)
+          eco: false,           // eco caps compressor at 50 % power
+          locked: false         // control lock (real ULT freezers have it)
         }
       : null,
     liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "stirrer" || preset.type === "freezer" || preset.type === "gaschamber")
@@ -12225,7 +12376,17 @@ function initPhExplorer() {
       setpointK: fz.freezerState.setpointC + 273.15,
       vesselId: getVesselMountedOnFreezer(fz.id)?.id ?? null,
       screen: proj(fz),
+      // v2.16.1 settings + perf evidence
+      powerPct: fz.freezerState.powerPct, lidOpen: fz.freezerState.lidOpen,
+      frostLevel: fz.freezerState.frostLevel, eco: fz.freezerState.eco,
+      locked: fz.freezerState.locked, displaySample: fz.freezerState.displaySample,
+      alarmEnabled: fz.freezerState.alarmEnabled, alarmC: fz.freezerState.alarmC,
+      alarmArmed: fz.freezerState.alarmArmed, alarmActive: fz.freezerState.alarmActive,
+      defrosting: simTimeSec < (fz.freezerState.defrostUntilSec || 0),
+      dispRedraws: fz.group?.userData?.freezerRefs?.dispRedraws ?? null,
     })),
+    phProbeDamaged,
+    equipmentLimits: EQUIPMENT_TEMP_LIMITS,
     vessels: [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid).map(i => ({
       id: i.id, type: i.type, tempC: i.liquid.temperatureC, volumeMl: i.liquid.volumeMl,
       frozenFraction: i.liquid.frozenFraction ?? 0,
@@ -12490,7 +12651,17 @@ function updatePhHud() {
   const markerEl = $("#ph-scale-marker");
   let ph = null;
   const targetFrozen = isLiquidFrozen(target);
-  if (target?.liquid && target.liquid.volumeMl > 0 && !targetFrozen) {
+  // v2.16.1 — real pH electrode limit: storage/use 0…50 °C, glass bulb
+  // shatters when frozen (Signet manual: DO NOT FREEZE). Below 0 °C
+  // dipped = warning; below −5 °C the bulb cracks and the probe is
+  // damaged until replaced (deselect + reselect the pH Meter card).
+  const targetTempC = target?.liquid ? (target.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC) : null;
+  if (!phProbeDamaged && targetTempC != null && targetTempC < -5) {
+    phProbeDamaged = true;
+    showToast("💥 pH probe bulb CRACKED — a pH electrode must never freeze (limit 0 °C). Deselect and reselect the pH Meter to fit a new probe.", 5600);
+  }
+  const phProbeAtRisk = !phProbeDamaged && targetTempC != null && targetTempC < 0;
+  if (target?.liquid && target.liquid.volumeMl > 0 && !targetFrozen && !phProbeDamaged) {
     syncLiquidChemistry(target);
     ph = target.liquid.pH;
   }
@@ -12501,7 +12672,7 @@ function updatePhHud() {
     valueEl.style.color = zone.colorHex;
   }
   if (zoneEl) {
-    zoneEl.textContent = targetFrozen ? "FROZEN · NO READING" : (ph == null ? "DIP PROBE IN LIQUID" : zone.label);
+    zoneEl.textContent = phProbeDamaged ? "PROBE DAMAGED · REPLACE" : (targetFrozen ? "FROZEN · NO READING" : (ph == null ? "DIP PROBE IN LIQUID" : zone.label));
     zoneEl.style.color = zone.colorHex;
   }
   if (targetEl) {
@@ -12517,7 +12688,8 @@ function updatePhHud() {
       const precip = (comp.cuso4 > 1e-9 && comp.naoh > 1e-9) || (comp.agno3 > 1e-9 && comp.nacl > 1e-9) || (comp.agno3 > 1e-9 && comp.naoh > 1e-9);
       const layered = !!target.liquid.layers && target.liquid.layers.volumeMl > 0.005;
       liquidEl.textContent = `${chemCompositionLabel(comp, target.liquid.volumeMl)} · ${formatVolume(target.liquid.volumeMl, false)}`
-        + (precip ? " · precipitate reaction not modelled — pH approx" : layered ? " · unmixed layers — pH is whole-vessel average" : "");
+        + (precip ? " · precipitate reaction not modelled — pH approx" : layered ? " · unmixed layers — pH is whole-vessel average" : "")
+        + (phProbeAtRisk ? " · ⚠ below 0 °C — pH bulb can crack, remove probe" : "");
     } else {
       liquidEl.textContent = "Click a vessel with liquid to dip the probe";
     }
@@ -12527,7 +12699,7 @@ function updatePhHud() {
   if (hplusEl) {
     // Exact derived point: [H+] = 10^-pH mol/L (honest, from the reading).
     if (ph == null) {
-      hplusEl.textContent = targetFrozen ? "Frozen solid — melt for a pH reading" : "No liquid — no reading";
+      hplusEl.textContent = phProbeDamaged ? "Bulb cracked below −5 °C — reselect pH Meter for a new probe" : (targetFrozen ? "Frozen solid — melt for a pH reading" : "No liquid — no reading");
     } else {
       const exp = Math.floor(-ph);
       const mantissa = Math.pow(10, -ph - exp);
@@ -12625,12 +12797,15 @@ function placePhProbeOnBench(point, { announce = true } = {}) {
 function findAutoPhTarget() {
   const byId = id => (id ? activeApparatusMap.get(id) : null);
   const usable = it => it && !it.deleted && it.liquid;
-  const withLiquid = it => usable(it) && it.liquid.volumeMl > 0;
+  // v2.16.1 — never auto-dip a fresh probe into a sub−5 °C vessel: the
+  // bulb would crack again instantly. Manual click-dip still can.
+  const withLiquid = it => usable(it) && it.liquid.volumeMl > 0 && (it.liquid.temperatureC ?? 21.5) >= -5;
   const preferred = [byId(selectedApparatusId), byId(lastSelectedApparatusId)];
+  const usableSafe = it => usable(it) && (it.liquid.temperatureC ?? 21.5) >= -5;
   return preferred.find(withLiquid)
     || getAllActiveApparatus().find(withLiquid)
-    || preferred.find(usable)
-    || getAllActiveApparatus().find(usable)
+    || preferred.find(usableSafe)
+    || getAllActiveApparatus().find(usableSafe)
     || null;
 }
 
@@ -12644,6 +12819,11 @@ function togglePhMeterTool(forceState) {
   }
   isPhMeterToolActive = nextActive;
   if (isPhMeterToolActive) {
+    // v2.16.1 — reselecting after freeze damage fits a fresh probe.
+    if (phProbeDamaged) {
+      phProbeDamaged = false;
+      showToast("New pH probe fitted — keep it above 0 °C, never let it freeze");
+    }
     if (isPlacementActive) togglePlacementMode(false);
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
@@ -13197,10 +13377,10 @@ function adjustApparatusTemperature(item, deltaC) {
     showToast(`${target.preset.label} (${target.id}) temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual adjust
     const tLimAdj = GLASS_THERMAL_LIMITS[target.type];
-    console.info(`[lab-adjust-temp] target=${target.id} (${target.type}) next=${next} burst=${tLimAdj?.burstC ?? "n/a"} outcome=${tLimAdj && next >= tLimAdj.burstC ? "shatter-overheat" : tLimAdj && next < tLimAdj.minC - 5 ? "shatter-cryo" : "ok"}`);
+    console.info(`[lab-adjust-temp] target=${target.id} (${target.type}) next=${next} burst=${tLimAdj?.burstC ?? "n/a"} outcome=${tLimAdj && next >= tLimAdj.burstC ? "shatter-overheat" : tLimAdj && next < tLimAdj.minC - 0.5 ? "shatter-cryo" : "ok"}`);
     if (tLimAdj) {
       if (next >= tLimAdj.burstC) shatterVessel(target, "overheat", next);
-      else if (next < tLimAdj.minC - 5) shatterVessel(target, "cryo", next);
+      else if (next < tLimAdj.minC - 0.5) shatterVessel(target, "cryo", next);
     }
   } else {
     const next = Math.max(-273.15, Math.min(3650, currentMeasuredTempC + deltaC));
@@ -13240,10 +13420,10 @@ function setApparatusTemperature(item, targetTempC) {
     showToast(`${target.preset.label} (${target.id}) set to ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual set
     const tLimSet = GLASS_THERMAL_LIMITS[target.type];
-    console.info(`[lab-set-temp] target=${target.id} (${target.type}) next=${next} burst=${tLimSet?.burstC ?? "n/a"} outcome=${tLimSet && next >= tLimSet.burstC ? "shatter-overheat" : tLimSet && next < tLimSet.minC - 5 ? "shatter-cryo" : "ok"}`);
+    console.info(`[lab-set-temp] target=${target.id} (${target.type}) next=${next} burst=${tLimSet?.burstC ?? "n/a"} outcome=${tLimSet && next >= tLimSet.burstC ? "shatter-overheat" : tLimSet && next < tLimSet.minC - 0.5 ? "shatter-cryo" : "ok"}`);
     if (tLimSet) {
       if (next >= tLimSet.burstC) shatterVessel(target, "overheat", next);
-      else if (next < tLimSet.minC - 5) shatterVessel(target, "cryo", next);
+      else if (next < tLimSet.minC - 0.5) shatterVessel(target, "cryo", next);
     }
   } else {
     currentMeasuredTempC = next;
@@ -13473,7 +13653,7 @@ function updateDetailsCard(preset, show = true) {
   if (thermalWrap && thermalEl) {
     const tLimDC = GLASS_THERMAL_LIMITS[preset.type];
     if (tLimDC) {
-      thermalEl.textContent = `${tLimDC.minC}°C min · Warn ${tLimDC.warnC}°C · Burst ${tLimDC.burstC}°C`;
+      thermalEl.textContent = `Breaks below ${tLimDC.minC} °C · Warn ${tLimDC.warnC} °C · Breaks above ${tLimDC.burstC} °C (${EQUIPMENT_TEMP_LIMITS[preset.type]?.material || "glass"} — cool/heat slowly, steps under 100 °C)`;
       thermalWrap.hidden = false;
     } else {
       thermalWrap.hidden = true;
@@ -14982,6 +15162,7 @@ function onPointerDown(evt) {
 
   // v2.16.0 — freezer on-object power button.
   if (record.type === "freezer" && hitObject?.userData?.freezerControl === "power" && record.freezerState) {
+    if (record.freezerState.locked) { showToast("🔒 Freezer controls are locked — tap Lock in the panel to unlock"); return; }
     record.freezerState.on = !record.freezerState.on;
     if (record.freezerState.on) startFreezerHum(record); else stopFreezerHum(record);
     syncFreezer3DVisuals(record);
@@ -17000,6 +17181,7 @@ function bindEventListeners() {
   on($("#freezer-power-toggle"), "click", () => {
     const fz = ensureFreezer();
     if (!fz) return;
+    if (fz.freezerState.locked) { showToast("🔒 Freezer controls are locked — tap Lock to unlock"); return; }
     fz.freezerState.on = !fz.freezerState.on;
     if (fz.freezerState.on) startFreezerHum(fz); else stopFreezerHum(fz);
     syncFreezer3DVisuals(fz);
@@ -17024,6 +17206,72 @@ function bindEventListeners() {
     if (fz && Number.isFinite(v)) setFreezerSetpoint(fz, v, { announce: true });
   });
   on($("#freezer-sound-chip"), "click", toggleLabSound);
+  // v2.16.1 — dimmer + real lab-freezer settings.
+  const freezerLockedToast = () => showToast("🔒 Freezer controls are locked — tap Lock to unlock");
+  on($("#freezer-power-slider"), "input", evt => {
+    const fz = ensureFreezer();
+    if (!fz) return;
+    if (fz.freezerState.locked) { freezerLockedToast(); syncFreezerControlRoomUI(); return; }
+    fz.freezerState.powerPct = Math.max(10, Math.min(100, Number(evt.target.value) || 100));
+    syncFreezer3DVisuals(fz);
+    syncFreezerControlRoomUI();
+  });
+  on($("#freezer-lid-btn"), "click", () => {
+    const fz = ensureFreezer(); if (!fz) return;
+    fz.freezerState.lidOpen = !fz.freezerState.lidOpen;
+    syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
+    showToast(fz.freezerState.lidOpen
+      ? "Freezer lid OPEN — cold escapes, cooling slows and frost builds"
+      : "Freezer lid CLOSED — fastest cooling, like a real lab freezer");
+  });
+  on($("#freezer-defrost-btn"), "click", () => {
+    const fz = ensureFreezer(); if (!fz) return;
+    if (fz.freezerState.locked) { freezerLockedToast(); return; }
+    fz.freezerState.defrostUntilSec = simTimeSec + 20;
+    syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
+    showToast("❄→💧 Defrost cycle — cooling pauses, frost melts, chamber warms a little");
+  });
+  on($("#freezer-eco-btn"), "click", () => {
+    const fz = ensureFreezer(); if (!fz) return;
+    if (fz.freezerState.locked) { freezerLockedToast(); return; }
+    fz.freezerState.eco = !fz.freezerState.eco;
+    syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
+    showToast(fz.freezerState.eco ? "Eco ON — compressor capped at 50% power (saves energy, cools slower)" : "Eco OFF — full compressor power");
+  });
+  on($("#freezer-lock-btn"), "click", () => {
+    const fz = ensureFreezer(); if (!fz) return;
+    fz.freezerState.locked = !fz.freezerState.locked;
+    syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
+    showToast(fz.freezerState.locked ? "🔒 Freezer controls locked" : "🔓 Freezer controls unlocked");
+  });
+  on($("#freezer-display-btn"), "click", () => {
+    const fz = ensureFreezer(); if (!fz) return;
+    fz.freezerState.displaySample = !fz.freezerState.displaySample;
+    syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
+    showToast(fz.freezerState.displaySample
+      ? "Display shows SAMPLE temperature (the vessel inside)"
+      : "Display shows chamber AIR temperature");
+  });
+  on($("#freezer-alarm-btn"), "click", () => {
+    const fz = ensureFreezer(); if (!fz) return;
+    if (fz.freezerState.locked) { freezerLockedToast(); return; }
+    fz.freezerState.alarmEnabled = !fz.freezerState.alarmEnabled;
+    if (!fz.freezerState.alarmEnabled) { fz.freezerState.alarmActive = false; fz.freezerState.alarmArmed = false; }
+    syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
+    showToast(fz.freezerState.alarmEnabled
+      ? `High-temp alarm ON — warns if chamber warms above ${formatBurnerTemp(fz.freezerState.alarmC, burnerTempUnit, 1)}`
+      : "High-temp alarm OFF");
+  });
+  on($("#freezer-alarm-input"), "change", evt => {
+    const fz = ensureFreezer(); if (!fz) return;
+    const v = Number(evt.target.value);
+    if (Number.isFinite(v)) {
+      fz.freezerState.alarmC = Math.max(FREEZER_MIN_C, Math.min(30, v));
+      fz.freezerState.alarmArmed = fz.freezerState.actualC <= fz.freezerState.alarmC;
+      fz.freezerState.alarmActive = false;
+    }
+    syncFreezerControlRoomUI();
+  });
 
   // v2.15 Liquid select: choosing stock loads the dropper; Pick stays vessel-based.
   const liquidSelect = $("#dropper-liquid-select");
@@ -17924,14 +18172,51 @@ function renderLoop() {
   // v2.16.0 — freezers: chamber actual temperature approaches setpoint
   // when ON (fast far, slow near), drifts back to ambient when OFF.
   // Time Machine coupling: simDt, like burner/stirrer chemistry.
+  // v2.16.1 — real settings bite honestly: dimmer power sets pull-down
+  // speed AND reachable floor; open lid leaks cold + builds frost; frost
+  // insulates until defrost; defrost pauses cooling and warms the
+  // chamber a little; high-temp alarm arms at/below its setpoint and
+  // fires if the chamber warms back above it.
   for (const fz of getActiveFreezers()) {
     const st = fz.freezerState;
-    const target = st.on ? st.setpointC : BURNER_THERMAL_MODEL.ambientC;
-    if (Math.abs(st.actualC - target) > 0.02) {
-      const tau = st.on ? 12 : 45;
-      st.actualC += (target - st.actualC) * (1 - Math.exp(-simDt / tau));
-      if (Math.abs(st.actualC - target) < 0.08) st.actualC = target;
-      anyThermalChanged = true;
+    const defrosting = simTimeSec < (st.defrostUntilSec || 0);
+    if (st.on && !defrosting) {
+      const powerFrac = Math.max(0.1, Math.min(1, (st.powerPct ?? 100) / 100)) * (st.eco ? 0.5 : 1);
+      // Reachable floor: a weak compressor cannot pull to deep setpoints.
+      const floorC = st.setpointC + (1 - powerFrac) * 60
+        + (st.lidOpen ? Math.min(10, Math.max(0, (-st.setpointC - 40) * 0.08)) : 0);
+      const target = Math.min(BURNER_THERMAL_MODEL.ambientC, Math.max(st.setpointC, floorC));
+      const tau = (12 / powerFrac) * (st.lidOpen ? 1.8 : 1) * (1 + (st.frostLevel ?? 0) * 1.2);
+      if (Math.abs(st.actualC - target) > 0.02) {
+        st.actualC += (target - st.actualC) * (1 - Math.exp(-simDt / tau));
+        if (Math.abs(st.actualC - target) < 0.08) st.actualC = target;
+        anyThermalChanged = true;
+      }
+      // Frost grows on a cold plate with the lid open (moist room air).
+      if (st.lidOpen && st.actualC < 0) {
+        st.frostLevel = Math.min(1, (st.frostLevel ?? 0) + simDt / 240);
+      }
+    } else {
+      const target = defrosting ? 2 : BURNER_THERMAL_MODEL.ambientC;
+      if (Math.abs(st.actualC - target) > 0.02) {
+        st.actualC += (target - st.actualC) * (1 - Math.exp(-simDt / (defrosting ? 14 : 45)));
+        if (Math.abs(st.actualC - target) < 0.08) st.actualC = target;
+        anyThermalChanged = true;
+      }
+      if (defrosting) st.frostLevel = Math.max(0, (st.frostLevel ?? 0) - simDt / 10);
+    }
+    // High-temperature alarm (real ULT freezers): arms once cold enough,
+    // fires on warm-back above the alarm setpoint.
+    if (st.alarmEnabled && st.on) {
+      if (st.actualC <= st.alarmC) { st.alarmArmed = true; st.alarmActive = false; }
+      else if (st.alarmArmed && !st.alarmActive) {
+        st.alarmActive = true;
+        showToast(`🚨 Freezer ${fz.id} HIGH-TEMP ALARM — chamber ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)} is above alarm ${formatBurnerTemp(st.alarmC, burnerTempUnit, 1)}. Close the lid / raise cooling power.`, 5600);
+        anyThermalChanged = true;
+      }
+    } else {
+      st.alarmActive = false;
+      if (!st.on) st.alarmArmed = false;
     }
     syncFreezer3DVisuals(fz, simTimeSec);
     syncFreezerHum(fz);
@@ -18102,7 +18387,7 @@ function renderLoop() {
             shatterVessel(vessel, "overheat", nextT);
             continue;
           }
-          if (nextT < tLim.minC - 5) {
+          if (nextT < tLim.minC - 0.5) {
             shatterVessel(vessel, "cryo", nextT);
             continue;
           }
@@ -18264,7 +18549,7 @@ function renderLoop() {
         shatterVessel(vessel, "overheat", vesselTempAbs);
         continue;
       }
-      if (tLimAbs && vesselTempAbs < tLimAbs.minC - 5) {
+      if (tLimAbs && vesselTempAbs < tLimAbs.minC - 0.5) {
         shatterVessel(vessel, "cryo", vesselTempAbs);
         continue;
       }

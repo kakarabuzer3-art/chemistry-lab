@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.16.0 · 2026-12-15</span>
+              <span class="version-text">v2.16.1 · 2026-12-15</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -1175,9 +1175,30 @@ export const legacyMarkup = `<main class="app-shell">
                   <input type="number" id="freezer-temp-input" class="balance-formula-input" min="-273.15" max="10" step="0.01" value="-20.00" placeholder="Exact °C (min -273.15)" aria-label="Exact freezer setpoint in degrees Centigrade"/>
                   <button type="button" id="freezer-temp-set-btn" class="balance-key-btn is-apply">Set °C</button>
                 </div>
+                <!-- v2.16.1 — cooling-power dimmer (like the burner dimmer) -->
+                <div class="burner-slider-row">
+                  <div class="burner-slider-label">
+                    <span>Cooling power (dimmer)</span>
+                    <strong id="freezer-power-val">100%</strong>
+                  </div>
+                  <input type="range" id="freezer-power-slider" class="burner-range-input" min="10" max="100" step="5" value="100" aria-label="Freezer cooling power percent" />
+                </div>
+                <!-- v2.16.1 — real lab-freezer settings -->
+                <div class="burner-preset-row">
+                  <button class="burner-preset-btn" id="freezer-lid-btn" type="button" aria-pressed="false" title="Closed lid cools much faster and stops frost">Lid: OPEN</button>
+                  <button class="burner-preset-btn" id="freezer-defrost-btn" type="button" title="Melts frost build-up; cooling pauses briefly">Defrost</button>
+                  <button class="burner-preset-btn" id="freezer-eco-btn" type="button" aria-pressed="false" title="Caps compressor at 50% power">Eco: OFF</button>
+                  <button class="burner-preset-btn" id="freezer-lock-btn" type="button" aria-pressed="false" title="Lock the controls so nobody changes them">Lock</button>
+                </div>
+                <div class="burner-preset-row">
+                  <button class="burner-preset-btn" id="freezer-display-btn" type="button" aria-pressed="false" title="Show chamber air or sample (vessel) temperature">Display: AIR</button>
+                  <button class="burner-preset-btn" id="freezer-alarm-btn" type="button" aria-pressed="true" title="Warn if the chamber warms above the alarm temperature">Alarm: ON</button>
+                  <input type="number" id="freezer-alarm-input" class="balance-formula-input" min="-273.15" max="30" step="1" value="-10" aria-label="High temperature alarm in degrees Centigrade" title="Alarm above this °C"/>
+                </div>
               </div>
               <div class="burner-thermal-readout" id="freezer-target-readout">Add a Lab Freezer, drag a vessel into it, then start cooling.</div>
               <div class="dock-dropper-hint" id="freezer-freezing-point">Freezing points: He −272.2 °C (needs pressure) · H₂ −259.2 · Ne −248.6 · O₂ −218.8 · N₂ −210.0 · Hg −38.8 · Water 0.0 °C</div>
+              <div class="dock-dropper-hint" id="freezer-equipment-limits">Equipment break limits (real world): glass beaker/flask breaks below −196 °C (liquid N₂) · above 455–505 °C · pH probe below 0 °C (bulb cracks — never freeze it) · dropper/syringe plastic below −20 °C (brittle) · PTFE stir bar −200…+260 °C · balance works +10…+30 °C. Cool and warm glass slowly (steps under 100 °C).</div>
               <button class="burner-preset-btn" id="freezer-sound-chip" type="button" aria-pressed="true">🔊 Sound: On</button>
               <div class="dock-dropper-hint">Cools only, no heat. Absolute zero −273.15 °C (0 K) is the limit — nothing can be colder.</div>
             </div>
