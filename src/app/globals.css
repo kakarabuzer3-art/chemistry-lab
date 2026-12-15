@@ -4835,3 +4835,8 @@ body.is-resizing-panel * {
   color: #ffe9b8;
 }
 .spatula-dose-slider { width: 100%; accent-color: #d8b978; margin: 2px 0; }
+
+/* v2.18.0 — Mortar & Knife cards */
+.mortar-accent { color: #d8b978; }
+.knife-accent { color: #cbd5e1; }
+#knife-piece-row { flex-wrap: wrap; }
