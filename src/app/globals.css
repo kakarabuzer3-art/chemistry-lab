@@ -4813,3 +4813,25 @@ body.is-resizing-panel * {
   padding: 6px 8px;
   font-size: 12px;
 }
+
+/* v2.17.0 — Spatula (solid handling) */
+.spatula-accent { color: #d8b978; }
+.scene.is-spatula, .scene.is-spatula canvas { cursor: pointer; }
+.solid-dose-pill {
+  border: 1px solid rgba(216, 185, 120, 0.35);
+  background: rgba(35, 42, 52, 0.72);
+  color: #e8edf4;
+  border-radius: 999px;
+  padding: 5px 4px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  min-width: 0;
+}
+.solid-dose-pill:hover { border-color: rgba(216, 185, 120, 0.8); }
+.solid-dose-pill.is-active {
+  background: rgba(216, 185, 120, 0.22);
+  border-color: #d8b978;
+  color: #ffe9b8;
+}
+.spatula-dose-slider { width: 100%; accent-color: #d8b978; margin: 2px 0; }
