@@ -734,8 +734,8 @@ let isPipetteToolActive = false;
 let isPipetteHeld = false;              // true when being moved/carried by pointer, false when placed on bench/container
 let pipetteFirstUseToastShown = false; // v2.12 — one-time hint toast per session (floating bar removed; dose + buttons live in the dock)
 let pipetteMountedContainerId = null;   // ID of container when resting inside/over it, or null
-let pipetteBenchPos = new THREE.Vector3(0, 0, 0); // Position when resting on ground
-let pipetteBenchRotZ = 0.12;
+let pipetteBenchPos = new THREE.Vector3(-2.7, 0.16, 2.3); // v2.20.0 tidy resting spot (front bench row)
+let pipetteBenchRotZ = 0.25;
 let selectedTransferDoseMl = 1.0;     // Current dose step: 1, 5, 10, 25, 50, 100, 250, 500, 1000, or "all"
 let pipetteMaxCapacityMl = 5.0;       // Dynamic tool capacity: 5.0, 25.0, 100.0, 500.0, 1000.0 mL
 let pipetteVolumeMl = 0.0;
@@ -761,8 +761,8 @@ let isGasSyringeToolActive = false;
 let isGasSyringeHeld = false;
 let gasSyringeFirstUseToastShown = false;
 let gasSyringeMountedContainerId = null; // ID of chamber when parked inside it, or null
-let gasSyringeBenchPos = new THREE.Vector3(0, 0, 0);
-let gasSyringeBenchRotZ = 0.12;
+let gasSyringeBenchPos = new THREE.Vector3(1.35, 0.06, 2.45); // v2.20.0 tidy resting spot
+let gasSyringeBenchRotZ = 0.25;
 let selectedSyringeDoseMol = 0.005; // Current dose: 0.001 / 0.002 / 0.005 / 0.010 mol, or "all"
 let syringeGas = { specId: null, moles: 0, tempC: BURNER_THERMAL_MODEL.ambientC };
 let gasSyringe3DGroup = null;
@@ -775,8 +775,8 @@ let lastSyringeDrawFromId = null; // Source chamber the syringe last drew from
 let isThermometerToolActive = false;
 let isThermometerHeld = false;              // true when actively carried by pointer, false when placed on ground/container
 let thermometerMountedContainerId = null;   // ID of container when resting inside/over it, or null
-let thermometerBenchPos = new THREE.Vector3(0, 0, 0); // Position when resting on ground
-let thermometerBenchRotZ = 0.15;
+let thermometerBenchPos = new THREE.Vector3(-1.35, 0.15, 2.45); // v2.20.0 tidy resting spot
+let thermometerBenchRotZ = 0.22;
 let thermometerGroundReticle = null;        // Glowing circular ground target (Goal Daira) when thermometer is held
 let thermometer3DGroup = null;
 let thermometerLiquidColumn = null;
@@ -823,6 +823,122 @@ let spatulaGrainMesh = null;         // grain mound on the spoon
 let spatulaIceGroup = null;          // ice cubes on the spoon
 let spatulaTargetApparatus = null;
 const activeSolidStreams = [];       // falling grain-stream visuals
+
+// --- v2.20.0 EQUIPMENT PERSISTENCE (Abuzer: "ek uthata hoon to doosra
+// remove ho jata hai") ---
+// Root cause: one-tool-in-hand switching called toggleX(false), which set
+// group.visible=false — the previous tool DESPAWNED instead of resting.
+// Now "placed" (exists in the lab, visible) is separate from "active"
+// (the one tool in hand). Switching/Escape/card-off PARKS the tool resting
+// on the bench (or stays dipped/mounted in its vessel); only Backspace
+// (return to storage) removes a tool. Clicking a resting tool picks it up.
+const toolPlaced = { dropper: false, spatula: false, thermometer: false, phmeter: false, gassyringe: false };
+
+function savePlacedTools() {
+  try {
+    localStorage.setItem("lab_tools_placed_v1", JSON.stringify({
+      placed: toolPlaced,
+      bench: {
+        dropper: [pipetteBenchPos.x, pipetteBenchPos.z],
+        spatula: [spatulaBenchPos.x, spatulaBenchPos.z],
+        thermometer: [thermometerBenchPos.x, thermometerBenchPos.z],
+        phmeter: [phMeterBenchPos.x, phMeterBenchPos.z],
+        gassyringe: [gasSyringeBenchPos.x, gasSyringeBenchPos.z],
+      },
+      mounted: {
+        dropper: pipetteMountedContainerId, thermometer: thermometerMountedContainerId,
+        phmeter: phMeterMountedContainerId, gassyringe: gasSyringeMountedContainerId,
+      },
+    }));
+  } catch {}
+}
+
+// Park a tool resting: mounted/dipped tools STAY in their vessel, others
+// rest at their bench spot. Never hides a placed tool.
+function parkToolResting(name) {
+  if (name === "dropper") {
+    isPipetteHeld = false;
+    if (!pipetteMountedContainerId && pipette3DGroup) {
+      pipette3DGroup.position.copy(pipetteBenchPos);
+      pipette3DGroup.rotation.z = pipetteBenchRotZ;
+    }
+    if (pipette3DGroup) pipette3DGroup.visible = toolPlaced.dropper;
+  } else if (name === "spatula") {
+    isSpatulaHeld = false;
+    if (spatula3DGroup) {
+      spatula3DGroup.position.copy(spatulaBenchPos);
+      spatula3DGroup.rotation.z = spatulaBenchRotZ;
+      spatula3DGroup.visible = toolPlaced.spatula;
+    }
+  } else if (name === "thermometer") {
+    isThermometerHeld = false;
+    if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+    if (!thermometerMountedContainerId && thermometer3DGroup) {
+      thermometer3DGroup.position.copy(thermometerBenchPos);
+      thermometer3DGroup.rotation.z = thermometerBenchRotZ;
+    }
+    if (thermometer3DGroup) thermometer3DGroup.visible = toolPlaced.thermometer;
+  } else if (name === "phmeter") {
+    isPhMeterHeld = false;
+    if (!phMeterMountedContainerId && phMeter3DGroup) {
+      phMeter3DGroup.position.copy(phMeterBenchPos);
+      phMeter3DGroup.rotation.z = phMeterBenchRotZ;
+    }
+    if (phMeter3DGroup) phMeter3DGroup.visible = toolPlaced.phmeter;
+  } else if (name === "gassyringe") {
+    isGasSyringeHeld = false;
+    if (!gasSyringeMountedContainerId && gasSyringe3DGroup) {
+      gasSyringe3DGroup.position.copy(gasSyringeBenchPos);
+      gasSyringe3DGroup.rotation.z = gasSyringeBenchRotZ;
+    }
+    if (gasSyringe3DGroup) gasSyringe3DGroup.visible = toolPlaced.gassyringe;
+  }
+  savePlacedTools();
+}
+
+// Explicit removal (Backspace = return to storage) — the ONLY way a tool
+// leaves the lab.
+function removeToolFromLab(name) {
+  toolPlaced[name] = false;
+  parkToolResting(name); // visible=false now that placed=false
+  savePlacedTools();
+}
+
+// Restore placed tools after boot vessels exist: resting on bench or still
+// dipped/mounted in their vessel. None is active/in-hand after reload.
+function restorePlacedTools() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("lab_tools_placed_v1") || "null"); } catch {}
+  if (!saved?.placed) return;
+  const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos };
+  for (const name of Object.keys(toolPlaced)) {
+    if (!saved.placed[name]) continue;
+    toolPlaced[name] = true;
+    const b = saved.bench?.[name];
+    if (Array.isArray(b) && b.length === 2 && b.every(Number.isFinite)) { benchOf[name].x = b[0]; benchOf[name].z = b[1]; }
+  }
+  const mountOf = (name, setId) => {
+    const id = saved.mounted?.[name];
+    const item = id ? activeApparatusMap.get(id) : null;
+    if (item && !item.deleted) setId(id);
+  };
+  mountOf("dropper", id => { pipetteMountedContainerId = id; });
+  mountOf("thermometer", id => { thermometerMountedContainerId = id; });
+  mountOf("phmeter", id => { phMeterMountedContainerId = id; });
+  mountOf("gassyringe", id => { gasSyringeMountedContainerId = id; });
+  for (const name of Object.keys(toolPlaced)) if (toolPlaced[name]) parkToolResting(name);
+  // Mounted poses snap to vessel (parkToolResting keeps mounted as-is).
+  const snap = (id, group, yFn, rotZ) => {
+    const item = id ? activeApparatusMap.get(id) : null;
+    if (item && group) { group.position.set(item.position.x, yFn(item), item.position.z); group.rotation.z = rotZ; group.visible = true; }
+  };
+  snap(pipetteMountedContainerId, pipette3DGroup, getMountedPipetteY, 0);
+  snap(thermometerMountedContainerId, thermometer3DGroup, getMountedThermometerY, 0.12);
+  snap(phMeterMountedContainerId, phMeter3DGroup, getMountedThermometerY, 0.12);
+  snap(gasSyringeMountedContainerId, gasSyringe3DGroup, getMountedSyringeY, 0);
+  updatePhHud();
+  updateThermometerHud();
+}
 
 const MODULE_SPECS = {
   mod_a: {
@@ -9553,6 +9669,7 @@ function toggleGasSyringeTool(forceState) {
   isGasSyringeToolActive = typeof forceState === "boolean" ? forceState : !isGasSyringeToolActive;
 
   if (isGasSyringeToolActive) {
+    toolPlaced.gassyringe = true; savePlacedTools(); // v2.20.0 placed = stays in lab
     // v2.14.6 — ONE tool in hand: the dropper and thermometer must go, or
     // the scene click handler (thermometer first) would steal the click.
     if (isPipetteToolActive) togglePipetteTool(false);
@@ -9566,13 +9683,13 @@ function toggleGasSyringeTool(forceState) {
     syncOrbitInteractionLock();
     if (!previousActive && !gasSyringeFirstUseToastShown) {
       gasSyringeFirstUseToastShown = true;
-      showToast("Gas Syringe: Left-click a chamber to Draw · Right-click to Inject · Shift+Right-click to park inside", 4200);
+      showToast("Gas Syringe: Left-click chamber = Draw · Right-click = Inject · Click bench to place it — it stays there", 4600);
     }
   } else {
-    isGasSyringeHeld = false;
-    gasSyringeMountedContainerId = null;
+    // v2.20.0 — park resting (bench or still in chamber), never despawn.
     restoreApparatusHighlightRing(gasSyringeTargetApparatus);
     gasSyringeTargetApparatus = null;
+    parkToolResting("gassyringe");
     syncOrbitInteractionLock();
   }
 
@@ -9588,7 +9705,7 @@ function toggleGasSyringeTool(forceState) {
   const sceneElem = $("#scene");
   sceneElem?.classList.toggle("is-gassyringe", isGasSyringeToolActive);
   if (gasSyringe3DGroup) {
-    gasSyringe3DGroup.visible = isGasSyringeToolActive;
+    gasSyringe3DGroup.visible = toolPlaced.gassyringe; // v2.20.0
   }
   const primaryLabel = $("#primary-btn-label");
   if (primaryLabel && activeApparatusType === "gassyringe") {
@@ -11261,6 +11378,7 @@ function togglePipetteTool(forceState) {
   isPipetteToolActive = typeof forceState === "boolean" ? forceState : !isPipetteToolActive;
 
   if (isPipetteToolActive) {
+    toolPlaced.dropper = true; savePlacedTools(); // v2.20.0
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.6 — one tool in hand: activating the dropper parks the syringe.
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
@@ -11293,13 +11411,13 @@ function togglePipetteTool(forceState) {
     // v2.12 — first-use hint (floating bar removed; dose + buttons live in the dock)
     if (!previousActive && !pipetteFirstUseToastShown) {
       pipetteFirstUseToastShown = true;
-      showToast("Dropper: Left-click a vessel to Pick · Right-click to Drop · Keys: P = Pick, D = Drop", 4200);
+      showToast("Dropper: Left-click vessel = Pick · Right-click = Drop · P/D keys · Click bench to place it — it stays there", 4600);
     }
   } else {
-    isPipetteHeld = false;
-    pipetteMountedContainerId = null;
+    // v2.20.0 — park resting (bench or still in vessel), never despawn.
     restoreApparatusHighlightRing(pipetteTargetApparatus);
     pipetteTargetApparatus = null;
+    parkToolResting("dropper");
     syncOrbitInteractionLock();
   }
 
@@ -11327,7 +11445,7 @@ function togglePipetteTool(forceState) {
   sceneElem?.classList.toggle("is-pipette", isPipetteToolActive);
 
   if (pipette3DGroup) {
-    pipette3DGroup.visible = isPipetteToolActive;
+    pipette3DGroup.visible = toolPlaced.dropper; // v2.20.0
   }
   const primaryLabel = $("#primary-btn-label");
   if (primaryLabel && activeApparatusType === "dropper") {
@@ -12028,6 +12146,7 @@ function toggleSpatulaTool(forceState) {
   const previousActive = isSpatulaToolActive;
   isSpatulaToolActive = typeof forceState === "boolean" ? forceState : !isSpatulaToolActive;
   if (isSpatulaToolActive) {
+    toolPlaced.spatula = true; savePlacedTools(); // v2.20.0
     if (isPlacementActive) togglePlacementMode(false);
     // One tool in hand (v2.14.6 pattern).
     if (isPipetteToolActive) togglePipetteTool(false);
@@ -12037,16 +12156,17 @@ function toggleSpatulaTool(forceState) {
     isSpatulaHeld = true; // card click re-holds, like every other tool
     if (!previousActive && !spatulaFirstUseToastShown) {
       spatulaFirstUseToastShown = true;
-      showToast("Spatula: 1) choose solid 2) set grams 3) PICK (P) from stock or a vessel pile 4) DROP (D) into a vessel or on the balance pan", 5200);
+      showToast("Spatula: 1) choose solid 2) set grams 3) PICK (P) 4) DROP (D) · Click bench to place it — it stays there", 5200);
     }
   } else {
-    isSpatulaHeld = false;
+    // v2.20.0 — rest on bench where left, never despawn.
     restoreApparatusHighlightRing(spatulaTargetApparatus);
     spatulaTargetApparatus = null;
+    parkToolResting("spatula");
   }
   syncOrbitInteractionLock();
   $("#scene")?.classList.toggle("is-spatula", isSpatulaToolActive);
-  if (spatula3DGroup) spatula3DGroup.visible = isSpatulaToolActive;
+  if (spatula3DGroup) spatula3DGroup.visible = toolPlaced.spatula; // v2.20.0
   syncSpatulaPanel();
   updateApparatusActionDock(activeApparatusType);
 }
@@ -12650,6 +12770,7 @@ function toggleThermometerTool(forceState) {
   isThermometerToolActive = typeof forceState === "boolean" ? forceState : !isThermometerToolActive;
 
   if (isThermometerToolActive) {
+    toolPlaced.thermometer = true; savePlacedTools(); // v2.20.0
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.6 — one tool in hand: activating the thermometer parks the syringe.
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
@@ -12663,11 +12784,10 @@ function toggleThermometerTool(forceState) {
     thermometerMountedContainerId = null;
     syncOrbitInteractionLock();
   } else {
-    isThermometerHeld = false;
-    thermometerMountedContainerId = null;
+    // v2.20.0 — park resting (bench or STILL DIPPED in vessel), never despawn.
     restoreApparatusHighlightRing(thermometerTargetApparatus);
     thermometerTargetApparatus = null;
-    if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
+    parkToolResting("thermometer");
     syncOrbitInteractionLock();
   }
 
@@ -12682,16 +12802,14 @@ function toggleThermometerTool(forceState) {
 
   sceneElem?.classList.toggle("is-thermometer", isThermometerToolActive);
   if (hud) {
-    const isThermometerInUse = isThermometerToolActive && (
-      isThermometerHeld ||
-      Boolean(thermometerMountedContainerId) ||
-      (activeDragSession && activeDragSession.toolType === "thermometer")
-    );
+    const isThermometerInUse = (isThermometerToolActive && isThermometerHeld) ||
+      Boolean(thermometerMountedContainerId) || // v2.20.0 dipped stays + reads
+      (activeDragSession && activeDragSession.toolType === "thermometer");
     hud.hidden = !isThermometerInUse;
   }
 
   if (thermometer3DGroup) {
-    thermometer3DGroup.visible = isThermometerToolActive;
+    thermometer3DGroup.visible = toolPlaced.thermometer; // v2.20.0
   }
 
   if (thermometerGroundReticle) {
@@ -13459,7 +13577,7 @@ function updatePhHud() {
   // meter is selected/picked up/used. Visible while dipped OR held in
   // hand (prompt state); hidden only when parked on bench, closed with
   // ✕/Escape, or another tool takes over.
-  const dipped = isPhMeterToolActive && Boolean(phMeterMountedContainerId);
+  const dipped = Boolean(phMeterMountedContainerId); // v2.20.0 dipped probe stays + reads
   hud.hidden = !(dipped || (isPhMeterToolActive && isPhMeterHeld));
   if (!dipped) {
     renderPhSmartCard(null);
@@ -13667,6 +13785,7 @@ function togglePhMeterTool(forceState) {
   }
   isPhMeterToolActive = nextActive;
   if (isPhMeterToolActive) {
+    toolPlaced.phmeter = true; savePlacedTools(); // v2.20.0
     // v2.16.1 — reselecting after freeze damage fits a fresh probe.
     if (phProbeDamaged) {
       phProbeDamaged = false;
@@ -13677,10 +13796,13 @@ function togglePhMeterTool(forceState) {
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
-    isPhMeterHeld = true;
-    phMeterMountedContainerId = null;
     if (phMeter3DGroup) phMeter3DGroup.visible = true;
-    const autoTarget = findAutoPhTarget();
+    // v2.20.0 — already dipped: stay dipped, reading continues.
+    const autoTarget = phMeterMountedContainerId ? null : findAutoPhTarget();
+    if (phMeterMountedContainerId) {
+      isPhMeterHeld = false;
+      phMeterTargetApparatus = activeApparatusMap.get(phMeterMountedContainerId) || null;
+    } else isPhMeterHeld = true;
     if (autoTarget) {
       mountPhProbe(autoTarget, { announce: false });
     } else {
@@ -13692,11 +13814,9 @@ function togglePhMeterTool(forceState) {
       showToast("pH Meter in hand — click a vessel with liquid to dip the probe", 3600);
     }
   } else {
-    isPhMeterHeld = false;
-    phMeterMountedContainerId = null;
+    // v2.20.0 — park resting (bench or STILL DIPPED in vessel), never despawn.
     phMeterTargetApparatus = null;
-    currentMeasuredPh = null;
-    if (phMeter3DGroup) phMeter3DGroup.visible = false;
+    parkToolResting("phmeter");
   }
   $("#card-ph")?.classList.toggle("is-active", isPhMeterToolActive);
   $("#plus-phmeter")?.classList.toggle("is-active", isPhMeterToolActive);
@@ -13711,7 +13831,7 @@ function togglePhMeterTool(forceState) {
 }
 
 function syncPhMeterPose() {
-  if (!isPhMeterToolActive || !phMeter3DGroup) return;
+  if (!toolPlaced.phmeter || !phMeter3DGroup) return; // v2.20.0 dipped/resting follows vessel
   if (phMeterMountedContainerId) {
     const target = activeApparatusMap.get(phMeterMountedContainerId);
     if (target && !target.deleted) {
@@ -14134,11 +14254,9 @@ function updateThermometerHud(force = false) {
   // 5. Intelligent Display Visibility & Psychological Glow Classes
   const hud = $("#thermometer-hud");
   if (hud) {
-    const isThermometerInUse = isThermometerToolActive && (
-      isThermometerHeld ||
-      Boolean(thermometerMountedContainerId) ||
-      (activeDragSession && activeDragSession.toolType === "thermometer")
-    );
+    const isThermometerInUse = (isThermometerToolActive && isThermometerHeld) ||
+      Boolean(thermometerMountedContainerId) || // v2.20.0 dipped stays + reads
+      (activeDragSession && activeDragSession.toolType === "thermometer");
     hud.hidden = !isThermometerInUse;
 
     const nextGlowClass = cVal <= 0
@@ -15172,6 +15290,9 @@ function togglePlacementMode(forceState) {
   if (isPlacementActive && isPhMeterToolActive) {
     togglePhMeterTool(false);
   }
+  if (isPlacementActive && isSpatulaToolActive) {
+    toggleSpatulaTool(false); // v2.20.0 parks resting, stays visible
+  }
 
   const btn = $("#add-beaker");
   const sceneElem = $("#scene");
@@ -15659,11 +15780,35 @@ function onPointerDown(evt) {
   // --- B. LEFT-CLICK ACTIONS (evt.button === 0) ---
   if (evt.button !== 0) return;
 
+  // v2.20.0 — a tool already IN HAND owns the click: resting tools (e.g. a
+  // pH probe dipped in the beaker you click) must not steal it and park
+  // the held tool. Resting pickup only when hand is empty. Hit area is the
+  // tool bounding box padded — thin stems/flat spatula are hard to click.
+  const anyToolHeld = isSpatulaHeld || isPhMeterHeld || isThermometerHeld || isPipetteHeld || isGasSyringeHeld;
+  const toolHit = (group) => {
+    if (!group?.visible) return false;
+    const hits = raycaster.intersectObject(group, true);
+    let toolDist = hits.length ? hits[0].distance : Infinity;
+    if (!hits.length) {
+      const box = new THREE.Box3().setFromObject(group).expandByScalar(0.14);
+      const pt = raycaster.ray.intersectBox(box, new THREE.Vector3());
+      if (!pt) return false;
+      toolDist = raycaster.ray.origin.distanceTo(pt);
+    }
+    // Apparatus in FRONT of the tool wins the click (e.g. beaker glass in
+    // front of a dipped probe) — resting tools never block vessel drags.
+    const appGroups = getAllActiveApparatus().filter(it => !it.deleted && it.group).map(it => it.group);
+    const appHits = raycaster.intersectObjects(appGroups, true);
+    if (appHits.length && appHits[0].distance < toolDist - 0.02) return false;
+    return true;
+  };
+
   // 0a. Direct 3D Click & Drag on RESTING Spatula (v2.17.0)
   updateRaycasterFromPointer(evt);
-  if (isSpatulaToolActive && !isSpatulaHeld && spatula3DGroup && spatula3DGroup.visible) {
-    const spatHits = raycaster.intersectObject(spatula3DGroup, true);
-    if (spatHits.length > 0) {
+  if (!anyToolHeld && toolPlaced.spatula && !isSpatulaHeld && spatula3DGroup && spatula3DGroup.visible) {
+    const spatHits = toolHit(spatula3DGroup);
+    if (spatHits) {
+      if (!isSpatulaToolActive) toggleSpatulaTool(true); // v2.20.0 click resting tool = pick it up (others rest)
       evt.preventDefault();
       evt.stopImmediatePropagation();
       isSpatulaHeld = true;
@@ -15689,9 +15834,10 @@ function onPointerDown(evt) {
 
   // 0. Direct 3D Click & Drag on RESTING pH Meter
   updateRaycasterFromPointer(evt);
-  if (isPhMeterToolActive && !isPhMeterHeld && phMeter3DGroup && phMeter3DGroup.visible) {
-    const phHits = raycaster.intersectObject(phMeter3DGroup, true);
-    if (phHits.length > 0) {
+  if (!anyToolHeld && toolPlaced.phmeter && !isPhMeterHeld && phMeter3DGroup && phMeter3DGroup.visible) {
+    const phHits = toolHit(phMeter3DGroup);
+    if (phHits) {
+      if (!isPhMeterToolActive) togglePhMeterTool(true); // v2.20.0
       evt.preventDefault();
       evt.stopImmediatePropagation();
       isPhMeterHeld = true;
@@ -15719,9 +15865,10 @@ function onPointerDown(evt) {
   }
 
   // 1. Direct 3D Click & Drag on RESTING Thermometer (whether on bench or in beaker)
-  if (isThermometerToolActive && !isThermometerHeld && thermometer3DGroup && thermometer3DGroup.visible) {
-    const thermHits = raycaster.intersectObject(thermometer3DGroup, true);
-    if (thermHits.length > 0) {
+  if (!anyToolHeld && toolPlaced.thermometer && !isThermometerHeld && thermometer3DGroup && thermometer3DGroup.visible) {
+    const thermHits = toolHit(thermometer3DGroup);
+    if (thermHits) {
+      if (!isThermometerToolActive) toggleThermometerTool(true); // v2.20.0
       evt.preventDefault();
       evt.stopImmediatePropagation();
       isThermometerHeld = true;
@@ -15758,9 +15905,10 @@ function onPointerDown(evt) {
   }
 
   // 2. Direct 3D Click & Drag on RESTING Dropper (whether on bench or in beaker)
-  if (isPipetteToolActive && !isPipetteHeld && pipette3DGroup && pipette3DGroup.visible) {
-    const dropHits = raycaster.intersectObject(pipette3DGroup, true);
-    if (dropHits.length > 0) {
+  if (!anyToolHeld && toolPlaced.dropper && !isPipetteHeld && pipette3DGroup && pipette3DGroup.visible) {
+    const dropHits = toolHit(pipette3DGroup);
+    if (dropHits) {
+      if (!isPipetteToolActive) togglePipetteTool(true); // v2.20.0
       evt.preventDefault();
       evt.stopImmediatePropagation();
       isPipetteHeld = true;
@@ -15795,9 +15943,10 @@ function onPointerDown(evt) {
   }
 
   // 2b. Direct 3D Click & Drag on RESTING Gas Syringe (whether on bench or in a chamber)
-  if (isGasSyringeToolActive && !isGasSyringeHeld && gasSyringe3DGroup && gasSyringe3DGroup.visible) {
-    const syrHits = raycaster.intersectObject(gasSyringe3DGroup, true);
-    if (syrHits.length > 0) {
+  if (!anyToolHeld && toolPlaced.gassyringe && !isGasSyringeHeld && gasSyringe3DGroup && gasSyringe3DGroup.visible) {
+    const syrHits = toolHit(gasSyringe3DGroup);
+    if (syrHits) {
+      if (!isGasSyringeToolActive) toggleGasSyringeTool(true); // v2.20.0
       evt.preventDefault();
       evt.stopImmediatePropagation();
       isGasSyringeHeld = true;
@@ -16485,7 +16634,7 @@ function updatePointerInteractions(evt) {
   }
 
   // 2. PASSIVE UPDATE FOR RESTING TOOLS (When tool is sitting on bench or mounted in container - NO RETURN!)
-  if (isPipetteToolActive && pipette3DGroup && !isPipetteHeld) {
+  if (toolPlaced.dropper && pipette3DGroup && !isPipetteHeld) { // v2.20.0
     if (pipetteMountedContainerId) {
       const targetItem = activeApparatusMap.get(pipetteMountedContainerId);
       if (targetItem && !targetItem.deleted) {
@@ -16502,7 +16651,7 @@ function updatePointerInteractions(evt) {
     }
   }
 
-  if (isThermometerToolActive && thermometer3DGroup && !isThermometerHeld) {
+  if (toolPlaced.thermometer && thermometer3DGroup && !isThermometerHeld) { // v2.20.0
     if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
     if (thermometerMountedContainerId) {
       const targetItem = activeApparatusMap.get(thermometerMountedContainerId);
@@ -16525,7 +16674,7 @@ function updatePointerInteractions(evt) {
   }
 
   // v2.14.6 — passive update for the resting gas syringe.
-  if (isGasSyringeToolActive && gasSyringe3DGroup && !isGasSyringeHeld) {
+  if (toolPlaced.gassyringe && gasSyringe3DGroup && !isGasSyringeHeld) { // v2.20.0
     if (gasSyringeMountedContainerId) {
       const targetItem = activeApparatusMap.get(gasSyringeMountedContainerId);
       if (targetItem && !targetItem.deleted) {
@@ -16543,7 +16692,7 @@ function updatePointerInteractions(evt) {
   }
 
   // 2c. Spatula passive resting pose + active follow (v2.17.0)
-  if (isSpatulaToolActive && spatula3DGroup && !isSpatulaHeld) {
+  if (toolPlaced.spatula && spatula3DGroup && !isSpatulaHeld) { // v2.20.0
     spatula3DGroup.position.copy(spatulaBenchPos);
     spatula3DGroup.rotation.z = spatulaBenchRotZ;
     spatula3DGroup.visible = true;
@@ -18418,6 +18567,42 @@ function bindEventListeners() {
   on($("#spatula-drop-btn"), "click", () => executeSpatulaDrop());
   on($("#spatula-return-btn"), "click", () => returnSpatulaSolid());
   syncSpatulaPanel();
+  // v2.20.0 probe hook (read-only): every tool placed/active/held/mounted/visible + apparatus census.
+  window.__labTools = () => {
+    const scr = (g, dy = 0.3) => {
+      if (!g || !camera || !renderer) return null;
+      const v = g.position.clone(); v.y += dy; v.project(camera);
+      const el = renderer.domElement; const rect = el.getBoundingClientRect();
+      return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) };
+    };
+    const tool = (name, group, active, held, mounted) => ({
+      placed: toolPlaced[name], active, held, mountedId: mounted ?? null,
+      visible: !!group?.visible,
+      pos: group ? group.position.toArray().map(v => +v.toFixed(3)) : null,
+      screen: scr(group),
+    });
+    return {
+      tools: {
+        dropper: tool("dropper", pipette3DGroup, isPipetteToolActive, isPipetteHeld, pipetteMountedContainerId),
+        spatula: tool("spatula", spatula3DGroup, isSpatulaToolActive, isSpatulaHeld, null),
+        thermometer: tool("thermometer", thermometer3DGroup, isThermometerToolActive, isThermometerHeld, thermometerMountedContainerId),
+        phmeter: tool("phmeter", phMeter3DGroup, isPhMeterToolActive, isPhMeterHeld, phMeterMountedContainerId),
+        gassyringe: tool("gassyringe", gasSyringe3DGroup, isGasSyringeToolActive, isGasSyringeHeld, gasSyringeMountedContainerId),
+      },
+      apparatus: [...activeApparatusMap.values()].filter(i => !i.deleted).map(i => ({
+        id: i.id, type: i.type, visible: !!i.group?.visible,
+        pos: i.group ? i.group.position.toArray().map(v => +v.toFixed(3)) : null,
+        screen: scr(i.group, 0.5),
+        volumeMl: i.liquid?.volumeMl ?? null, pH: i.liquid?.pH ?? null, tempC: i.liquid?.temperatureC ?? null,
+      })),
+      selected: selectedApparatusId,
+      phHudHidden: document.querySelector("#ph-hud")?.hidden ?? null,
+      phValue: document.querySelector("#ph-value-display")?.textContent ?? null,
+      thermoHudHidden: document.querySelector("#thermometer-hud")?.hidden ?? null,
+      toast: document.querySelector("#toast")?.textContent ?? "",
+      savedTools: (() => { try { return JSON.parse(localStorage.getItem("lab_tools_placed_v1") || "null"); } catch { return null; } })(),
+    };
+  };
   // v2.17.0 probe hook (read-only): spatula + solid piles + balance mass.
   window.__labSolid = () => ({
     timeScale, docHidden: document.hidden,
@@ -18598,6 +18783,7 @@ function bindEventListeners() {
       if (isSpatulaToolActive || selectedApparatusId === "spatula") { // v2.17.0
         evt.preventDefault();
         toggleSpatulaTool(false);
+        removeToolFromLab("spatula"); // v2.20.0 explicit removal
         returnSpatulaSolid();
         if (selectedApparatusId === "spatula") selectApparatus(null);
         showToast("Spatula returned to dock storage");
@@ -18606,6 +18792,7 @@ function bindEventListeners() {
       if (isPhMeterToolActive || selectedApparatusId === "phmeter") {
         evt.preventDefault();
         togglePhMeterTool(false);
+        phMeterMountedContainerId = null; removeToolFromLab("phmeter"); // v2.20.0
         if (selectedApparatusId === "phmeter") selectApparatus(null);
         showToast("pH Meter returned to dock storage");
         return;
@@ -18618,6 +18805,7 @@ function bindEventListeners() {
         if (selectedApparatusId === "thermometer") {
           selectApparatus(null);
         }
+        removeToolFromLab("thermometer"); // v2.20.0 explicit removal
         showToast("Thermometer returned to dock storage");
         return;
       }
@@ -18630,6 +18818,7 @@ function bindEventListeners() {
         if (selectedApparatusId === "dropper") {
           selectApparatus(null);
         }
+        removeToolFromLab("dropper"); // v2.20.0 explicit removal
         showToast("Dropper returned to dock storage");
         return;
       }
@@ -18734,6 +18923,10 @@ function bindEventListeners() {
       if (isSpatulaToolActive) { // v2.17.0
         evt.preventDefault();
         toggleSpatulaTool(false);
+      }
+      if (isGasSyringeToolActive) { // v2.20.0 Escape parks resting, stays visible
+        evt.preventDefault();
+        toggleGasSyringeTool(false);
       }
       if (isPlacementActive) {
         evt.preventDefault();
@@ -18877,19 +19070,16 @@ function bindEventListeners() {
   on(sceneElem, "pointerleave", () => {
     if (!activeDragSession) sceneElem.classList.remove("is-hovered");
     if (isPlacementActive && placementReticle) placementReticle.visible = false;
-    // Only hide if the tool is actively being carried by pointer; if resting on bench or in container, keep visible!
-    if (isPipetteToolActive && pipette3DGroup && isPipetteHeld) pipette3DGroup.visible = false;
-    if (isThermometerToolActive && thermometer3DGroup && isThermometerHeld) {
-      thermometer3DGroup.visible = false;
-      if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
-    }
+    // v2.20.0 — never hide a tool when the pointer leaves; it stays
+    // exactly where it is (in hand, resting, or dipped).
+    if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
   });
 
   // Global window listeners for dock drag and bench drop
   on(window, "pointermove", handleDockDragMove);
   on(window, "pointerup", handleDockDragEnd);
   on(window, "pointercancel", handleDockDragEnd);
-  on(window, "pointerup", onPointerUp);
+  on(window, "pointerup", evt => { onPointerUp(evt); savePlacedTools(); }); // v2.20.0 persist bench spots
   on(window, "pointercancel", onPointerUp);
   on(window, "blur", () => {
     onPointerUp();
@@ -20124,6 +20314,7 @@ function initLabStage() {
       liquidColor: CHEMICAL_PINK
     });
 
+    restorePlacedTools(); // v2.20.0 tools left in lab come back resting/dipped
     isSceneBooted = true;
     autoFrameScene({ animate: !prefersReducedMotion });
 
