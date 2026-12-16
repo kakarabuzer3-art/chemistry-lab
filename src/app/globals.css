@@ -4836,7 +4836,23 @@ body.is-resizing-panel * {
 }
 .spatula-dose-slider { width: 100%; accent-color: #d8b978; margin: 2px 0; }
 
-/* v2.18.0 — Mortar & Knife cards */
-.mortar-accent { color: #d8b978; }
-.knife-accent { color: #cbd5e1; }
-#knife-piece-row { flex-wrap: wrap; }
+/* v2.19.0 — Spatula step-by-step panel (pick from one, drop to other) */
+.spatula-steps { display: flex; gap: 4px; flex-wrap: wrap; margin: 2px 0 6px; }
+.spatula-step {
+  flex: 1 1 auto; text-align: center; font-size: 11px; font-weight: 700;
+  padding: 4px 2px; border-radius: 8px; white-space: nowrap;
+  border: 1px solid rgba(216, 185, 120, 0.25); color: #aeb9c6;
+  background: rgba(35, 42, 52, 0.55);
+}
+.spatula-step.is-next-step { border-color: #d8b978; color: #ffe9b8; background: rgba(216, 185, 120, 0.20); }
+.spatula-big-btn { font-size: 14px; font-weight: 800; padding: 10px 6px; }
+.spatula-big-btn.is-next-step { outline: 2px solid #d8b978; outline-offset: 1px; }
+.spatula-load-line {
+  font-size: 12.5px; font-weight: 700; color: #dbe4ef; line-height: 1.35;
+  border: 1px dashed rgba(216, 185, 120, 0.4); border-radius: 8px; padding: 6px 8px;
+}
+.spatula-load-line.is-loaded { border-style: solid; border-color: #d8b978; color: #ffe9b8; background: rgba(216, 185, 120, 0.12); }
+.spatula-hover-line {
+  font-size: 12px; font-weight: 700; color: #a7f3d0; line-height: 1.35;
+  border: 1px solid rgba(110, 231, 183, 0.45); border-radius: 8px; padding: 5px 8px;
+}
