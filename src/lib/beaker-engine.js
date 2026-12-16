@@ -174,6 +174,16 @@ const STIRRER_PRESETS = Object.freeze([
 const FREEZER_PRESETS = Object.freeze([
   { type: "freezer", capacityMl: 200, label: "20 L", diameterMm: 220, heightMm: 150, graduationMl: 0, standard: "Lab Freezer / Cryogenic Cold Plate" }
 ]);
+// v2.21.0 — separation equipment (Abuzer: liquid mein se solid nikalna).
+// Filter funnel + paper: undissolved solid stays (residue), liquid passes
+// (filtrate). Evaporating dish: dissolved solid back as crystals.
+const FUNNEL_PRESETS = Object.freeze([
+  { type: "funnel", capacityMl: 100, label: "100 mL", diameterMm: 80, heightMm: 115, graduationMl: 0, standard: "Borosilicate funnel + filter paper" }
+]);
+const DISH_PRESETS = Object.freeze([
+  { type: "dish", capacityMl: 100, label: "100 mL", diameterMm: 90, heightMm: 35, graduationMl: 0, standard: "Porcelain evaporating dish" },
+  { type: "dish", capacityMl: 250, label: "250 mL", diameterMm: 120, heightMm: 45, graduationMl: 0, standard: "Porcelain evaporating dish" }
+]);
 const FREEZER_MIN_C = -273.15; // absolute zero — hard physical limit
 const FREEZER_MAX_C = 10;
 const FREEZER_DEFAULT_C = -20;
@@ -214,6 +224,8 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
   roundflask: { minC: -196, warnC: 455, burstC: 500, shockDeltaC: 160 },
   testtube:   { minC: -196, warnC: 410, burstC: 455, shockDeltaC: 160 },
   gaschamber: { minC: -269, warnC: 980, burstC: 1150, shockDeltaC: 280 },
+  funnel:     { minC: -70, warnC: 440, burstC: 485, shockDeltaC: 120 },
+  dish:       { minC: -70, warnC: 700, burstC: 900, shockDeltaC: 200 },
 });
 
 // v2.16.1 — every equipment's REAL cold/hot break limits (Abuzer: har
@@ -241,6 +253,8 @@ const EQUIPMENT_TEMP_LIMITS = Object.freeze({
   stirrer:    { material: "Steel plate · PTFE bar −200…+260 °C", coldC: 5, hotC: 50 },
   scale:      { material: "Balance electronics", coldC: 10, hotC: 30 },
   freezer:    { material: "Cryo chest (chamber −273.15…+10 °C)", coldC: -273.15, hotC: 50 },
+  funnel:     { material: "Borosilicate glass + paper", coldC: -70, hotC: 200 },
+  dish:       { material: "Glazed porcelain", coldC: -70, hotC: 900 },
   phprobe:    { material: "pH glass electrode — DO NOT FREEZE", coldC: 0, hotC: 80 },
   thermometer:{ material: "Alcohol thermometer", coldC: -70, hotC: 50 },
   dropper:    { material: "Glass + polypropylene bulb", coldC: -20, hotC: 135 },
@@ -449,7 +463,9 @@ let gaschamberSeq = 1;
 let burnerSeq = 1;
 let scaleSeq = 1;
 let stirrerSeq = 1; // v2.14.7 — ST### ids for magnetic stirrers
-let freezerSeq = 1; // v2.16.0 — FZ### ids for lab freezers
+let freezerSeq = 1;
+let funnelSeq = 1; // v2.21.0 — FN### filter funnels
+let dishSeq = 1; // v2.21.0 — ED### evaporating dishes // v2.16.0 — FZ### ids for lab freezers
 
 const defaultGasChamberSettings = {
   specId: "gas:nitrogen",
@@ -638,7 +654,7 @@ const defaultScaleSettings = {
 };
 
 function isLiquidVesselType(type) {
-  return type === "beaker" || type === "flask" || type === "roundflask" || type === "testtube";
+  return type === "beaker" || type === "flask" || type === "roundflask" || type === "testtube" || type === "dish"; // v2.21.0 dish holds liquid
 }
 
 function isBurnerMountableType(type) {
@@ -822,6 +838,14 @@ let spatula3DGroup = null;
 let spatulaGrainMesh = null;         // grain mound on the spoon
 let spatulaIceGroup = null;          // ice cubes on the spoon
 let spatulaTargetApparatus = null;
+
+// --- LITMUS PAPER STATE (v2.21.0) ---
+let isLitmusToolActive = false;
+let litmusBenchPos = new THREE.Vector3(1.35, 0.06, 2.45);
+let litmus3DGroup = null;
+let litmusStripMesh = null;      // the fresh strip in hand / resting
+let litmusStripKind = "blue";    // "red" | "blue" fresh strip chosen
+let litmusLastResult = null;     // {kind, before, after, verdict, vesselId, ph}
 const activeSolidStreams = [];       // falling grain-stream visuals
 
 // --- v2.20.0 EQUIPMENT PERSISTENCE (Abuzer: "ek uthata hoon to doosra
@@ -832,7 +856,7 @@ const activeSolidStreams = [];       // falling grain-stream visuals
 // (the one tool in hand). Switching/Escape/card-off PARKS the tool resting
 // on the bench (or stays dipped/mounted in its vessel); only Backspace
 // (return to storage) removes a tool. Clicking a resting tool picks it up.
-const toolPlaced = { dropper: false, spatula: false, thermometer: false, phmeter: false, gassyringe: false };
+const toolPlaced = { dropper: false, spatula: false, thermometer: false, phmeter: false, gassyringe: false, litmus: false };
 
 function savePlacedTools() {
   try {
@@ -844,6 +868,7 @@ function savePlacedTools() {
         thermometer: [thermometerBenchPos.x, thermometerBenchPos.z],
         phmeter: [phMeterBenchPos.x, phMeterBenchPos.z],
         gassyringe: [gasSyringeBenchPos.x, gasSyringeBenchPos.z],
+        litmus: [litmusBenchPos.x, litmusBenchPos.z],
       },
       mounted: {
         dropper: pipetteMountedContainerId, thermometer: thermometerMountedContainerId,
@@ -892,6 +917,11 @@ function parkToolResting(name) {
       gasSyringe3DGroup.rotation.z = gasSyringeBenchRotZ;
     }
     if (gasSyringe3DGroup) gasSyringe3DGroup.visible = toolPlaced.gassyringe;
+  } else if (name === "litmus") {
+    if (litmus3DGroup) {
+      litmus3DGroup.position.copy(litmusBenchPos);
+      litmus3DGroup.visible = toolPlaced.litmus;
+    }
   }
   savePlacedTools();
 }
@@ -910,7 +940,7 @@ function restorePlacedTools() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("lab_tools_placed_v1") || "null"); } catch {}
   if (!saved?.placed) return;
-  const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos };
+  const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos, litmus: litmusBenchPos };
   for (const name of Object.keys(toolPlaced)) {
     if (!saved.placed[name]) continue;
     toolPlaced[name] = true;
@@ -949,7 +979,7 @@ function restorePlacedTools() {
 // localStorage. Boot defaults only when no valid save exists.
 let benchRestoreInProgress = false;
 const BENCH_SAVE_KEY = "lab_bench_apparatus_v1";
-const BENCH_TYPES = ["beaker","flask","roundflask","testtube","gaschamber","burner","scale","stirrer","freezer"];
+const BENCH_TYPES = ["beaker","flask","roundflask","testtube","gaschamber","burner","scale","stirrer","freezer","funnel","dish"]; // v2.21.0
 
 function bumpSeqForId(type, id) {
   const n = parseInt(String(id).replace(/\D/g, ""), 10);
@@ -963,6 +993,8 @@ function bumpSeqForId(type, id) {
   else if (type === "scale") scaleSeq = Math.max(scaleSeq, next);
   else if (type === "stirrer") stirrerSeq = Math.max(stirrerSeq, next);
   else if (type === "freezer") freezerSeq = Math.max(freezerSeq, next);
+  else if (type === "funnel") funnelSeq = Math.max(funnelSeq, next);
+  else if (type === "dish") dishSeq = Math.max(dishSeq, next);
   else beakerSeq = Math.max(beakerSeq, next);
 }
 
@@ -1217,6 +1249,8 @@ function getApparatusDisplayName(item) {
     const label = mix ? mix.summary : getGasChamberSpecById(item.gasState?.specId).symbol;
     return `${item.preset.label} Gas Chamber (${label})`;
   }
+  if (item.type === "funnel") return `${item.preset.label} Filter Funnel`;
+  if (item.type === "dish") return `${item.preset.label} Evaporating Dish`;
   const kind = item.type === "flask"
     ? "Flask"
     : (item.type === "roundflask"
@@ -1226,19 +1260,10 @@ function getApparatusDisplayName(item) {
 }
 
 function getPreset(type, capacity) {
-  const list = type === "flask"
-    ? FLASK_PRESETS
-    : (type === "roundflask"
-      ? ROUNDFLASK_PRESETS
-      : (type === "testtube"
-        ? TESTTUBE_PRESETS
-        : (type === "gaschamber"
-          ? GASCHAMBER_PRESETS
-          : (type === "scale"
-              ? SCALE_PRESETS
-              : (type === "stirrer"
-                ? STIRRER_PRESETS
-                : (type === "burner" ? BURNER_PRESETS : (type === "freezer" ? FREEZER_PRESETS : BEAKER_PRESETS)))))));
+  const lists = { flask: FLASK_PRESETS, roundflask: ROUNDFLASK_PRESETS, testtube: TESTTUBE_PRESETS,
+    gaschamber: GASCHAMBER_PRESETS, scale: SCALE_PRESETS, stirrer: STIRRER_PRESETS,
+    burner: BURNER_PRESETS, freezer: FREEZER_PRESETS, funnel: FUNNEL_PRESETS, dish: DISH_PRESETS };
+  const list = lists[type] || BEAKER_PRESETS;
   return list.find(p => p.capacityMl === Number(capacity)) || list[0];
 }
 
@@ -9353,6 +9378,12 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
   if (preset.type === "gaschamber") {
     return create3DGasChamberGroup(preset, id);
   }
+  if (preset.type === "funnel") {
+    return create3DFunnelGroup(preset, id);
+  }
+  if (preset.type === "dish") {
+    return create3DDishGroup(preset, id);
+  }
   const isFlask = preset.type === "flask";
   const isRoundFlask = preset.type === "roundflask";
   const isTestTube = preset.type === "testtube";
@@ -9452,6 +9483,100 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
     }
   });
 
+  return group;
+}
+
+// v2.21.0 — filter funnel on a ring stand: glass cone + stem, white
+// filter-paper cone inside, residue pile appears on the paper.
+function create3DFunnelGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Filter Funnel ${id} · ${preset.label}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = "funnel";
+  group.userData.capacityMl = preset.capacityMl;
+  const rTop = (preset.diameterMm / 2) * SCALE_FACTOR; // 0.48
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0xdbeafe, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x5c6774, roughness: 0.4, metalness: 0.85 });
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.55, metalness: 0.35 });
+  // Stand: heavy base + rod + ring holding the cone.
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.05, 40), graphite);
+  base.position.y = 0.025; base.castShadow = true; group.add(base);
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.55, 16), steel);
+  rod.position.set(-0.38, 0.8, 0); rod.castShadow = true; group.add(rod);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(rTop * 0.72, 0.022, 12, 48), steel);
+  ring.rotation.x = Math.PI / 2; ring.position.y = 1.02; group.add(ring);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 12), steel);
+  arm.rotation.z = Math.PI / 2; arm.position.set(-0.2, 1.02, 0); group.add(arm);
+  // Glass cone (open) + stem.
+  const conePts = [new THREE.Vector2(0.045, 0.62), new THREE.Vector2(rTop * 0.55, 1.0), new THREE.Vector2(rTop, 1.38), new THREE.Vector2(rTop * 1.02, 1.42)];
+  const cone = new THREE.Mesh(new THREE.LatheGeometry(conePts, 56), glass);
+  cone.renderOrder = 3; group.add(cone);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.032, 0.55, 20, 1, true), glass);
+  stem.position.y = 0.36; stem.renderOrder = 3; group.add(stem);
+  // Filter paper cone (white, slightly inside the glass).
+  const paperPts = [new THREE.Vector2(0.03, 0.68), new THREE.Vector2(rTop * 0.5, 1.0), new THREE.Vector2(rTop * 0.92, 1.34)];
+  const paper = new THREE.Mesh(new THREE.LatheGeometry(paperPts, 48),
+    new THREE.MeshStandardMaterial({ color: 0xf8f5ec, roughness: 0.95, side: THREE.DoubleSide }));
+  paper.name = "FilterPaper"; paper.renderOrder = 2.4; group.add(paper);
+  // Selection ring.
+  const sel = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
+    new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
+  sel.rotation.x = -Math.PI / 2; sel.scale.set(0.55, 0.55, 1); sel.position.y = 0.006;
+  sel.visible = false; sel.userData.isHighlightRing = true; group.add(sel);
+  group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
+  return group;
+}
+
+// Residue on filter paper: coloured pile cone inside the funnel.
+function syncFilterResidueVisual(item) {
+  if (!item?.group || item.type !== "funnel") return;
+  const piles = ensureSolidPiles(item);
+  const entries = Object.entries(piles).filter(([, g]) => g > 0.005);
+  const sig = entries.map(([k, g]) => `${k}:${Math.round(g * 20)}`).join("|");
+  if (sig === item._residueSig) return;
+  item._residueSig = sig;
+  let g = item.group.children.find(c => c.name === "FilterResidueGroup");
+  if (g) { item.group.remove(g); g.traverse(c => { c.geometry?.dispose?.(); c.material?.dispose?.(); }); }
+  if (!entries.length) return;
+  g = new THREE.Group(); g.name = "FilterResidueGroup";
+  entries.forEach(([sid, grams], idx) => {
+    const solid = SOLID_STOCK[sid]; if (!solid) return;
+    const radius = Math.min(0.3, 0.09 + 0.13 * Math.cbrt(grams / 5));
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, radius * 0.7, 36),
+      new THREE.MeshStandardMaterial({ color: solid.colorHex, roughness: 0.95 }));
+    cone.position.set(idx ? 0.12 : 0, 0.86 + radius * 0.3, idx ? 0.08 : 0);
+    cone.renderOrder = 2.6; g.add(cone);
+  });
+  g.traverse(c => { if (c.isMesh) { c.userData.beakerId = item.id; c.frustumCulled = false; } });
+  item.group.add(g);
+}
+
+// v2.21.0 — porcelain evaporating dish: shallow white bowl + pouring lip,
+// thermal badge like other vessels. Liquid uses the default cylinder mesh.
+function create3DDishGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Evaporating Dish ${id} · ${preset.label}`;
+  group.userData.beakerId = id;
+  group.userData.apparatusType = "dish";
+  group.userData.capacityMl = preset.capacityMl;
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const porcelain = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.32, metalness: 0.02, side: THREE.DoubleSide });
+  const pts = [
+    new THREE.Vector2(0, 0.012), new THREE.Vector2(r * 0.45, 0.012),
+    new THREE.Vector2(r * 0.72, h * 0.35), new THREE.Vector2(r * 0.94, h * 0.8),
+    new THREE.Vector2(r, h), new THREE.Vector2(r * 0.96, h),
+    new THREE.Vector2(r * 0.88, h * 0.72), new THREE.Vector2(r * 0.6, h * 0.3),
+    new THREE.Vector2(0, h * 0.22),
+  ];
+  const bowl = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), porcelain);
+  bowl.castShadow = true; bowl.receiveShadow = true; bowl.renderOrder = 1.5; group.add(bowl);
+  const sel = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
+    new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
+  sel.rotation.x = -Math.PI / 2; sel.scale.set(r * 1.18, r * 1.18, 1); sel.position.y = 0.006;
+  sel.visible = false; sel.userData.isHighlightRing = true; group.add(sel);
+  attachVesselThermalBadge(group, preset, { radius: r, height: Math.max(h, 0.42) }, id);
+  group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
   return group;
 }
 
@@ -9807,6 +9932,7 @@ function toggleGasSyringeTool(forceState) {
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
+    if (isLitmusToolActive) toggleLitmusTool(false); // v2.21.0
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
     isGasSyringeHeld = true;
@@ -10358,6 +10484,16 @@ function generateNextId(type) {
     freezerSeq++;
     return id;
   }
+  if (type === "funnel") {
+    const id = `FN${String(funnelSeq).padStart(3, "0")}`;
+    funnelSeq++;
+    return id;
+  }
+  if (type === "dish") {
+    const id = `ED${String(dishSeq).padStart(3, "0")}`;
+    dishSeq++;
+    return id;
+  }
   const id = `B${String(beakerSeq).padStart(3, "0")}`;
   beakerSeq++;
   return id;
@@ -10813,7 +10949,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           locked: false         // control lock (real ULT freezers have it)
         }
       : null,
-    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "stirrer" || preset.type === "freezer" || preset.type === "gaschamber")
+    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "stirrer" || preset.type === "freezer" || preset.type === "gaschamber" || preset.type === "funnel")
       ? null
       : {
           volumeMl: initialLiquidMl,
@@ -11521,6 +11657,7 @@ function togglePipetteTool(forceState) {
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
+    if (isLitmusToolActive) toggleLitmusTool(false); // v2.21.0
     // v2.14.11 — a card click re-holds even a mounted tool: the card is the
     // recovery path; "click the 12 px stem in the scene" is not one. The
     // scene pickup stays as well.
@@ -12789,6 +12926,7 @@ function tickDissolving(simDt) {
   let anyChanged = false;
   for (const item of activeApparatusMap.values()) {
     if (!item || item.deleted || !item.liquid) continue;
+    if (tickCrystallisation(item)) anyChanged = true; // v2.21.0 evaporation → crystals
     const piles = ensureSolidPiles(item);
     const entries = Object.entries(piles).filter(([, g]) => g > 0.001);
     if (!entries.length) continue;
@@ -12899,6 +13037,319 @@ function tickDissolving(simDt) {
   }
 }
 
+// ── v2.21.0 LITMUS + SEPARATION (Abuzer: litmus paper add karo; liquid
+// mein se solid nikalne ke lab auzar add karo) ─────────────────────────
+// Litmus = indicator only (acid/base, honest range), pH meter = exact.
+// Filtration separates UNDISSOLVED solid (residue on paper) from liquid
+// (filtrate); dissolved solid passes through — that needs evaporation /
+// crystallisation in the dish. Mass + volume conserved in both.
+const LITMUS_COLORS = { red: 0xe2483d, blue: 0x3d6fe2 };
+
+function initLitmus3DModel() {
+  if (litmus3DGroup || !scene) return;
+  const group = new THREE.Group();
+  group.name = "LitmusPaper";
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.55, metalness: 0.35 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.3, metalness: 0.95 });
+  // Strip holder tray with red + blue strip stacks.
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.34), graphite);
+  tray.position.y = 0.025; tray.castShadow = true; group.add(tray);
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.02, 0.38), gold);
+  rim.position.y = 0.008; group.add(rim);
+  for (const [kind, x] of [["red", -0.16], ["blue", 0.16]]) {
+    const stack = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.035, 0.28),
+      new THREE.MeshStandardMaterial({ color: LITMUS_COLORS[kind], roughness: 0.9 }));
+    stack.position.set(x, 0.07, 0); stack.castShadow = true; group.add(stack);
+  }
+  // Fresh strip standing in the holder, tip colour = chosen kind / result.
+  litmusStripMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.48, 0.012),
+    new THREE.MeshStandardMaterial({ color: LITMUS_COLORS[litmusStripKind], roughness: 0.9 }));
+  litmusStripMesh.position.set(0, 0.3, -0.1);
+  litmusStripMesh.rotation.z = 0.1;
+  litmusStripMesh.castShadow = true;
+  group.add(litmusStripMesh);
+  group.position.copy(litmusBenchPos);
+  group.visible = toolPlaced.litmus;
+  group.traverse(c => { if (c.isMesh) c.frustumCulled = false; });
+  scene.add(group);
+  litmus3DGroup = group;
+}
+
+function syncLitmusPanel() {
+  const line = $("#litmus-result-line");
+  if (line && litmusLastResult) line.textContent = litmusLastResult.text;
+  $("#litmus-red-btn")?.classList.toggle("is-active", litmusStripKind === "red");
+  $("#litmus-blue-btn")?.classList.toggle("is-active", litmusStripKind === "blue");
+  if (litmusStripMesh && !litmusLastResult) litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusStripKind]);
+}
+
+function chooseLitmusStrip(kind) {
+  litmusStripKind = kind === "red" ? "red" : "blue";
+  litmusLastResult = null; // fresh strip, old result gone
+  if (litmusStripMesh) litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusStripKind]);
+  const line = $("#litmus-result-line");
+  if (line) line.textContent = `Fresh ${litmusStripKind} strip ready — vessel select karke Dip dabao.`;
+  syncLitmusPanel();
+}
+
+function toggleLitmusTool(forceState) {
+  isLitmusToolActive = typeof forceState === "boolean" ? forceState : !isLitmusToolActive;
+  if (isLitmusToolActive) {
+    toolPlaced.litmus = true; savePlacedTools();
+    if (isPlacementActive) togglePlacementMode(false);
+    if (isPipetteToolActive) togglePipetteTool(false);
+    if (isGasSyringeToolActive) toggleGasSyringeTool(false);
+    if (isThermometerToolActive) toggleThermometerTool(false);
+    if (isPhMeterToolActive) togglePhMeterTool(false);
+    if (isSpatulaToolActive) toggleSpatulaTool(false);
+    showToast("Litmus: fresh red ya blue strip lo, vessel select karo, Dip dabao — Red→Blue base, Blue→Red acid", 4800);
+  } else {
+    parkToolResting("litmus"); // stays on bench, never despawns (v2.20 rule)
+  }
+  $("#card-litmus")?.classList.toggle("is-active", isLitmusToolActive);
+  if (litmus3DGroup) litmus3DGroup.visible = toolPlaced.litmus;
+  syncLitmusPanel();
+  updateApparatusActionDock(activeApparatusType);
+}
+
+// Dip the fresh strip into the selected (or first liquid) vessel.
+// Real litmus: blue→red in acid (pH < ~4.5), red→blue in base
+// (pH > ~8.3), no clear change near neutral. Indicator, not exact pH.
+function dipLitmusStrip() {
+  if (!isLitmusToolActive) toggleLitmusTool(true);
+  const selected = activeApparatusMap.get(selectedApparatusId);
+  const target = (selected?.liquid && selected.liquid.volumeMl > 0.005)
+    ? selected
+    : [...activeApparatusMap.values()].find(i => !i.deleted && i.liquid && i.liquid.volumeMl > 0.005);
+  if (!target) { showToast("Pehle kisi vessel mein liquid dalo, phir litmus dip karo"); return false; }
+  syncLiquidChemistry(target);
+  const ph = target.liquid.pH;
+  const before = litmusStripKind;
+  let after = before, verdict;
+  if (ph < 4.5) { after = "red"; verdict = "ACID hai"; }
+  else if (ph > 8.3) { after = "blue"; verdict = "BASE hai"; }
+  else verdict = "neutral ke qareeb hai — litmus par saaf change nahi";
+  const changed = after !== before;
+  if (litmusStripMesh) {
+    litmusStripMesh.material.color.setHex(LITMUS_COLORS[after]);
+    // Dip pose over the vessel mouth, then it rests back in the holder.
+    litmus3DGroup.position.set(target.position.x + 0.55, (target.baseY || 0) + 0.15, target.position.z + 0.35);
+    litmusBenchPos.copy(litmus3DGroup.position);
+  }
+  const range = ph < 4.5 ? "pH lagbhag 4.5 se kam" : (ph > 8.3 ? "pH lagbhag 8.3 se zyada" : "pH lagbhag 4.5–8.3 ke darmiyan");
+  const text = changed
+    ? `${before === "red" ? "Red" : "Blue"} strip → ${after === "red" ? "RED" : "BLUE"} ho gayi (${target.id}) — liquid ${verdict}, ${range}. Exact pH ke liye pH Meter use karo.`
+    : `${before === "red" ? "Red" : "Blue"} strip ${before} hi rahi (${target.id}) — liquid ${verdict}, ${range}. Exact pH ke liye pH Meter use karo.`;
+  litmusLastResult = { kind: before, before, after, changed, verdict, vesselId: target.id, ph, text };
+  const line = $("#litmus-result-line");
+  if (line) line.textContent = text;
+  showToast(text, 5600);
+  playLabImpactSound("glass_metal");
+  savePlacedTools();
+  return true;
+}
+
+// ── Filtration ────────────────────────────────────────────────────────
+function getSeparationVessels() {
+  return [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid);
+}
+function getSelectedFunnel() {
+  const sel = activeApparatusMap.get(selectedApparatusId);
+  if (sel?.type === "funnel") return sel;
+  return [...activeApparatusMap.values()].find(i => !i.deleted && i.type === "funnel") || null;
+}
+function syncFilterPanel() {
+  const srcSel = $("#filter-source-select"), recSel = $("#filter-receiver-select");
+  if (!srcSel || !recSel) return;
+  const vessels = getSeparationVessels();
+  const keep = (sel, prefer) => {
+    const cur = sel.value;
+    sel.innerHTML = vessels.map(v => `<option value="${v.id}">${v.id} · ${getApparatusDisplayName(v)} · ${Math.round(v.liquid.volumeMl)} mL</option>`).join("");
+    if (vessels.some(v => v.id === cur)) sel.value = cur;
+    else if (prefer && vessels.some(v => v.id === prefer)) sel.value = prefer;
+  };
+  const withPile = vessels.find(v => solidPileTotalG(v) > 0.005);
+  keep(srcSel, withPile?.id || vessels[0]?.id);
+  keep(recSel, vessels.find(v => v.id !== srcSel.value && v.liquid.volumeMl <= 0.005)?.id || vessels.find(v => v.id !== srcSel.value)?.id);
+  const funnel = getSelectedFunnel();
+  const line = $("#filter-residue-line");
+  if (line) {
+    const residue = funnel ? solidPileTotalG(funnel) : 0;
+    line.textContent = !funnel
+      ? "Pehle Filter Funnel bench par add karo (card double-click / drag)."
+      : residue > 0.005
+        ? `Residue filter paper par: ${solidPileLabel(funnel)} — spatula se scoop karke tol sakte ho.`
+        : "Filter paper khali hai — source vessel choose karke FILTER dabao.";
+  }
+}
+
+// Filter source → receiver through the funnel. Liquid + dissolved
+// solid (filtrate) moves; undissolved piles stay on the paper
+// (residue). Volume and grams conserved exactly.
+function runFiltration() {
+  const funnel = getSelectedFunnel();
+  if (!funnel) { showToast("Pehle Filter Funnel bench par add karo"); return false; }
+  const source = activeApparatusMap.get($("#filter-source-select")?.value);
+  const receiver = activeApparatusMap.get($("#filter-receiver-select")?.value);
+  if (!source?.liquid || !receiver?.liquid) { showToast("Source aur receiver vessel choose karo"); return false; }
+  if (source.id === receiver.id) { showToast("Source aur receiver alag vessel hone chahiye"); return false; }
+  if (source.liquid.volumeMl <= 0.005 && solidPileTotalG(source) <= 0.005) {
+    showToast(`${source.id} khali hai — filter karne ko kuch nahi`); return false;
+  }
+  if (isLiquidFrozen(source)) { showToast(`${source.id} frozen hai — pehle melt karo, phir filter karo`); return false; }
+  const roomMl = receiver.capacityMl - receiver.liquid.volumeMl;
+  if (source.liquid.volumeMl > roomMl + 0.01) {
+    showToast(`${receiver.id} mein sirf ${Math.round(roomMl)} mL jagah hai, source mein ${Math.round(source.liquid.volumeMl)} mL hai — bara receiver lo`, 4800);
+    return false;
+  }
+  // Funnel sits over the receiver mouth while filtering (real setup).
+  funnel.position.x = receiver.position.x; funnel.position.z = receiver.position.z;
+  funnel.baseY = (receiver.baseY || 0) + receiver.preset.heightMm * SCALE_FACTOR * 0.55;
+  funnel.group.position.set(funnel.position.x, funnel.baseY, funnel.position.z);
+  const filtrateMl = source.liquid.volumeMl;
+  const residueBefore = { ...ensureSolidPiles(source) };
+  const residueG = Object.values(residueBefore).reduce((a, g) => a + g, 0);
+  // Filtrate: whole liquid (dissolved solid included) moves to receiver.
+  ensureLiquidChemistry(source); ensureLiquidChemistry(receiver);
+  const totalComp = totalLiquidComposition(source);
+  const recvVolBefore = receiver.liquid.volumeMl;
+  receiver.liquid.chemComposition = addChemComposition(receiver.liquid.chemComposition, totalComp);
+  if (receiver.liquid.layers) {
+    receiver.liquid.chemComposition = addChemComposition(receiver.liquid.chemComposition, receiver.liquid.layers.chemComposition);
+    receiver.liquid.layers = null; receiver.liquid.mixedness = 1;
+  }
+  receiver.liquid.volumeMl = recvVolBefore + filtrateMl;
+  if (filtrateMl > 0.005 && recvVolBefore <= 0.005) {
+    receiver.liquid.color.copy(source.liquid.color);
+    receiver.liquid.temperatureC = source.liquid.temperatureC;
+  }
+  source.liquid.volumeMl = 0;
+  source.liquid.chemComposition = emptyChemComposition();
+  source.liquid.layers = null; source.liquid.mixedness = 1;
+  // Residue: undissolved piles move onto the filter paper.
+  const funnelPiles = ensureSolidPiles(funnel);
+  for (const [sid, g] of Object.entries(residueBefore)) {
+    if (g > 0.005) funnelPiles[sid] = (funnelPiles[sid] || 0) + g;
+  }
+  source.solidPiles = {};
+  source._solidPileSig = null; funnel._residueSig = null;
+  syncLiquidChemistry(source); syncLiquidChemistry(receiver);
+  updateApparatusLiquid(source); updateApparatusLiquid(receiver);
+  syncSolidPileVisual(source); syncFilterResidueVisual(funnel);
+  syncVesselThermalBadge(source, true); syncVesselThermalBadge(receiver, true);
+  selectApparatus(funnel.id, { focus: false });
+  updateUI(); syncFilterPanel(); saveBenchApparatus();
+  showToast(residueG > 0.005
+    ? `Filtered: ${Math.round(filtrateMl)} mL filtrate ${receiver.id} mein, ${formatGrams(residueG)} residue filter paper par. Dissolved solid liquid ke saath gaya.`
+    : `Filtered: ${Math.round(filtrateMl)} mL ${receiver.id} mein gaya, paper par kuch nahi ruka — solid dissolved tha, wo liquid ke saath guzar gaya.`, 6200);
+  playLabImpactSound("glass_metal");
+  return true;
+}
+
+// Scoop residue / crystals with the spatula at exact grams (dose auto-set).
+function scoopSeparationSolid(item, label) {
+  if (!item) { showToast(`Pehle ${label} bench par add karo`); return false; }
+  const piles = ensureSolidPiles(item);
+  const solidId = dominantSolidId(item);
+  if (!solidId || piles[solidId] <= 0.005) { showToast(`${label} par koi solid nahi hai`); return false; }
+  if (spatulaLoad.grams > 0.001 && spatulaLoad.solidId !== solidId) {
+    showToast(`Spatula par pehle se ${formatGrams(spatulaLoad.grams)} hai — pehle Drop/Return karo`, 4200);
+    return false;
+  }
+  const grams = Math.round(piles[solidId] * 1000) / 1000;
+  setSpatulaDose(Math.min(100, Math.max(0.1, grams)), false);
+  if (!loadSpatula(solidId, grams, `from ${label} (${item.id})`)) return false;
+  piles[solidId] = Math.max(0, piles[solidId] - grams);
+  if (piles[solidId] <= 0.005) delete piles[solidId];
+  item._solidPileSig = null; item._residueSig = null;
+  syncSolidPileVisual(item); syncFilterResidueVisual(item);
+  if (!isSpatulaToolActive) toggleSpatulaTool(true);
+  syncFilterPanel(); syncDishPanel(); saveBenchApparatus();
+  return true;
+}
+
+// ── Evaporating dish / crystallisation ────────────────────────────────
+function getSelectedDish() {
+  const sel = activeApparatusMap.get(selectedApparatusId);
+  if (sel?.type === "dish") return sel;
+  return [...activeApparatusMap.values()].find(i => !i.deleted && i.type === "dish") || null;
+}
+function syncDishPanel() {
+  const line = $("#dish-status-line");
+  if (!line) return;
+  const dish = getSelectedDish();
+  if (!dish) { line.textContent = "Pehle Evaporating Dish bench par add karo (card double-click / drag)."; return; }
+  const crystals = solidPileTotalG(dish);
+  const vol = dish.liquid?.volumeMl ?? 0;
+  line.textContent = crystals > 0.005
+    ? `${dish.id}: crystals ${solidPileLabel(dish)} · liquid ${Math.round(vol)} mL bacha hai${vol > 0.5 ? " (mother liquor)" : " — dry hai, burner band karo"}. Spatula se scoop karke tol lo.`
+    : vol > 0.005
+      ? `${dish.id}: ${Math.round(vol)} mL solution hai — dish burner par rakho, halki aanch do, pani urega aur crystals banenge.`
+      : `${dish.id} khali hai — dropper se solution dalo, dish burner par rakho, halki aanch do.`;
+}
+
+// Place the dish on a burner (beginner path; dragging also works).
+function placeDishOnBurner() {
+  const dish = getSelectedDish();
+  if (!dish) { showToast("Pehle Evaporating Dish bench par add karo"); return false; }
+  const burner = [...activeApparatusMap.values()].find(i => !i.deleted && i.type === "burner" && !getVesselMountedOnBurner(i.id));
+  if (!burner) { showToast("Pehle Heating & Weighing se Burner add karo, phir dish us par rakho", 4600); return false; }
+  dish.mountedOnBurnerId = burner.id;
+  dish.mountedOnScaleId = dish.mountedOnStirrerId = dish.mountedOnFreezerId = null;
+  dish.position.x = burner.position.x; dish.position.z = burner.position.z;
+  dish.baseY = burner.burnerState?.crownWorldY ?? 1.48;
+  dish.group.position.set(dish.position.x, dish.baseY, dish.position.z);
+  selectApparatus(dish.id, { focus: false });
+  updateUI(); syncDishPanel(); saveBenchApparatus();
+  showToast(`Evaporating Dish ${dish.id} burner par hai — halki aanch do, pani urega, crystals banenge`);
+  return true;
+}
+
+// Crystallisation: as water evaporates (boil-off), dissolved solid past
+// its solubility limit comes out as crystals (solid pile). Exact moles
+// move composition → pile, so grams are conserved. Runs inside
+// tickDissolving's loop via this helper.
+const SPECIES_TO_SOLID = { nacl: "nacl", cuso4: "cuso4", sugar: "sugar", naoh: "naoh" };
+function tickCrystallisation(item) {
+  const liq = item.liquid;
+  if (!liq || isLiquidFrozen(item)) return false;
+  ensureLiquidChemistry(item);
+  let changed = false;
+  for (const [species, solidId] of Object.entries(SPECIES_TO_SOLID)) {
+    const solid = SOLID_STOCK[solidId];
+    const dissolvedG = (liq.chemComposition[species] || 0) * solid.molarMassG;
+    if (dissolvedG <= 0.005) continue;
+    const canHoldG = (solid.solubilityG100ml * Math.max(0, liq.volumeMl)) / 100;
+    const excessG = dissolvedG - canHoldG;
+    if (excessG <= 0.005) continue;
+    const moles = excessG / solid.molarMassG;
+    liq.chemComposition[species] = Math.max(0, liq.chemComposition[species] - moles);
+    const piles = ensureSolidPiles(item);
+    piles[solidId] = (piles[solidId] || 0) + excessG;
+    changed = true;
+    if (!item._crystalToastShown) {
+      item._crystalToastShown = true;
+      showToast(`Crystals ban rahe hain ${item.id} mein — pani ur raha hai, ${solid.formula} solid ho raha hai. Poora dry hone se pehle burner band karna.`, 5600);
+    }
+  }
+  if (changed) {
+    syncLiquidChemistry(item);
+    item._solidPileSig = null;
+    syncSolidPileVisual(item);
+    syncDishPanel();
+  }
+  // Overheat honesty: dry crystals on a hot dish can scorch/decompose.
+  const pilesG = solidPileTotalG(item);
+  if (item.type === "dish" && pilesG > 0.005 && liq.volumeMl <= 0.5 && (liq.temperatureC ?? 0) > 180 && !item._dishScorchWarned) {
+    item._dishScorchWarned = true;
+    showToast(`⚠ ${item.id} dry hai aur ${Math.round(liq.temperatureC)} °C garam — burner band karo, crystals scorch ho sakte hain!`, 5200);
+  } else if ((liq.temperatureC ?? 0) < 120) {
+    item._dishScorchWarned = false;
+  }
+  return changed;
+}
+
+
 function toggleThermometerTool(forceState) {
   const previousActive = isThermometerToolActive;
   isThermometerToolActive = typeof forceState === "boolean" ? forceState : !isThermometerToolActive;
@@ -12913,6 +13364,7 @@ function toggleThermometerTool(forceState) {
     if (isPipetteToolActive) togglePipetteTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
+    if (isLitmusToolActive) toggleLitmusTool(false); // v2.21.0
     // v2.14.11 — a card click re-holds even a mounted tool (see dropper).
     isThermometerHeld = true;
     thermometerMountedContainerId = null;
@@ -13930,6 +14382,7 @@ function togglePhMeterTool(forceState) {
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false); // v2.17.0
+    if (isLitmusToolActive) toggleLitmusTool(false); // v2.21.0
     if (phMeter3DGroup) phMeter3DGroup.visible = true;
     // v2.20.0 — already dipped: stay dipped, reading continues.
     const autoTarget = phMeterMountedContainerId ? null : findAutoPhTarget();
@@ -14848,14 +15301,20 @@ function updateApparatusActionDock(type) {
     // v2.14.11 — and while the dropper tool is active at all: with an
     // empty parked dropper and a vessel selected, the bypass buttons were
     // hidden in exactly the state where the scene clicks cannot pick.
-    dropperExactDock.hidden = (type !== "dropper" && pipetteVolumeMl <= 0 && !isPipetteToolActive);
+    dropperExactDock.hidden = (type !== "dropper" && pipetteVolumeMl <= 0 && (!isPipetteToolActive || type === "funnel" || type === "dish" || type === "litmus"));
   }
 
   const spatulaExactDock = $("#spatula-exact-dock"); // v2.17.0
   if (spatulaExactDock) {
-    spatulaExactDock.hidden = (type !== "spatula" && !isSpatulaToolActive && spatulaLoad.grams <= 0);
+    spatulaExactDock.hidden = (type !== "spatula" && spatulaLoad.grams <= 0 && (!isSpatulaToolActive || type === "funnel" || type === "dish" || type === "litmus"));
   }
 
+  const litmusDock = $("#litmus-dock"); // v2.21.0
+  if (litmusDock) litmusDock.hidden = !(type === "litmus" || isLitmusToolActive);
+  const funnelDock = $("#funnel-dock");
+  if (funnelDock) { funnelDock.hidden = (type !== "funnel"); if (type === "funnel") syncFilterPanel(); }
+  const dishDock = $("#dish-dock");
+  if (dishDock) { dishDock.hidden = (type !== "dish"); if (type === "dish") syncDishPanel(); }
   const gasSyringeExactDock = $("#gassyringe-exact-dock");
   if (gasSyringeExactDock) {
     gasSyringeExactDock.hidden = (type !== "gassyringe");
@@ -14880,7 +15339,7 @@ function updateApparatusActionDock(type) {
   // v2.19.1 — spatula steps already carry the dose; the shared select
   // above them was a duplicate that pushed PICK/DROP below the fold.
   const capField = selectElem?.closest(".action-dock-field");
-  if (capField) capField.hidden = (type === "spatula");
+  if (capField) capField.hidden = (type === "spatula" || type === "litmus" || type === "funnel");
   if (type === "spatula" && updateApparatusActionDock._lastType !== "spatula") {
     requestAnimationFrame(() => dock.scrollIntoView({ block: "start", behavior: "smooth" }));
   }
@@ -15149,6 +15608,29 @@ function updateApparatusActionDock(type) {
         <option value="200" selected>20 L Lab Freezer (Cryo Cold Plate)</option>
       `;
     }
+  } else if (type === "litmus") { // v2.21.0
+    if (tagElem) tagElem.textContent = "LITMUS PAPER";
+    if (subElem) subElem.textContent = "Red / blue indicator strips · acid ya base";
+    if (primaryLabel) primaryLabel.textContent = isLitmusToolActive ? "Litmus Active in Lab" : "Use Litmus Paper";
+    syncLitmusPanel();
+  } else if (type === "funnel") { // v2.21.0
+    if (tagElem) tagElem.textContent = "FILTER FUNNEL + PAPER";
+    if (subElem) subElem.textContent = "Undissolved solid paper par, liquid neeche";
+    if (primaryLabel) primaryLabel.textContent = "Add Filter Funnel to Bench";
+    syncFilterPanel();
+  } else if (type === "dish") { // v2.21.0
+    if (tagElem) tagElem.textContent = "EVAPORATING DISH";
+    if (subElem) subElem.textContent = "Porcelain dish · evaporation / crystallisation";
+    if (labelElem) labelElem.textContent = "Dish Size:";
+    if (primaryLabel) primaryLabel.textContent = "Add Evaporating Dish to Bench";
+    if (selectElem) {
+      selectElem.innerHTML = `
+        <option value="100" selected>100 mL Dish (90 mm)</option>
+        <option value="250">250 mL Dish (120 mm)</option>
+      `;
+      selectElem.value = "100";
+    }
+    syncDishPanel();
   } else if (type === "labspec") {
     if (tagElem) tagElem.textContent = "ISO & DIN CHEMICAL LAB STANDARDS";
     if (subElem) subElem.textContent = "Borosilicate 3.3 · DIN 12331 · ISO 1773";
@@ -15190,6 +15672,9 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-labspec")?.classList.toggle("is-active", type === "labspec");
   $("#card-stirrer")?.classList.toggle("is-active", type === "stirrer");
   $("#card-freezer")?.classList.toggle("is-active", type === "freezer");
+  $("#card-litmus")?.classList.toggle("is-active", type === "litmus"); // v2.21.0
+  $("#card-funnel")?.classList.toggle("is-active", type === "funnel");
+  $("#card-dish")?.classList.toggle("is-active", type === "dish");
 
   updateApparatusActionDock(type);
 
@@ -15207,6 +15692,9 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isSpatula) { // v2.17.0
     toggleSpatulaTool(true);
     selectApparatus("spatula", { focus: false, render: false });
+  } else if (type === "litmus") { // v2.21.0
+    toggleLitmusTool(true);
+    selectApparatus("litmus", { focus: false, render: false });
   } else if (isGasSyringe) {
     toggleGasSyringeTool(true);
     selectApparatus("gassyringe", { focus: false, render: false });
@@ -15214,7 +15702,7 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isLabSpec) {
     // lab spec standard card
   } else {
-    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe" || selectedApparatusId === "phmeter" || selectedApparatusId === "spatula") selectApparatus(null);
+    if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe" || selectedApparatusId === "phmeter" || selectedApparatusId === "spatula" || selectedApparatusId === "litmus") selectApparatus(null);
 
     // v2.14.18 — make the dock-card selection real: a card click selects
     // the clicked type's vessel. If the current selection is not already
@@ -15245,6 +15733,8 @@ function setApparatusType(type, resetCapacity = true) {
     else if (isBurner) activeCap = 1200;
     else if (type === "stirrer") activeCap = 220;
     else if (type === "freezer") activeCap = 200;
+    else if (type === "funnel") activeCap = 100; // v2.21.0
+    else if (type === "dish") activeCap = 100;
     else activeCap = ($("#beaker-capacity-select")?.value || 250);
 
     const capSelect = $("#capacity-select");
@@ -17878,6 +18368,29 @@ function bindEventListeners() {
     startDockDrag(evt, "gaschamber", cap);
   });
 
+  // v2.21.0 — Litmus / Filter Funnel / Evaporating Dish cards
+  on($("#card-litmus"), "click", () => setApparatusType("litmus"));
+  on($("#card-funnel"), "click", () => setApparatusType("funnel"));
+  on($("#card-funnel"), "dblclick", () => { setApparatusType("funnel"); addApparatus("funnel", 100); syncFilterPanel(); });
+  on($("#card-funnel"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "funnel", 100);
+  });
+  on($("#card-dish"), "click", () => setApparatusType("dish"));
+  on($("#card-dish"), "dblclick", () => { setApparatusType("dish"); addApparatus("dish", 100); syncDishPanel(); });
+  on($("#card-dish"), "pointerdown", evt => {
+    if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
+    startDockDrag(evt, "dish", 100);
+  });
+  on($("#litmus-red-btn"), "click", () => chooseLitmusStrip("red"));
+  on($("#litmus-blue-btn"), "click", () => chooseLitmusStrip("blue"));
+  on($("#litmus-dip-btn"), "click", () => dipLitmusStrip());
+  on($("#filter-run-btn"), "click", () => runFiltration());
+  on($("#filter-scoop-btn"), "click", () => scoopSeparationSolid(getSelectedFunnel(), "Filter Funnel"));
+  on($("#dish-scoop-btn"), "click", () => scoopSeparationSolid(getSelectedDish(), "Evaporating Dish"));
+  on($("#dish-on-burner-btn"), "click", () => placeDishOnBurner());
+  on($("#filter-source-select"), "change", () => syncFilterPanel());
+
   // Gas slots 0–3 (v2.3): each slot has its own species + amount. Changing a slot
   // to a gas that is already in another slot merges into that slot instead of
   // duplicating it. Slot 0 stays the default for new chambers.
@@ -18299,6 +18812,12 @@ function bindEventListeners() {
     } else if (activeApparatusType === "testtube") {
       const cap = $("#apparatus-capacity-select")?.value || 25;
       addApparatus("testtube", cap);
+    } else if (activeApparatusType === "litmus") { // v2.21.0
+      toggleLitmusTool(!isLitmusToolActive);
+    } else if (activeApparatusType === "funnel") {
+      addApparatus("funnel", 100); syncFilterPanel();
+    } else if (activeApparatusType === "dish") {
+      addApparatus("dish", $("#apparatus-capacity-select")?.value || 100); syncDishPanel();
     } else if (activeApparatusType === "spatula") { // v2.17.0
       toggleSpatulaTool(!isSpatulaToolActive);
     } else if (activeApparatusType === "dropper") {
@@ -18722,6 +19241,7 @@ function bindEventListeners() {
         thermometer: tool("thermometer", thermometer3DGroup, isThermometerToolActive, isThermometerHeld, thermometerMountedContainerId),
         phmeter: tool("phmeter", phMeter3DGroup, isPhMeterToolActive, isPhMeterHeld, phMeterMountedContainerId),
         gassyringe: tool("gassyringe", gasSyringe3DGroup, isGasSyringeToolActive, isGasSyringeHeld, gasSyringeMountedContainerId),
+        litmus: tool("litmus", litmus3DGroup, isLitmusToolActive, false, null), // v2.21.0
       },
       apparatus: [...activeApparatusMap.values()].filter(i => !i.deleted).map(i => ({
         id: i.id, type: i.type, visible: !!i.group?.visible,
@@ -18773,6 +19293,26 @@ function bindEventListeners() {
         screen: (() => { if (!sc.group || !camera || !renderer) return null; const v = sc.group.position.clone(); v.y += 0.5; v.project(camera); const el = renderer.domElement; const rect = el.getBoundingClientRect(); return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) }; })(),
         grossMassG: tel.grossMassG, netMassG: tel.netMassG, tareOffsetG: tel.tareOffsetG };
     }),
+    toast: document.querySelector("#toast")?.textContent ?? "",
+  });
+  // v2.21.0 probe hook (read-only): litmus + funnel residue + dish crystals.
+  window.__labSeparation = () => ({
+    litmus: { active: isLitmusToolActive, placed: toolPlaced.litmus, visible: !!litmus3DGroup?.visible,
+      stripKind: litmusStripKind, result: litmusLastResult,
+      resultText: document.querySelector("#litmus-result-line")?.textContent ?? null },
+    funnels: [...activeApparatusMap.values()].filter(i => !i.deleted && i.type === "funnel").map(i => ({
+      id: i.id, residue: { ...ensureSolidPiles(i) }, residueG: solidPileTotalG(i),
+      residueVisible: !!i.group?.children.find(c => c.name === "FilterResidueGroup"),
+      pos: i.group.position.toArray().map(v => +v.toFixed(3)) })),
+    dishes: [...activeApparatusMap.values()].filter(i => !i.deleted && i.type === "dish").map(i => ({
+      id: i.id, volumeMl: i.liquid?.volumeMl ?? null, tempC: i.liquid?.temperatureC ?? null,
+      pH: i.liquid?.pH ?? null, composition: { ...totalLiquidComposition(i) },
+      crystals: { ...ensureSolidPiles(i) }, crystalsG: solidPileTotalG(i),
+      mountedOnBurnerId: i.mountedOnBurnerId ?? null })),
+    filterSource: document.querySelector("#filter-source-select")?.value ?? null,
+    filterReceiver: document.querySelector("#filter-receiver-select")?.value ?? null,
+    residueText: document.querySelector("#filter-residue-line")?.textContent ?? null,
+    dishText: document.querySelector("#dish-status-line")?.textContent ?? null,
     toast: document.querySelector("#toast")?.textContent ?? "",
   });
   on($("#ph-exit-btn"), "click", () => togglePhMeterTool(false));
@@ -18923,6 +19463,14 @@ function bindEventListeners() {
         showToast("Spatula returned to dock storage");
         return;
       }
+      if (isLitmusToolActive || selectedApparatusId === "litmus") { // v2.21.0
+        evt.preventDefault();
+        toggleLitmusTool(false);
+        removeToolFromLab("litmus");
+        if (selectedApparatusId === "litmus") selectApparatus(null);
+        showToast("Litmus Paper returned to dock storage");
+        return;
+      }
       if (isPhMeterToolActive || selectedApparatusId === "phmeter") {
         evt.preventDefault();
         togglePhMeterTool(false);
@@ -18974,7 +19522,7 @@ function bindEventListeners() {
       // no vessel scene-selected, so a null selection must resolve through
       // lastSelectedApparatusId (refreshed by setApparatusType) instead of
       // falling through to the tool blocks below.
-      if (!deleteTargetId || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe" || deleteTargetId === "phmeter" || deleteTargetId === "spatula") {
+      if (!deleteTargetId || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe" || deleteTargetId === "phmeter" || deleteTargetId === "spatula" || deleteTargetId === "litmus") {
         deleteTargetId = lastSelectedApparatusId && activeApparatusMap.has(lastSelectedApparatusId) ? lastSelectedApparatusId : null;
       }
       if (deleteTargetId && deleteTargetId !== "dropper" && deleteTargetId !== "thermometer" && deleteTargetId !== "gassyringe") {
@@ -19383,6 +19931,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`)
   initPlacementReticle();
   initPipette3DModel();
   initSpatula3DModel(); // v2.17.0
+  initLitmus3DModel(); // v2.21.0
   initThermometer3DModel();
   initPhMeter3DModel();
   initGasSyringe3DModel();

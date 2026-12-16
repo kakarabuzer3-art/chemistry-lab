@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.20.1 · 2026-12-16</span>
+              <span class="version-text">v2.21.0 · 2026-12-16</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -306,6 +306,56 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">pH Meter</strong>
+              </div>
+            </article>
+
+
+            <!-- Card 5b: Litmus Paper (v2.21.0 — red/blue indicator strips) -->
+            <article class="measuring-card" id="card-litmus" data-type="litmus" tabindex="0" role="button" aria-label="Select Litmus Paper (acid or base test)">
+              <div class="card-header-row">
+                <div class="card-type-icon litmus-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <rect x="5" y="3" width="5" height="18" rx="1" stroke="currentColor" stroke-width="1.6"/>
+                    <rect x="14" y="3" width="5" height="18" rx="1" stroke="currentColor" stroke-width="1.6"/>
+                    <path d="M5 15h5M14 15h5" stroke="currentColor" stroke-width="1.4"/>
+                  </svg>
+                </div>
+                <span class="card-badges"><span class="card-standard-badge">Acid / Base</span></span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Litmus Paper</strong>
+              </div>
+            </article>
+
+            <!-- Card 5c: Filtration Funnel (v2.21.0 — undissolved solid out of liquid) -->
+            <article class="measuring-card" id="card-funnel" data-type="funnel" tabindex="0" role="button" aria-label="Select Filtration Funnel with filter paper">
+              <div class="card-header-row">
+                <div class="card-type-icon funnel-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M4 4h16l-6.5 8v6l-3 2v-8L4 4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M7 8h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-badges"><span class="card-standard-badge">Filter</span></span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Filter Funnel</strong>
+              </div>
+            </article>
+
+            <!-- Card 5d: Evaporating Dish (v2.21.0 — dissolved solid back as crystals) -->
+            <article class="measuring-card" id="card-dish" data-type="dish" tabindex="0" role="button" aria-label="Select Evaporating Dish (crystallisation)">
+              <div class="card-header-row">
+                <div class="card-type-icon dish-accent">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M3 10h18c0 5-4 9-9 9s-9-4-9-9Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M8 6c0-1.5 1.5-1.5 1.5-3M13 6c0-1.5 1.5-1.5 1.5-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="card-badges"><span class="card-standard-badge">Crystals</span></span>
+              </div>
+              <div class="card-info">
+                <strong class="card-title">Evaporating Dish</strong>
               </div>
             </article>
 
@@ -498,6 +548,45 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="spatula-load-line" id="spatula-load-line">Spatula empty — PICK (P) scoops from stock, or click a vessel / pan pile to pick from there.</div>
                 <div class="spatula-hover-line" id="spatula-hover-line" hidden></div>
                 <div class="dock-dropper-hint">Pick from one place, drop to another. Weigh: vessel on balance → TARE → Pick + Drop = exact grams. Click pile = pick · Right-click = drop · P / D.</div>
+              </div>
+
+
+              <!-- Litmus Paper Controls (v2.21.0) -->
+              <div class="transfer-dose-section" id="litmus-dock" hidden>
+                <div class="dose-subheading">Litmus test — acid ya base?</div>
+                <div class="dock-transfer-actions">
+                  <button class="dock-action-btn litmus-red-btn" id="litmus-red-btn" type="button">🔴 Red strip</button>
+                  <button class="dock-action-btn litmus-blue-btn" id="litmus-blue-btn" type="button">🔵 Blue strip</button>
+                </div>
+                <button class="dock-action-btn pick-btn spatula-big-btn" id="litmus-dip-btn" type="button">Dip strip in selected vessel</button>
+                <div class="spatula-load-line" id="litmus-result-line">Fresh strip lo, phir vessel select karke Dip dabao. Red→Blue = base · Blue→Red = acid.</div>
+                <div class="dock-dropper-hint">Litmus sirf acid/base batata hai, exact pH nahi — exact number ke liye pH Meter hai. Har dip ke liye fresh strip.</div>
+              </div>
+
+              <!-- Filtration Controls (v2.21.0) -->
+              <div class="transfer-dose-section" id="funnel-dock" hidden>
+                <div class="dose-subheading">Filtration — undissolved solid alag karo</div>
+                <div class="dropper-liquid-row">
+                  <label class="action-dock-label" for="filter-source-select">From</label>
+                  <select class="action-dock-select" id="filter-source-select" aria-label="Vessel to filter from"></select>
+                </div>
+                <div class="dropper-liquid-row">
+                  <label class="action-dock-label" for="filter-receiver-select">Into</label>
+                  <select class="action-dock-select" id="filter-receiver-select" aria-label="Receiver vessel for filtrate"></select>
+                </div>
+                <button class="dock-action-btn pick-btn spatula-big-btn" id="filter-run-btn" type="button">FILTER — liquid neeche, solid paper par</button>
+                <div class="spatula-load-line" id="filter-residue-line">Filter paper khali hai.</div>
+                <button class="dock-action-btn flush-btn" id="filter-scoop-btn" type="button">Scoop residue with spatula</button>
+                <div class="dock-dropper-hint">Jo solid ghula hua hai wo liquid ke saath guzar jayega — uske liye Evaporating Dish hai.</div>
+              </div>
+
+              <!-- Evaporating Dish Controls (v2.21.0) -->
+              <div class="transfer-dose-section" id="dish-dock" hidden>
+                <div class="dose-subheading">Evaporation — dissolved solid wapas crystals</div>
+                <div class="spatula-load-line" id="dish-status-line">Dish khali hai — dropper se solution dalo, dish burner par rakho, halki aanch do.</div>
+                <button class="dock-action-btn pick-btn spatula-big-btn" id="dish-on-burner-btn" type="button">Place dish on burner</button>
+                <button class="dock-action-btn flush-btn" id="dish-scoop-btn" type="button">Scoop crystals with spatula</button>
+                <div class="dock-dropper-hint">Pani urta jayega, crystals bante jayenge. Poora dry hone se pehle burner band karo — zyada garam crystals kharab ho sakte hain.</div>
               </div>
 
               <!-- Exact Gas Syringe Dose Controls (Visible when Gas Syringe is selected) -->
