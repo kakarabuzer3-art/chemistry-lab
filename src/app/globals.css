@@ -4816,6 +4816,13 @@ body.is-resizing-panel * {
 
 /* v2.17.0 — Spatula (solid handling) */
 .spatula-accent { color: #d8b978; }
+/* v2.21.0 — litmus / funnel / dish accents + strip buttons */
+.litmus-accent { color: #f0abfc; }
+.funnel-accent { color: #7dd3fc; }
+.dish-accent { color: #fda4af; }
+.litmus-red-btn { border-color: rgba(226,72,61,.65) !important; }
+.litmus-blue-btn { border-color: rgba(61,111,226,.65) !important; }
+.litmus-red-btn.is-active, .litmus-blue-btn.is-active { outline: 2px solid rgba(216,185,120,.9); outline-offset: 1px; }
 .scene.is-spatula, .scene.is-spatula canvas { cursor: pointer; }
 .solid-dose-pill {
   border: 1px solid rgba(216, 185, 120, 0.35);
