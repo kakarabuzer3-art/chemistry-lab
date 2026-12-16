@@ -11201,11 +11201,78 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
 
 let activeCameraAnimId = 0;
 
+// v2.21.3 — exact boot camera. Reset must restore THIS, not autoFrameScene:
+// autoFrame frames whatever apparatus spread exists (never the boot view),
+// and OrbitControls damping residuals (_sphericalDelta/_panOffset/_scale)
+// keep gliding the camera after the lerp, so the old reset landed somewhere
+// different every click (live FAIL twice 2026-12-16, reproduced locally:
+// reset1/reset2 screen positions both != boot and != each other).
+const BOOT_CAMERA_POS = { x: 7.8, y: 6.2, z: 9.7 };
+const BOOT_CAMERA_TARGET = { x: 0, y: 0.48, z: 0 };
+const BOOT_CAMERA_FOV = 38;
+// The view the user actually sees at load is the boot autoFrame result
+// (measured pos [5.41,4.52,6.86] target [0.05,0.47,0] for default bench),
+// not the raw init constants — capture that end state at boot and reset to it.
+let bootCameraState = null;
+
 function cancelCameraAnimation() {
   if (activeCameraAnimId) {
     cancelAnimationFrame(activeCameraAnimId);
     activeCameraAnimId = 0;
   }
+}
+
+// Kill leftover orbit/pan/zoom inertia so controls.update() in the render
+// loop cannot fight a programmatic camera move.
+function clearControlsDampingResiduals() {
+  if (!controls) return;
+  controls._sphericalDelta?.set(0, 0, 0);
+  controls._panOffset?.set(0, 0, 0);
+  if ("_scale" in controls) controls._scale = 1;
+  if ("_performCursorZoom" in controls) controls._performCursorZoom = false;
+}
+
+// One click smoothly restores the exact boot position/target/FOV.
+function resetCameraToBoot() {
+  if (!camera || !controls) return;
+  cancelCameraAnimation();
+  clearControlsDampingResiduals();
+  const endPos = bootCameraState ? bootCameraState.pos.clone()
+    : new THREE.Vector3(BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z);
+  const endTarget = bootCameraState ? bootCameraState.target.clone()
+    : new THREE.Vector3(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z);
+  const snap = () => {
+    clearControlsDampingResiduals();
+    camera.position.copy(endPos);
+    controls.target.copy(endTarget);
+    camera.fov = BOOT_CAMERA_FOV;
+    camera.updateProjectionMatrix();
+    camera.lookAt(endTarget);
+    controls.update();
+  };
+  if (prefersReducedMotion) { snap(); return; }
+  const startPos = camera.position.clone();
+  const startTarget = controls.target.clone();
+  const startFov = camera.fov;
+  const startTime = performance.now();
+  const easeOut = t => 1 - Math.pow(1 - t, 3);
+  const anim = now => {
+    const progress = Math.min(1, (now - startTime) / 450);
+    const eased = easeOut(progress);
+    clearControlsDampingResiduals();
+    camera.position.lerpVectors(startPos, endPos, eased);
+    controls.target.lerpVectors(startTarget, endTarget, eased);
+    camera.fov = startFov + (BOOT_CAMERA_FOV - startFov) * eased;
+    camera.updateProjectionMatrix();
+    controls.update();
+    if (progress < 1) {
+      activeCameraAnimId = requestAnimationFrame(anim);
+    } else {
+      activeCameraAnimId = 0;
+      snap(); // exact boot state, no residual glide
+    }
+  };
+  activeCameraAnimId = requestAnimationFrame(anim);
 }
 
 function syncOrbitInteractionLock() {
@@ -11265,11 +11332,15 @@ function focusCameraOnApparatus(record) {
   activeCameraAnimId = requestAnimationFrame(anim);
 }
 
-function autoFrameScene({ animate = true } = {}) {
+function autoFrameScene({ animate = true, captureBoot = false } = {}) {
   if (!camera || !controls) return;
   cancelCameraAnimation();
   const items = getAllActiveApparatus();
   if (!items.length) {
+    if (captureBoot) bootCameraState = {
+      pos: new THREE.Vector3(BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z),
+      target: new THREE.Vector3(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z),
+    };
     if (!animate || prefersReducedMotion) {
       controls.target.set(0, 0.35, 0);
       controls.update();
@@ -11294,6 +11365,7 @@ function autoFrameScene({ animate = true } = {}) {
   const distance = Math.max(6.5, span * 1.45 + maxH * 0.55 + 3.4);
   const dir = new THREE.Vector3(0.82, 0.62, 1.05).normalize();
   const endPos = center.clone().addScaledVector(dir, distance);
+  if (captureBoot) bootCameraState = { pos: endPos.clone(), target: center.clone() }; // v2.21.3
 
   if (!animate || prefersReducedMotion) {
     controls.target.copy(center);
@@ -13106,7 +13178,8 @@ function initLitmus3DModel() {
 
 function syncLitmusPanel() {
   const line = $("#litmus-result-line");
-  if (line && litmusLastResult && !isLitmusHeld) line.textContent = litmusLastResult.text;
+  if (line && isLitmusHeld) line.textContent = `Fresh ${litmusStripKind} strip haath mein hai — vessel par hover karo, click ya D = dip.`; // v2.21.3 no stale colour
+  else if (line && litmusLastResult) line.textContent = litmusLastResult.text;
   $("#litmus-red-btn")?.classList.toggle("is-active", litmusStripKind === "red");
   $("#litmus-blue-btn")?.classList.toggle("is-active", litmusStripKind === "blue");
   $("#litmus-pick-btn")?.classList.toggle("is-next-step", !isLitmusHeld);
@@ -13163,6 +13236,10 @@ function chooseLitmusStrip(kind) {
   if (isLitmusHeld) { // fresh strip in hand changes colour choice live
     litmusLastResult = null;
     if (litmusStripMesh) litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusStripKind]);
+    // v2.21.3 — result line must follow the new colour too, else the stale
+    // "Fresh red strip haath mein hai" stays under the blue hover message.
+    const heldLine = $("#litmus-result-line");
+    if (heldLine) heldLine.textContent = `Fresh ${litmusStripKind} strip haath mein hai — vessel par hover karo, click ya D = dip.`;
     updateLitmusHoverHint(litmusTargetApparatus);
   }
   const line = $("#litmus-result-line");
@@ -19457,6 +19534,15 @@ function bindEventListeners() {
       savedTools: (() => { try { return JSON.parse(localStorage.getItem("lab_tools_placed_v1") || "null"); } catch { return null; } })(),
     };
   };
+  // v2.21.3 probe hook (read-only): exact camera state vs boot.
+  window.__labCamera = () => ({
+    pos: camera ? camera.position.toArray().map(v => +v.toFixed(4)) : null,
+    target: controls ? controls.target.toArray().map(v => +v.toFixed(4)) : null,
+    fov: camera ? +camera.fov.toFixed(3) : null,
+    boot: bootCameraState
+      ? { pos: bootCameraState.pos.toArray().map(v => +v.toFixed(4)), target: bootCameraState.target.toArray().map(v => +v.toFixed(4)), fov: BOOT_CAMERA_FOV }
+      : { pos: [BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z], target: [BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z], fov: BOOT_CAMERA_FOV },
+  });
   // v2.17.0 probe hook (read-only): spatula + solid piles + balance mass.
   window.__labSolid = () => ({
     timeScale, docHidden: document.hidden,
@@ -19908,8 +19994,9 @@ function bindEventListeners() {
     if (reopenBtn) reopenBtn.hidden = false;
   });
 
-  // v2.11 — Reset view: one click re-frames the whole bench (autoFrameScene).
-  on($("#reset-view-btn"), "click", () => autoFrameScene({ animate: true }));
+  // v2.21.3 — Reset view: one click restores the exact boot camera
+  // (was autoFrameScene, which never matched boot and fought damping).
+  on($("#reset-view-btn"), "click", () => resetCameraToBoot());
 
   // v2.11 — Lab sound mute (mandatory with the louder shatter): persists in
   // localStorage "lab_sound_on" ("0" = muted). Gates both sound functions.
@@ -20157,7 +20244,7 @@ function initCameraAndControls(container) {
     0.025, // High depth-buffer precision across foreground and horizon
     400 // v2.11 — was 260; the sky dome (r=180) clipped at max zoom-out (120)
   );
-  camera.position.set(7.8, 6.2, 9.7);
+  camera.position.set(BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z); // v2.21.3
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -20174,7 +20261,7 @@ function initCameraAndControls(container) {
   controls.maxDistance = 120;
   controls.minPolarAngle = 0.06;
   controls.maxPolarAngle = Math.PI * 0.445;
-  controls.target.set(0, 0.48, 0);
+  controls.target.set(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z); // v2.21.3
   controls.update();
 
   // Immediately yield any automatic focus/auto-frame animation when the user zooms or orbits
@@ -21129,6 +21216,7 @@ function disposeLabStage() {
   }
   modelAssetCache.clear();
   isSceneBooted = false;
+  bootCameraState = null; // v2.21.3
   isPipetteToolActive = false;
   isPipetteHeld = false;
   isThermometerToolActive = false;
@@ -21217,7 +21305,7 @@ function initLabStage() {
 
     restorePlacedTools(); // v2.20.0 tools left in lab come back resting/dipped
     isSceneBooted = true;
-    autoFrameScene({ animate: !prefersReducedMotion });
+    autoFrameScene({ animate: !prefersReducedMotion, captureBoot: true }); // v2.21.3
 
   } catch (err) {
     console.error("Chemistry Lab failed to initialize:", err);
