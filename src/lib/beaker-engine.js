@@ -1038,6 +1038,7 @@ function serializeBenchApparatus() {
     mountedOnScaleId: i.mountedOnScaleId ?? null,
     mountedOnStirrerId: i.mountedOnStirrerId ?? null,
     mountedOnFreezerId: i.mountedOnFreezerId ?? null,
+    seatedOnVesselId: i.seatedOnVesselId ?? null, // v2.22.0 funnel seat
     liquid: i.liquid ? {
       volumeMl: _num(i.liquid.volumeMl), temperatureC: _num(i.liquid.temperatureC, 21.5),
       frozenFraction: _num(i.liquid.frozenFraction), chemId: i.liquid.chemId ?? "water",
@@ -1065,6 +1066,7 @@ function applyRestoredApparatusState(record, saved) {
     record.mountedOnScaleId = saved.mountedOnScaleId ?? null;
     record.mountedOnStirrerId = saved.mountedOnStirrerId ?? null;
     record.mountedOnFreezerId = saved.mountedOnFreezerId ?? null;
+    record.seatedOnVesselId = saved.seatedOnVesselId ?? null; // v2.22.0
     if (record.liquid && saved.liquid) {
       record.liquid.volumeMl = Math.max(0, Math.min(record.capacityMl || 1e9, _num(saved.liquid.volumeMl)));
       record.liquid.temperatureC = _num(saved.liquid.temperatureC, 21.5);
@@ -1126,6 +1128,17 @@ function restoreBenchApparatus() {
       }
       if (item.liquid) updateApparatusLiquid(item);
       syncStirBarForVessel(item);
+    }
+    // v2.22.0 — seated funnels snap back onto their vessel mouth exactly;
+    // a missing/invalid receiver unseats to a plain bench rest (no stuck).
+    for (const item of activeApparatusMap.values()) {
+      if (item.type !== "funnel" || !item.seatedOnVesselId) continue;
+      const vessel = activeApparatusMap.get(item.seatedOnVesselId);
+      if (vessel && isFunnelSeatVessel(vessel) && !getFunnelSeatedOn(vessel.id, item.id)) {
+        applyFunnelSeatPose(item, vessel);
+      } else {
+        unseatFunnelToBench(item, item.position.x, item.position.z);
+      }
     }
   } finally { benchRestoreInProgress = false; }
   return true;
@@ -9528,13 +9541,13 @@ function create3DFunnelGroup(preset, id) {
   const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.55, metalness: 0.35 });
   // Stand: heavy base + rod + ring holding the cone.
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.05, 40), graphite);
-  base.position.y = 0.025; base.castShadow = true; group.add(base);
+  base.position.y = 0.025; base.castShadow = true; base.userData.isFunnelStand = true; group.add(base);
   const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.55, 16), steel);
-  rod.position.set(-0.38, 0.8, 0); rod.castShadow = true; group.add(rod);
+  rod.position.set(-0.38, 0.8, 0); rod.castShadow = true; rod.userData.isFunnelStand = true; group.add(rod);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(rTop * 0.72, 0.022, 12, 48), steel);
-  ring.rotation.x = Math.PI / 2; ring.position.y = 1.02; group.add(ring);
+  ring.rotation.x = Math.PI / 2; ring.position.y = 1.02; ring.userData.isFunnelStand = true; group.add(ring);
   const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 12), steel);
-  arm.rotation.z = Math.PI / 2; arm.position.set(-0.2, 1.02, 0); group.add(arm);
+  arm.rotation.z = Math.PI / 2; arm.position.set(-0.2, 1.02, 0); arm.userData.isFunnelStand = true; group.add(arm);
   // Glass cone (open) + stem.
   const conePts = [new THREE.Vector2(0.045, 0.62), new THREE.Vector2(rTop * 0.55, 1.0), new THREE.Vector2(rTop, 1.38), new THREE.Vector2(rTop * 1.02, 1.42)];
   const cone = new THREE.Mesh(new THREE.LatheGeometry(conePts, 56), glass);
@@ -10651,9 +10664,11 @@ function handleDockDragMove(evt) {
                   ? `${dockDragSession.capacity} W Electric Burner`
                   : (dockDragSession.type === "scale"
                     ? `${dockDragSession.capacity >= 1000 ? (dockDragSession.capacity / 1000) + " kg" : dockDragSession.capacity + " g"} Digital Balance`
-                    : (dockDragSession.type === "gaschamber"
+                    : (dockDragSession.type === "funnel"
+                      ? "Filter Funnel + Paper — vessel ke munh par rakho"
+                      : (dockDragSession.type === "gaschamber"
                       ? `${dockDragSession.capacity} mL Gas Chamber`
-                      : `${dockDragSession.capacity} mL ${dockDragSession.type === "flask" ? "Flask" : (dockDragSession.type === "roundflask" ? "Round Flask" : (dockDragSession.type === "testtube" ? "Test Tube" : "Beaker"))}`)))));
+                      : `${dockDragSession.capacity} mL ${dockDragSession.type === "flask" ? "Flask" : (dockDragSession.type === "roundflask" ? "Round Flask" : (dockDragSession.type === "testtube" ? "Test Tube" : "Beaker"))}`))))));
       }
     }
   }
@@ -10680,6 +10695,28 @@ function handleDockDragMove(evt) {
       placementReticle.visible = true;
       placementReticle.scale.set(dockDragSession.rEff, 1, dockDragSession.rEff);
 
+      // v2.22.0 — funnel card dragged over a vessel mouth: valid seat
+      // target (was a red collision, so the drop was rejected — Abuzer's
+      // "kisi equipment mein set nahi ho raha"). Reticle rings the mouth.
+      const funnelSeat = dockDragSession.type === "funnel"
+        ? findFunnelSeatCandidateAtPointer(evt) : null;
+      dockDragSession.funnelSeatVesselId = funnelSeat && !funnelSeat.occupiedBy ? funnelSeat.vessel.id : null;
+      if (dockDragSession.type === "funnel") {
+        updateFilterHoverLine(funnelSeat
+          ? (funnelSeat.occupiedBy
+            ? `${funnelSeat.vessel.id} par pehle se funnel set hai — doosra vessel choose karo`
+            : `Set funnel here: ${getApparatusDisplayName(funnelSeat.vessel)} (${funnelSeat.vessel.id}) — chhoro, funnel munh par set ho jayega`)
+          : "Funnel ko beaker / flask / test tube / round flask / dish ke munh par le jao — ya bench par chhoro, stand par rest karega");
+      }
+      if (funnelSeat && !funnelSeat.occupiedBy) {
+        const v = funnelSeat.vessel;
+        const mouthR = Math.max(0.16, (vesselMouthDiameterMm(v) / 2) * SCALE_FACTOR);
+        placementReticle.position.set(v.position.x, vesselTopWorldY(v) + 0.01, v.position.z);
+        placementReticle.scale.set(mouthR * 1.25, 1, mouthR * 1.25);
+        updateReticleVisuals(true, null);
+      } else if (funnelSeat?.occupiedBy) {
+        updateReticleVisuals(false, funnelSeat.vessel.id);
+      } else {
       const canMountOnStation = isBurnerMountableType(dockDragSession.type);
       const snapStation = canMountOnStation ? findAvailableMountStation(hitPt.x, hitPt.z, null, dockDragSession.rEff) : null;
 
@@ -10713,6 +10750,7 @@ function handleDockDragMove(evt) {
           }
         }
         updateReticleVisuals(!hasCollision, hitObsId);
+      }
       }
     }
   } else {
@@ -10849,6 +10887,22 @@ function handleDockDragEnd(evt) {
             placePhProbeOnBench(hitPt);
           }
           selectApparatus("phmeter");
+        } else if (dockDragSession.type === "funnel") {
+          // v2.22.0 — dropped on a vessel mouth: create + seat there.
+          // Dropped on open bench: rests on its ring stand.
+          const seatVessel = dockDragSession.funnelSeatVesselId
+            ? activeApparatusMap.get(dockDragSession.funnelSeatVesselId) : null;
+          const funnel = addApparatus("funnel", 100, {
+            position: seatVessel ? { x: seatVessel.position.x, z: seatVessel.position.z } : { x: hitPt.x, z: hitPt.z },
+            exactPosition: !!seatVessel,
+            frame: false,
+          });
+          if (funnel && seatVessel) seatFunnelOnVessel(funnel, seatVessel);
+          else if (funnel) {
+            selectApparatus(funnel.id, { focus: false });
+            showToast("Filter Funnel bench par hai — use drag karke kisi vessel ke munh par rakho, wahi set ho jayega", 5200);
+          }
+          syncFilterPanel();
         } else {
           addApparatus(dockDragSession.type, dockDragSession.capacity, {
             position: { x: hitPt.x, z: hitPt.z },
@@ -10859,6 +10913,7 @@ function handleDockDragEnd(evt) {
     }
     if (placementReticle) placementReticle.visible = false;
     updateReticleVisuals(true, null);
+    updateFilterHoverLine(null); // v2.22.0
   }
   dockDragSession = null;
 }
@@ -10918,6 +10973,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     mountedOnScaleId: snapScale ? snapScale.id : null,
     mountedOnStirrerId: snapStirrer ? snapStirrer.id : null,
     mountedOnFreezerId: snapFreezer ? snapFreezer.id : null,
+    seatedOnVesselId: null, // v2.22.0 — funnel seated on a vessel mouth
     group,
     deleted: false,
     burnerState: preset.type === "burner"
@@ -11463,6 +11519,13 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
     gasSyringeTargetApparatus = null;
   }
 
+  // v2.22.0 — funnel seat cleanup: deleting the vessel unseats its
+  // funnel to a bench rest (never deleted/stuck); deleting the funnel
+  // leaves the vessel untouched.
+  const seatedFunnel = getFunnelSeatedOn(id);
+  if (seatedFunnel) unseatFunnelToBench(seatedFunnel, item.position.x, item.position.z);
+  if (item.type === "funnel") { item.seatedOnVesselId = null; item.group.scale.setScalar(1); setFunnelStandVisible(item, true); }
+
   scene.remove(item.group);
   item.deleted = true;
   item.mountedOnBurnerId = null;
@@ -11556,6 +11619,13 @@ function returnApparatusToStorage(id) {
     gasSyringeTargetApparatus = null;
   }
 
+  // v2.22.0 — funnel seat cleanup: deleting the vessel unseats its
+  // funnel to a bench rest (never deleted/stuck); deleting the funnel
+  // leaves the vessel untouched.
+  const seatedFunnel = getFunnelSeatedOn(id);
+  if (seatedFunnel) unseatFunnelToBench(seatedFunnel, item.position.x, item.position.z);
+  if (item.type === "funnel") { item.seatedOnVesselId = null; item.group.scale.setScalar(1); setFunnelStandVisible(item, true); }
+
   scene.remove(item.group);
   item.deleted = true;
   item.mountedOnBurnerId = null;
@@ -11589,6 +11659,8 @@ function restoreFromRecycleBin(id) {
   item.mountedOnScaleId = null;
   item.mountedOnStirrerId = null;
   item.mountedOnFreezerId = null;
+  item.seatedOnVesselId = null; // v2.22.0 restored funnel rests on bench
+  if (item.type === "funnel") { item.group.scale.setScalar(1); setFunnelStandVisible(item, true); }
   item.baseY = 0;
   item.shattered = false;
   syncStirBarForVessel(item);
@@ -13347,6 +13419,137 @@ function dipLitmusStrip(targetOverride = null) {
 }
 
 // ── Filtration ────────────────────────────────────────────────────────
+// v2.22.0 — reliable funnel seating on EVERY vessel. Abuzer: "filter
+// paper kisi bhi equipment mein set nahi ho raha". Diagnosis: card-drag
+// onto a vessel was rejected as a collision, bench-drag collision kept
+// the funnel beside vessels, and only the FILTER button teleported it
+// over the receiver. Now: drag funnel (card or bench) onto any vessel
+// mouth -> snaps seated (stem in mouth, cone scaled to mouth, stand
+// hidden); drag away -> bench rest on its stand. Seated state persists.
+const FUNNEL_SEAT_TYPES = ["beaker", "flask", "testtube", "roundflask", "dish"];
+function isFunnelSeatVessel(item) {
+  return !!item && !item.deleted && !!item.liquid && FUNNEL_SEAT_TYPES.includes(item.type);
+}
+function vesselMouthDiameterMm(vessel) {
+  return vessel.preset.neckDiameterMm || vessel.preset.diameterMm;
+}
+function funnelSeatScale(vessel) {
+  // Cone/stem sized to the mouth: narrow test-tube/flask necks get a
+  // smaller funnel (stem still fits), wide beaker/dish mouths full size.
+  return Math.max(0.52, Math.min(1.05, vesselMouthDiameterMm(vessel) / 68));
+}
+function vesselTopWorldY(vessel) {
+  return getVesselBaseY(vessel) + vessel.preset.heightMm * SCALE_FACTOR;
+}
+function getFunnelSeatedOn(vesselId, exceptFunnelId = null) {
+  for (const it of activeApparatusMap.values()) {
+    if (!it.deleted && it.type === "funnel" && it.seatedOnVesselId === vesselId && it.id !== exceptFunnelId) return it;
+  }
+  return null;
+}
+function setFunnelStandVisible(funnel, visible) {
+  funnel.group?.traverse(c => { if (c.userData.isFunnelStand) c.visible = visible; });
+}
+// Seat pose only (no toast/save): stem tip inside the mouth, cone above rim.
+function applyFunnelSeatPose(funnel, vessel) {
+  const s = funnelSeatScale(vessel);
+  funnel.seatedOnVesselId = vessel.id;
+  funnel.position.x = vessel.position.x;
+  funnel.position.z = vessel.position.z;
+  // Stem bottom sits 0.085*s above group origin; insert it below the rim.
+  const insert = Math.min(0.3, vessel.preset.heightMm * SCALE_FACTOR * 0.32);
+  funnel.baseY = vesselTopWorldY(vessel) - insert - 0.085 * s;
+  funnel.group.scale.setScalar(s);
+  funnel.group.position.set(funnel.position.x, funnel.baseY, funnel.position.z);
+  setFunnelStandVisible(funnel, false);
+}
+function unseatFunnelToBench(funnel, x, z) {
+  funnel.seatedOnVesselId = null;
+  funnel.position.x = x; funnel.position.z = z;
+  funnel.baseY = 0;
+  funnel.group.scale.setScalar(1);
+  funnel.group.position.set(x, 0, z);
+  setFunnelStandVisible(funnel, true);
+}
+function seatFunnelOnVessel(funnel, vessel, { announce = true } = {}) {
+  if (!funnel || !isFunnelSeatVessel(vessel)) return false;
+  const occupant = getFunnelSeatedOn(vessel.id, funnel.id);
+  if (occupant) {
+    if (announce) showToast(`${vessel.id} par pehle se ${occupant.id} funnel set hai — pehle use hatao`, 4200);
+    return false;
+  }
+  applyFunnelSeatPose(funnel, vessel);
+  selectApparatus(funnel.id, { focus: false });
+  syncFilterPanel(); saveBenchApparatus(); markShadowMapDirty();
+  if (announce) {
+    playLabImpactSound("glass_metal");
+    showToast(`Filter funnel set on ${getApparatusDisplayName(vessel)} (${vessel.id}) — ab source vessel choose karke FILTER dabao`, 5200);
+  }
+  return true;
+}
+// Nearest seatable vessel to an XZ point (pointer aim or funnel centre).
+// Generous radius = reliable for a beginner's drag, incl. narrow tubes.
+function findFunnelSeatCandidate(x, z, exceptFunnelId = null) {
+  let best = null, bestD = Infinity;
+  for (const v of activeApparatusMap.values()) {
+    if (!isFunnelSeatVessel(v)) continue;
+    const d = Math.hypot(x - v.position.x, z - v.position.z);
+    const reach = Math.max(v.radiusWorld + 0.34, 0.72);
+    if (d <= reach && d < bestD) { best = v; bestD = d; }
+  }
+  if (!best) return null;
+  return { vessel: best, occupiedBy: getFunnelSeatedOn(best.id, exceptFunnelId) };
+}
+// Pointer aim-assist: the bench-plane ray through a vessel's screen image
+// lands BEHIND the vessel, so XZ distance alone misses the seat the user
+// is visibly aiming at (probe v2.22.0 card-drag FAIL). Raycast first:
+// pointer over the vessel visual (or its seated funnel) = that vessel.
+function findFunnelSeatCandidateAtPointer(evt, exceptFunnelId = null) {
+  // Nearest vessel MOUTH on screen wins (crowded bench: a dish behind a
+  // flask must still be seatable by aiming at its visible mouth).
+  if (camera && renderer) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    let best = null, bestPx = 120;
+    for (const v of activeApparatusMap.values()) {
+      if (!isFunnelSeatVessel(v)) continue;
+      const p = new THREE.Vector3(v.position.x, vesselTopWorldY(v), v.position.z).project(camera);
+      if (p.z > 1) continue;
+      const sx = rect.left + (p.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-p.y * 0.5 + 0.5) * rect.height;
+      const d = Math.hypot(evt.clientX - sx, evt.clientY - sy);
+      if (d < bestPx) { best = v; bestPx = d; }
+    }
+    if (best) return { vessel: best, occupiedBy: getFunnelSeatedOn(best.id, exceptFunnelId) };
+  }
+  // Scan ALL hits: the dragged funnel itself is under the pointer and
+  // must not block the vessel behind it (round-flask drag FAIL).
+  updateRaycasterFromPointer(evt);
+  const groups = getAllActiveApparatus().filter(it => !it.deleted && it.group).map(it => it.group);
+  const hits = raycaster.intersectObjects(groups, true);
+  for (const hit of hits) {
+    let curr = hit.object;
+    while (curr && !curr.userData.beakerId) curr = curr.parent;
+    const rec = curr?.userData.beakerId ? activeApparatusMap.get(curr.userData.beakerId) : null;
+    if (!rec || rec.id === exceptFunnelId) continue;
+    if (isFunnelSeatVessel(rec)) {
+      return { vessel: rec, occupiedBy: getFunnelSeatedOn(rec.id, exceptFunnelId) };
+    }
+    if (rec.type === "funnel" && rec.seatedOnVesselId) {
+      const vessel = activeApparatusMap.get(rec.seatedOnVesselId);
+      if (isFunnelSeatVessel(vessel)) {
+        return { vessel, occupiedBy: getFunnelSeatedOn(vessel.id, exceptFunnelId) };
+      }
+    }
+  }
+  const aimPt = raycastPlaneIntersection(evt, _benchPlane);
+  return aimPt ? findFunnelSeatCandidate(aimPt.x, aimPt.z, exceptFunnelId) : null;
+}
+function updateFilterHoverLine(text) {
+  const line = $("#filter-hover-line");
+  if (!line) return;
+  if (text) { line.textContent = text; line.hidden = false; }
+  else line.hidden = true;
+}
 function getSeparationVessels() {
   return [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid);
 }
@@ -13366,28 +13569,50 @@ function syncFilterPanel() {
     else if (prefer && vessels.some(v => v.id === prefer)) sel.value = prefer;
   };
   const withPile = vessels.find(v => solidPileTotalG(v) > 0.005);
-  keep(srcSel, withPile?.id || vessels[0]?.id);
-  keep(recSel, vessels.find(v => v.id !== srcSel.value && v.liquid.volumeMl <= 0.005)?.id || vessels.find(v => v.id !== srcSel.value)?.id);
   const funnel = getSelectedFunnel();
+  const seatedVessel = funnel?.seatedOnVesselId ? activeApparatusMap.get(funnel.seatedOnVesselId) : null;
+  keep(srcSel, withPile?.id || vessels.find(v => v.id !== seatedVessel?.id)?.id || vessels[0]?.id);
+  keep(recSel, seatedVessel?.id || vessels.find(v => v.id !== srcSel.value && v.liquid.volumeMl <= 0.005)?.id || vessels.find(v => v.id !== srcSel.value)?.id);
+  if (seatedVessel && vessels.some(v => v.id === seatedVessel.id)) recSel.value = seatedVessel.id;
+  const seatLine = $("#filter-seat-line");
+  if (seatLine) {
+    seatLine.textContent = !funnel
+      ? "1 · Filter Funnel card ko bench par drag karo, phir funnel ko kisi vessel (beaker / flask / test tube / round flask / dish) ke munh par drag karo — wahi set ho jayega."
+      : seatedVessel
+        ? `1 · Funnel set hai: ${getApparatusDisplayName(seatedVessel)} (${seatedVessel.id}) ke munh par. 2 · Source choose karo (panel ya source vessel click). 3 · FILTER dabao. Funnel hatana ho to use drag karke bench par rakho.`
+        : `1 · ${funnel.id} bench par hai — use drag karke kisi vessel ke munh par rakho, ya neeche Into vessel choose karke "Set funnel" dabao.`;
+  }
   const line = $("#filter-residue-line");
   if (line) {
     const residue = funnel ? solidPileTotalG(funnel) : 0;
     line.textContent = !funnel
-      ? "Pehle Filter Funnel bench par add karo (card double-click / drag)."
+      ? "Pehle Filter Funnel bench par add karo (card drag / double-click)."
       : residue > 0.005
         ? `Residue filter paper par: ${solidPileLabel(funnel)} — spatula se scoop karke tol sakte ho.`
-        : "Filter paper khali hai — source vessel choose karke FILTER dabao.";
+        : "Filter paper khali hai — funnel vessel par set karo, source choose karke FILTER dabao.";
   }
 }
 
 // Filter source → receiver through the funnel. Liquid + dissolved
 // solid (filtrate) moves; undissolved piles stay on the paper
 // (residue). Volume and grams conserved exactly.
+// Beginner button path: seat the funnel on the chosen Into vessel.
+function seatFunnelOnSelectedReceiver() {
+  const funnel = getSelectedFunnel();
+  if (!funnel) { showToast("Pehle Filter Funnel bench par add karo (card drag karo)"); return false; }
+  const receiver = activeApparatusMap.get($("#filter-receiver-select")?.value);
+  if (!isFunnelSeatVessel(receiver)) { showToast("Into mein beaker / flask / test tube / round flask / dish choose karo"); return false; }
+  return seatFunnelOnVessel(funnel, receiver);
+}
+
 function runFiltration() {
   const funnel = getSelectedFunnel();
   if (!funnel) { showToast("Pehle Filter Funnel bench par add karo"); return false; }
   const source = activeApparatusMap.get($("#filter-source-select")?.value);
-  const receiver = activeApparatusMap.get($("#filter-receiver-select")?.value);
+  // Seated vessel IS the receiver (real setup); panel Into is the fallback
+  // and seats the funnel there first instead of teleporting mid-filter.
+  const seated = funnel.seatedOnVesselId ? activeApparatusMap.get(funnel.seatedOnVesselId) : null;
+  const receiver = isFunnelSeatVessel(seated) ? seated : activeApparatusMap.get($("#filter-receiver-select")?.value);
   if (!source?.liquid || !receiver?.liquid) { showToast("Source aur receiver vessel choose karo"); return false; }
   if (source.id === receiver.id) { showToast("Source aur receiver alag vessel hone chahiye"); return false; }
   if (source.liquid.volumeMl <= 0.005 && solidPileTotalG(source) <= 0.005) {
@@ -13399,10 +13624,8 @@ function runFiltration() {
     showToast(`${receiver.id} mein sirf ${Math.round(roomMl)} mL jagah hai, source mein ${Math.round(source.liquid.volumeMl)} mL hai — bara receiver lo`, 4800);
     return false;
   }
-  // Funnel sits over the receiver mouth while filtering (real setup).
-  funnel.position.x = receiver.position.x; funnel.position.z = receiver.position.z;
-  funnel.baseY = (receiver.baseY || 0) + receiver.preset.heightMm * SCALE_FACTOR * 0.55;
-  funnel.group.position.set(funnel.position.x, funnel.baseY, funnel.position.z);
+  // Funnel seats on the receiver mouth (real setup) and stays there.
+  if (!seatFunnelOnVessel(funnel, receiver, { announce: false })) return false;
   const filtrateMl = source.liquid.volumeMl;
   const residueBefore = { ...ensureSolidPiles(source) };
   const residueG = Object.values(residueBefore).reduce((a, g) => a + g, 0);
@@ -15899,6 +16122,14 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (isLabSpec) {
     // lab spec standard card
   } else {
+    // v2.22.0 — opening the funnel panel parks held tools (resting, not
+    // removed): a still-held spatula/litmus/dropper stole the source
+    // vessel drag/click, so source-drag filtration never started.
+    if (type === "funnel") {
+      if (isSpatulaToolActive) toggleSpatulaTool(false);
+      if (isLitmusToolActive) toggleLitmusTool(false);
+      if (isPipetteToolActive) togglePipetteTool(false);
+    }
     if (selectedApparatusId === "dropper" || selectedApparatusId === "thermometer" || selectedApparatusId === "gassyringe" || selectedApparatusId === "phmeter" || selectedApparatusId === "spatula" || selectedApparatusId === "litmus") selectApparatus(null);
 
     // v2.14.18 — make the dock-card selection real: a card click selects
@@ -17192,6 +17423,9 @@ function onPointerDown(evt) {
   const baseY = getVesselBaseY(record);
   const rawHitY = Number.isFinite(point?.y) ? Math.min(point.y, baseY + 0.35) : baseY;
   const dragCap = createDragPlaneCapture(evt, rawHitY, record.position.x, record.position.z, baseY);
+  // v2.22.0 — funnel panel open + click a vessel = that vessel is the
+  // filter source (beginner path; drag onto funnel filters directly).
+  const funnelCtx = activeApparatusType === "funnel" ? getSelectedFunnel() : null;
 
   activeDragSession = {
     id: record.id,
@@ -17200,6 +17434,13 @@ function onPointerDown(evt) {
     startY: evt.clientY,
     startItemX: record.position.x,
     startItemZ: record.position.z,
+    startBaseY: record.baseY || 0,
+    startMounts: {
+      burner: record.mountedOnBurnerId ?? null, scale: record.mountedOnScaleId ?? null,
+      stirrer: record.mountedOnStirrerId ?? null, freezer: record.mountedOnFreezerId ?? null,
+    },
+    filterSourceFunnelId: (funnelCtx?.seatedOnVesselId && record.liquid && record.id !== funnelCtx.seatedOnVesselId)
+      ? funnelCtx.id : null,
     ...dragCap,
     moved: false,
     collidingWithId: null
@@ -17307,6 +17548,13 @@ function updatePointerInteractions(evt) {
         if (item.type === "freezer" && it.mountedOnFreezerId === item.id) {
           continue; // Vessel riding in this freezer moves with it
         }
+        // v2.22.0 — funnel seating: vessels are seat targets, not walls.
+        if (item.type === "funnel" && isFunnelSeatVessel(it)) continue;
+        // A vessel carries its seated funnel; a source vessel may be
+        // dragged onto a seated funnel+receiver to filter into it.
+        if (it.type === "funnel" && it.seatedOnVesselId === item.id) continue;
+        if (item.liquid && it.type === "funnel" && it.seatedOnVesselId) continue;
+        if (item.liquid && getFunnelSeatedOn(it.id)) continue;
         obstacles.push(it);
       }
 
@@ -17416,6 +17664,47 @@ function updatePointerInteractions(evt) {
         const curBaseY = getVesselBaseY(item);
         item.group.position.set(collisionResult.x, curBaseY, collisionResult.z);
         activeDragSession.moved = true;
+
+        // v2.22.0 — funnel drag: live seat preview on vessel mouths.
+        if (item.type === "funnel") {
+          const cand = findFunnelSeatCandidateAtPointer(evt, item.id)
+            || findFunnelSeatCandidate(targetPos.x, targetPos.z, item.id)
+            || findFunnelSeatCandidate(collisionResult.x, collisionResult.z, item.id);
+          activeDragSession.funnelSeatVesselId = cand && !cand.occupiedBy ? cand.vessel.id : null;
+          activeDragSession.funnelSeatOccupiedId = cand?.occupiedBy ? cand.vessel.id : null;
+          if (cand && !cand.occupiedBy) {
+            applyFunnelSeatPose(item, cand.vessel);
+            updateFilterHoverLine(`Set funnel here: ${getApparatusDisplayName(cand.vessel)} (${cand.vessel.id}) — chhoro, funnel munh par set ho jayega`);
+          } else {
+            unseatFunnelToBench(item, collisionResult.x, collisionResult.z);
+            updateFilterHoverLine(cand?.occupiedBy
+              ? `${cand.vessel.id} par pehle se funnel set hai — doosra vessel choose karo`
+              : "Funnel ko beaker / flask / test tube / round flask / dish ke munh par le jao — ya bench par chhoro, stand par rest karega");
+          }
+        }
+        // v2.22.0 — vessel carries its seated funnel; source vessel
+        // dragged over a seated funnel will filter on drop.
+        const seatedFunnel = getFunnelSeatedOn(item.id);
+        if (seatedFunnel) applyFunnelSeatPose(seatedFunnel, item);
+        if (item.liquid && item.type !== "funnel") {
+          let filterFunnel = null;
+          // Pointer-mouth proximity first: collision stops the source
+          // vessel before its centre reaches the receiver (probe FAIL).
+          const seatCand = findFunnelSeatCandidateAtPointer(evt);
+          if (seatCand?.occupiedBy && seatCand.vessel.id !== item.id) filterFunnel = seatCand.occupiedBy;
+          if (!filterFunnel) for (const f of activeApparatusMap.values()) {
+            if (f.deleted || f.type !== "funnel" || !f.seatedOnVesselId || f.seatedOnVesselId === item.id) continue;
+            const recv = activeApparatusMap.get(f.seatedOnVesselId);
+            if (!recv) continue;
+            if (Math.hypot(item.position.x - recv.position.x, item.position.z - recv.position.z) <= Math.max(recv.radiusWorld + 0.4, 0.85)) {
+              filterFunnel = f; break;
+            }
+          }
+          activeDragSession.filterFunnelId = filterFunnel?.id ?? null;
+          if (filterFunnel) {
+            updateFilterHoverLine(`Chhoro — ${item.id} ka liquid filter hokar ${filterFunnel.seatedOnVesselId} mein jayega, solid paper par rukega`);
+          }
+        }
 
         // If dragging an Electric Burner / Magnetic Stirrer, carry any vessel resting on top of it (and its tools)
         const carriedVessel = item.type === "burner"
@@ -18120,6 +18409,63 @@ function onPointerUp(evt) {
 
   const draggedItem = activeApparatusMap.get(id);
   if (draggedItem) {
+    // v2.22.0 — funnel drop: seat on the previewed vessel, else bench rest.
+    if (draggedItem.type === "funnel" && activeDragSession.moved) {
+      const seatVessel = activeDragSession.funnelSeatVesselId
+        ? activeApparatusMap.get(activeDragSession.funnelSeatVesselId) : null;
+      if (seatVessel && seatFunnelOnVessel(draggedItem, seatVessel)) {
+        // seated + toast inside
+      } else {
+        let { x, z } = draggedItem.position;
+        if (!checkClearance({ x, z }, draggedItem.radiusWorld,
+          getAllActiveApparatus().filter(i => i.id !== draggedItem.id))) {
+          const spot = findOpenSpot(getAllActiveApparatus().filter(i => i.id !== draggedItem.id), draggedItem.radiusWorld);
+          x = spot.x; z = spot.z;
+        }
+        unseatFunnelToBench(draggedItem, x, z);
+        selectApparatus(draggedItem.id, { focus: false });
+        syncFilterPanel(); saveBenchApparatus();
+        showToast(activeDragSession.funnelSeatOccupiedId
+          ? `${activeDragSession.funnelSeatOccupiedId} par pehle se funnel set hai — ye funnel bench par rest karega`
+          : "Filter Funnel bench par hai — use drag karke kisi vessel ke munh par rakho, wahi set ho jayega", 5200);
+      }
+      updateFilterHoverLine(null);
+    }
+    // v2.22.0 — source vessel dragged onto seated funnel = filter, then
+    // the source goes back to where it was picked from (real pour).
+    if (activeDragSession.moved && activeDragSession.filterFunnelId && draggedItem.liquid) {
+      const funnel = activeApparatusMap.get(activeDragSession.filterFunnelId);
+      draggedItem.position.x = activeDragSession.startItemX;
+      draggedItem.position.z = activeDragSession.startItemZ;
+      draggedItem.baseY = activeDragSession.startBaseY || 0;
+      draggedItem.mountedOnBurnerId = activeDragSession.startMounts?.burner ?? null;
+      draggedItem.mountedOnScaleId = activeDragSession.startMounts?.scale ?? null;
+      draggedItem.mountedOnStirrerId = activeDragSession.startMounts?.stirrer ?? null;
+      draggedItem.mountedOnFreezerId = activeDragSession.startMounts?.freezer ?? null;
+      draggedItem.group.position.set(draggedItem.position.x, getVesselBaseY(draggedItem), draggedItem.position.z);
+      const ownFunnel = getFunnelSeatedOn(draggedItem.id);
+      if (ownFunnel) applyFunnelSeatPose(ownFunnel, draggedItem);
+      updateFilterHoverLine(null);
+      if (funnel?.seatedOnVesselId) {
+        selectApparatus(funnel.id, { focus: false });
+        const srcSel = $("#filter-source-select"), recSel = $("#filter-receiver-select");
+        if (srcSel) srcSel.value = draggedItem.id;
+        if (recSel) recSel.value = funnel.seatedOnVesselId;
+        runFiltration();
+      }
+    }
+    // v2.22.0 — click (no drag) a vessel while funnel panel open = source.
+    if (!activeDragSession.moved && activeDragSession.filterSourceFunnelId && draggedItem.liquid) {
+      const funnel = activeApparatusMap.get(activeDragSession.filterSourceFunnelId);
+      if (funnel) {
+        selectApparatus(funnel.id, { focus: false });
+        const srcSel = $("#filter-source-select");
+        if (srcSel) srcSel.value = draggedItem.id;
+        syncFilterPanel();
+        if (srcSel) srcSel.value = draggedItem.id;
+        showToast(`Filter source: ${getApparatusDisplayName(draggedItem)} (${draggedItem.id}) — ab FILTER dabao`, 4600);
+      }
+    }
     // Drop-time mount snap (v2.5): the live aim-assist judges by the POINTER,
     // so a vessel can LOOK centred on the grate while its centre is just
     // outside the snap radius — it then only warms by proximity (cap ~339 °C)
@@ -18299,6 +18645,9 @@ function onPointerUp(evt) {
         }
       }
     }
+    // v2.22.0 — seated funnel follows its vessel's final drop position.
+    const finalSeatedFunnel = getFunnelSeatedOn(draggedItem.id);
+    if (finalSeatedFunnel) applyFunnelSeatPose(finalSeatedFunnel, draggedItem);
     const ring = draggedItem.group.children.find(c => c.userData.isHighlightRing);
     if (ring) ring.material.color.setHex(COLOR_MINT);
   }
@@ -18663,6 +19012,8 @@ function bindEventListeners() {
   on($("#litmus-pick-btn"), "click", () => pickLitmusStrip()); // v2.21.1
   on($("#litmus-dip-btn"), "click", () => dipLitmusStrip());
   on($("#filter-run-btn"), "click", () => runFiltration());
+  on($("#filter-seat-btn"), "click", () => seatFunnelOnSelectedReceiver()); // v2.22.0
+  on($("#filter-receiver-select"), "change", () => syncFilterPanel());
   on($("#filter-scoop-btn"), "click", () => scoopSeparationSolid(getSelectedFunnel(), "Filter Funnel"));
   on($("#dish-scoop-btn"), "click", () => scoopSeparationSolid(getSelectedDish(), "Evaporating Dish"));
   on($("#dish-on-burner-btn"), "click", () => placeDishOnBurner());
@@ -19566,6 +19917,12 @@ function bindEventListeners() {
       solidPiles: { ...ensureSolidPiles(i) },
       pileVisible: !!i.group?.children.find(c => c.name === "SolidPileGroup"),
       mountedOnScaleId: i.mountedOnScaleId ?? null,
+      mouthScreen: (() => {
+        if (!i.group || !camera || !renderer) return null;
+        const v = i.group.position.clone(); v.y = vesselTopWorldY(i); v.project(camera);
+        const el = renderer.domElement; const rect = el.getBoundingClientRect();
+        return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) };
+      })(),
       screen: (() => {
         if (!i.group || !camera || !renderer) return null;
         const v = i.group.position.clone(); v.y += 0.5; v.project(camera);
@@ -19596,7 +19953,15 @@ function bindEventListeners() {
     funnels: [...activeApparatusMap.values()].filter(i => !i.deleted && i.type === "funnel").map(i => ({
       id: i.id, residue: { ...ensureSolidPiles(i) }, residueG: solidPileTotalG(i),
       residueVisible: !!i.group?.children.find(c => c.name === "FilterResidueGroup"),
+      seatedOnVesselId: i.seatedOnVesselId ?? null, // v2.22.0
+      scale: +(i.group.scale.x || 1).toFixed(3),
+      standVisible: !!i.group?.children.find(c => c.userData.isFunnelStand)?.visible,
+      screen: (() => { if (!i.group || !camera || !renderer) return null; const v = i.group.position.clone(); v.y += 0.9 * (i.group.scale.x || 1); v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
       pos: i.group.position.toArray().map(v => +v.toFixed(3)) })),
+    filterSeatText: document.querySelector("#filter-seat-line")?.textContent ?? null,
+    filterHoverText: document.querySelector("#filter-hover-line")?.textContent ?? null,
+    dragFilterFunnelId: activeDragSession?.filterFunnelId ?? null,
+    dragItemId: activeDragSession?.itemId ?? activeDragSession?.id ?? null,
     dishes: [...activeApparatusMap.values()].filter(i => !i.deleted && i.type === "dish").map(i => ({
       id: i.id, volumeMl: i.liquid?.volumeMl ?? null, tempC: i.liquid?.temperatureC ?? null,
       pH: i.liquid?.pH ?? null, composition: { ...totalLiquidComposition(i) },

@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.21.3 · 2026-12-16</span>
+              <span class="version-text">v2.22.0 · 2026-12-16</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -567,21 +567,24 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="dock-dropper-hint">Card/strip click ya P = pick · vessel hover = "Dip here", click ya D = dip · bench click = strip wahi rakho · Escape = park. Litmus sirf acid/base batata hai, exact pH ke liye pH Meter hai. Har dip fresh strip.</div>
               </div>
 
-              <!-- Filtration Controls (v2.21.0) -->
+              <!-- Filtration Controls (v2.21.0, seating v2.22.0) -->
               <div class="transfer-dose-section" id="funnel-dock" hidden>
-                <div class="dose-subheading">Filtration — undissolved solid alag karo</div>
+                <div class="dose-subheading">Filtration — 1 Funnel set karo · 2 Source · 3 FILTER</div>
+                <div class="spatula-load-line" id="filter-seat-line">1 · Filter Funnel card ko bench par drag karo, phir funnel ko kisi vessel ke munh par drag karo — wahi set ho jayega.</div>
+                <div class="spatula-hover-line" id="filter-hover-line" hidden></div>
                 <div class="dropper-liquid-row">
-                  <label class="action-dock-label" for="filter-source-select">From</label>
-                  <select class="action-dock-select" id="filter-source-select" aria-label="Vessel to filter from"></select>
-                </div>
-                <div class="dropper-liquid-row">
-                  <label class="action-dock-label" for="filter-receiver-select">Into</label>
+                  <label class="action-dock-label" for="filter-receiver-select">1 · Into</label>
                   <select class="action-dock-select" id="filter-receiver-select" aria-label="Receiver vessel for filtrate"></select>
                 </div>
-                <button class="dock-action-btn pick-btn spatula-big-btn" id="filter-run-btn" type="button">FILTER — liquid neeche, solid paper par</button>
+                <button class="dock-action-btn flush-btn" id="filter-seat-btn" type="button">1 · Set funnel on Into vessel</button>
+                <div class="dropper-liquid-row">
+                  <label class="action-dock-label" for="filter-source-select">2 · From</label>
+                  <select class="action-dock-select" id="filter-source-select" aria-label="Vessel to filter from"></select>
+                </div>
+                <button class="dock-action-btn pick-btn spatula-big-btn" id="filter-run-btn" type="button">3 · FILTER — liquid neeche</button>
                 <div class="spatula-load-line" id="filter-residue-line">Filter paper khali hai.</div>
                 <button class="dock-action-btn flush-btn" id="filter-scoop-btn" type="button">Scoop residue with spatula</button>
-                <div class="dock-dropper-hint">Jo solid ghula hua hai wo liquid ke saath guzar jayega — uske liye Evaporating Dish hai.</div>
+                <div class="dock-dropper-hint">Funnel har vessel par set hota hai: beaker, conical flask, test tube, round flask, evaporating dish. Drag funnel → vessel mouth = set · drag funnel → bench = stand par rest · source vessel click = From select · source ko funnel par drag karke chhoro = seedha FILTER. Jo solid ghula hua hai wo liquid ke saath guzar jayega — uske liye Evaporating Dish hai.</div>
               </div>
 
               <!-- Evaporating Dish Controls (v2.21.0) -->
