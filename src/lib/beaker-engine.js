@@ -12452,6 +12452,7 @@ function toggleSpatulaTool(forceState) {
     if (isGasSyringeToolActive) toggleGasSyringeTool(false);
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
+    if (isLitmusToolActive) toggleLitmusTool(false); // v2.21.2 was missing: litmus stole spatula P/D/right-click
     isSpatulaHeld = true; // card click re-holds, like every other tool
     if (!previousActive && !spatulaFirstUseToastShown) {
       spatulaFirstUseToastShown = true;
@@ -13201,6 +13202,8 @@ function placeLitmusStripOnBench(hitPt) {
   if (!litmusStripUsed) litmusStripUsed = true; // resting strip stays as-is until fresh PICK
   poseLitmusStripOnBench(litmusStripBenchPos);
   showToast("Litmus strip bench par rakh di — P se fresh strip lo, strip click = uthao");
+  const restLine = $("#litmus-result-line"); // v2.21.2 clear stale "haath mein hai"
+  if (restLine) restLine.textContent = "Strip bench par resting hai — P dabao ya strip click karo fresh strip uthane ke liye.";
   syncLitmusPanel(); updateLitmusHoverHint(null); syncOrbitInteractionLock(); savePlacedTools();
 }
 
@@ -16306,7 +16309,7 @@ function onPointerDown(evt) {
     evt.stopImmediatePropagation();
 
     // 0a-litmus. Litmus Right-Click (v2.21.1): vessel = dip, bench = rest strip.
-    if (isLitmusToolActive && isLitmusHeld) {
+    if (isLitmusToolActive && isLitmusHeld && !isSpatulaHeld) { // v2.21.2 held spatula owns right-click
       const hit = findApparatusUnderPointer(evt);
       if (hit?.record?.liquid) dipLitmusStrip(hit.record);
       else if (hit) showToast("Litmus strip liquid vessel mein dip karo — beaker ya flask click karo");
@@ -16316,7 +16319,7 @@ function onPointerDown(evt) {
       }
       return;
     }
-    if (isLitmusToolActive && !isLitmusHeld) {
+    if (isLitmusToolActive && !isLitmusHeld && !isSpatulaHeld) { // v2.21.2
       const hit = findApparatusUnderPointer(evt);
       if (hit) showToast("Litmus strip parked hai — P dabao ya strip click karo fresh strip uthane ke liye");
       return;
@@ -16571,7 +16574,7 @@ function onPointerDown(evt) {
     return;
   }
   // Litmus in hand: click vessel = DIP, click bench = rest strip there.
-  if (isLitmusToolActive && isLitmusHeld && !activeDragSession) {
+  if (isLitmusToolActive && isLitmusHeld && !isSpatulaHeld && !activeDragSession) { // v2.21.2
     const hit = findApparatusUnderPointer(evt);
     evt.preventDefault(); evt.stopImmediatePropagation();
     if (hit?.record?.liquid) { selectApparatus(hit.record.id, { focus: false }); dipLitmusStrip(hit.record); }
@@ -19649,7 +19652,8 @@ function bindEventListeners() {
       evt.preventDefault();
       if (!evt.repeat) { // v2.15.11 holding Space must not machine-gun
         // v2.17.0 — Space follows the tool in hand.
-        if (isLitmusToolActive) { if (evt.shiftKey) dipLitmusStrip(); else pickLitmusStrip(); } // v2.21.1
+        if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); } // v2.21.2 held tool owns keys
+        else if (isLitmusToolActive) { if (evt.shiftKey) dipLitmusStrip(); else pickLitmusStrip(); }
         else if (isSpatulaToolActive) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); }
         else if (evt.shiftKey) executeDirectDrop();
         else executeDirectPick();
@@ -19778,12 +19782,12 @@ function bindEventListeners() {
     if ((evt.key === "p" || evt.key === "P" || evt.code === "KeyP") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
       // v2.17.0 — P follows the tool in hand: spatula scoops solid.
-      if (!evt.repeat) { if (isLitmusToolActive) pickLitmusStrip(); else if (isSpatulaToolActive) executeSpatulaPick(); else executeDirectPick(); } // v2.21.1
+      if (!evt.repeat) { if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) executeSpatulaPick(); else if (isLitmusToolActive) pickLitmusStrip(); else executeDirectPick(); } // v2.21.2
       return;
     }
     if ((evt.key === "d" || evt.key === "D" || evt.code === "KeyD") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
-      if (!evt.repeat) { if (isLitmusToolActive) dipLitmusStrip(); else if (isSpatulaToolActive) executeSpatulaDrop(); else executeDirectDrop(); } // v2.21.1
+      if (!evt.repeat) { if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) executeSpatulaDrop(); else if (isLitmusToolActive) dipLitmusStrip(); else executeDirectDrop(); } // v2.21.2
       return;
     }
 
