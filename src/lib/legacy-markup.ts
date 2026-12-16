@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.18.1 · 2026-12-15</span>
+              <span class="version-text">v2.19.0 · 2026-12-16</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -272,41 +272,6 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
               <div class="card-info">
                 <strong class="card-title">Spatula</strong>
-              </div>
-            </article>
-
-            <!-- Card 3c: Mortar & Pestle (v2.18.0 — grind crystals to powder) -->
-            <article class="measuring-card" id="card-mortar" data-type="mortar" tabindex="0" role="button" aria-label="Select Mortar and Pestle (Grind solids to powder)">
-              <div class="card-header-row">
-                <div class="card-type-icon mortar-accent">
-                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                    <path d="M4 11h16c0 4.4-3.6 8-8 8s-8-3.6-8-8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-                    <path d="M3 11h18M8 21h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                    <path d="M14.5 10.5 19 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    <circle cx="19.6" cy="3" r="1.3" fill="currentColor"/>
-                  </svg>
-                </div>
-                <span class="card-badges"><span class="card-standard-badge">Powder ×4</span></span>
-              </div>
-              <div class="card-info">
-                <strong class="card-title">Mortar &amp; Pestle</strong>
-              </div>
-            </article>
-
-            <!-- Card 3d: Lab Knife (v2.18.0 — cut soft solid blocks) -->
-            <article class="measuring-card" id="card-knife" data-type="knife" tabindex="0" role="button" aria-label="Select Lab Knife (Cut soft solids on tile)">
-              <div class="card-header-row">
-                <div class="card-type-icon knife-accent">
-                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
-                    <path d="M3 17c6-1 11-6 14-12l1-2-3 1C9 6 5 11 3 17Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-                    <path d="M3 17l-1.2 3.2L5 19" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-                    <path d="M13 21h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                  </svg>
-                </div>
-                <span class="card-badges"><span class="card-standard-badge">Cut exact g</span></span>
-              </div>
-              <div class="card-info">
-                <strong class="card-title">Lab Knife</strong>
               </div>
             </article>
 
@@ -486,24 +451,27 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="dock-dropper-hint">Left-click / P: Pick · Right-click / D: Drop</div>
               </div>
 
-              <!-- Exact Spatula Solid Controls (v2.17.0, visible when Spatula is selected) -->
+              <!-- Spatula Solid Controls (v2.19.0 step-by-step: pick from one, drop to other) -->
               <div class="transfer-dose-section" id="spatula-exact-dock" hidden>
+                <div class="spatula-steps" aria-label="Spatula steps">
+                  <span class="spatula-step">1 Choose solid</span>
+                  <span class="spatula-step">2 Set grams</span>
+                  <span class="spatula-step is-next-step" id="spatula-step-pick">3 Pick</span>
+                  <span class="spatula-step" id="spatula-step-drop">4 Drop</span>
+                </div>
                 <div class="dropper-liquid-row">
-                  <label class="action-dock-label" for="spatula-solid-select">Solid</label>
+                  <label class="action-dock-label" for="spatula-solid-select">1 · Solid</label>
                   <select class="action-dock-select" id="spatula-solid-select" aria-label="Stock solid for spatula">
                     <option value="nacl" selected>Sodium chloride NaCl</option>
                     <option value="cuso4">Copper(II) sulfate crystals CuSO₄·5H₂O</option>
-                    <option value="sugar">Sugar (sucrose)</option>
+                    <option value="sugar">Sugar (sucrose) C₁₂H₂₂O₁₁</option>
                     <option value="naoh">Sodium hydroxide pellets NaOH</option>
-                    <option value="ice">Ice cubes</option>
-                    <option value="iceblock">Ice block (cut with knife)</option>
-                    <option value="sugarcube">Sugar cube (cut / grind)</option>
-                    <option value="sodium">Sodium metal in oil ⚠ (cut under oil)</option>
+                    <option value="ice">Ice cubes H₂O (s)</option>
                   </select>
                 </div>
                 <div class="dock-dropper-hint" id="spatula-solid-hint">Sodium chloride NaCl · M = 58.44 g/mol</div>
                 <div class="transfer-dose-label-row">
-                  <span class="dose-subheading">Exact Scoop / Drop Mass</span>
+                  <span class="dose-subheading">2 · Dose (grams)</span>
                   <span class="dose-capacity-hint" id="spatula-dose-val">5.00 g = 0.0050 kg · 0.0856 mol</span>
                 </div>
                 <div class="dose-pills-grid">
@@ -523,53 +491,13 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="custom-dose-apply" id="spatula-dose-apply" type="button">Set</button>
                 </div>
                 <div class="dock-transfer-actions">
-                  <button class="dock-action-btn pick-btn" id="spatula-pick-btn" type="button" title="Scoop the exact grams from stock — or from the selected vessel's solid pile (P)"><span class="action-icon">⤓</span> Pick <strong id="spatula-pick-val">5.00 g</strong></button>
-                  <button class="dock-action-btn drop-btn" id="spatula-drop-btn" type="button" title="Pour the exact grams into the selected vessel or onto the balance pan (D)"><span class="action-icon">⤒</span> Drop <strong id="spatula-drop-val">5.00 g</strong></button>
+                  <button class="dock-action-btn pick-btn spatula-big-btn is-next-step" id="spatula-pick-btn" type="button" title="Pick the exact grams from stock — or click a vessel / balance pan pile to pick from there (P)"><span class="action-icon">⤓</span> 3 · PICK <strong id="spatula-pick-val">5.00 g</strong></button>
+                  <button class="dock-action-btn drop-btn spatula-big-btn" id="spatula-drop-btn" type="button" title="Drop the exact grams into a vessel or onto the balance pan (D)"><span class="action-icon">⤒</span> 4 · DROP <strong id="spatula-drop-val">5.00 g</strong></button>
                 </div>
                 <button class="dock-action-btn flush-btn" id="spatula-return-btn" type="button" title="Return the solid on the spatula back to stock">Return solid to stock</button>
-                <div class="dock-dropper-hint" id="spatula-load-line">Spatula is empty — Pick scoops the exact grams from stock.</div>
-                <div class="dock-dropper-hint">Weigh like a chemist: 1) vessel on balance 2) TARE 3) Pick + Drop solid in — balance reads exact grams added (1000 g = 1 kg). Left-click vessel scoops its pile · Right-click drops · P / D keys work too.</div>
-              </div>
-
-              <!-- Mortar & Pestle Controls (v2.18.0) -->
-              <div class="transfer-dose-section" id="mortar-exact-dock" hidden>
-                <div class="dock-dropper-hint">Which tool for which solid? <strong>Crystals/pellets → mortar</strong> (grind to powder). <strong>Soft blocks → knife</strong> (ice, sugar cube, sodium). Hard rock/metal → hammer/chisel or saw in a real lab.</div>
-                <div class="dock-transfer-actions">
-                  <button class="dock-action-btn pick-btn" id="mortar-drop-btn" type="button" title="Pour the solid on the spatula into the mortar">Drop spatula solid in</button>
-                  <button class="dock-action-btn drop-btn" id="mortar-grind-btn" type="button" title="Grind crystals to fine powder">⚙ GRIND to powder</button>
-                </div>
-                <button class="dock-action-btn flush-btn" id="mortar-scoop-btn" type="button" title="Scoop powder out onto the spatula (dose grams)">Scoop out with spatula</button>
-                <div class="dock-dropper-hint" id="mortar-contents-line">Mortar is empty — scoop crystals/pellets with the Spatula, then Drop them in here.</div>
-                <div class="dock-dropper-hint">Why grind? Powder has far more surface touching water, so it dissolves about 4× faster. Mass stays exact — 5.00 g crystals = 5.00 g powder.</div>
-              </div>
-
-              <!-- Lab Knife Controls (v2.18.0) -->
-              <div class="transfer-dose-section" id="knife-exact-dock" hidden>
-                <div class="dropper-liquid-row">
-                  <label class="action-dock-label" for="knife-block-select">Block</label>
-                  <select class="action-dock-select" id="knife-block-select" aria-label="Block solid for cutting">
-                    <option value="iceblock" selected>Ice block</option>
-                    <option value="sugarcube">Sugar cube</option>
-                    <option value="sodium">Sodium metal in oil ⚠</option>
-                  </select>
-                </div>
-                <div class="dock-dropper-hint" id="knife-block-hint">Ice block · cut it with the Lab Knife</div>
-                <div class="custom-dose-row">
-                  <span class="custom-dose-prefix">Block:</span>
-                  <input class="custom-dose-input" id="knife-block-grams" type="number" min="1" max="100" step="any" value="20" aria-label="Block mass in grams"/>
-                  <span class="custom-dose-unit">g</span>
-                  <button class="custom-dose-apply" id="knife-place-btn" type="button">Place on tile</button>
-                </div>
-                <div class="custom-dose-row">
-                  <span class="custom-dose-prefix">Cut:</span>
-                  <input class="custom-dose-input" id="knife-cut-grams" type="number" min="0.1" max="100" step="any" value="8" aria-label="Cut piece mass in grams"/>
-                  <span class="custom-dose-unit">g</span>
-                  <button class="custom-dose-apply" id="knife-cut-btn" type="button">✂ CUT piece</button>
-                </div>
-                <button class="dock-action-btn flush-btn" id="knife-clear-btn" type="button" title="Return the block remnant and cut pieces on the tile to stock">Clear tile (return to stock)</button>
-                <div class="dock-transfer-actions" id="knife-piece-row"></div>
-                <div class="dock-dropper-hint" id="knife-tile-line">Tile is empty — place a block first.</div>
-                <div class="dock-dropper-hint">⚠ Sodium safety: stored under paraffin oil, cut under oil, never touch with hands, tiny piece only in water behind a safety screen — it fizzes, makes hydrogen + heat, and can explode if large.</div>
+                <div class="spatula-load-line" id="spatula-load-line">Spatula empty — PICK (P) scoops from stock, or click a vessel / pan pile to pick from there.</div>
+                <div class="spatula-hover-line" id="spatula-hover-line" hidden></div>
+                <div class="dock-dropper-hint">Pick from one place, drop to another: stock → vessel, vessel pile → other vessel, or onto the balance pan. Weigh: vessel on balance → TARE → Pick + Drop = exact grams (1000 g = 1 kg). Click pile = pick · Right-click = drop · P / D keys.</div>
               </div>
 
               <!-- Exact Gas Syringe Dose Controls (Visible when Gas Syringe is selected) -->
