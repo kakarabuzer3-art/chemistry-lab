@@ -1,6 +1,6 @@
 {
   "name": "chemistry-beaker-3d",
-  "version": "2.20.0",
+  "version": "2.20.1",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3001 --hostname 0.0.0.0",
