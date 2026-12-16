@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.21.0 · 2026-12-16</span>
+              <span class="version-text">v2.21.1 · 2026-12-16</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -553,14 +553,18 @@ export const legacyMarkup = `<main class="app-shell">
 
               <!-- Litmus Paper Controls (v2.21.0) -->
               <div class="transfer-dose-section" id="litmus-dock" hidden>
-                <div class="dose-subheading">Litmus test — acid ya base?</div>
+                <div class="dose-subheading">Litmus test — 1 Choose · 2 Pick · 3 Dip</div>
                 <div class="dock-transfer-actions">
-                  <button class="dock-action-btn litmus-red-btn" id="litmus-red-btn" type="button">🔴 Red strip</button>
-                  <button class="dock-action-btn litmus-blue-btn" id="litmus-blue-btn" type="button">🔵 Blue strip</button>
+                  <button class="dock-action-btn litmus-red-btn" id="litmus-red-btn" type="button">1 · 🔴 Red strip</button>
+                  <button class="dock-action-btn litmus-blue-btn" id="litmus-blue-btn" type="button">1 · 🔵 Blue strip</button>
                 </div>
-                <button class="dock-action-btn pick-btn spatula-big-btn" id="litmus-dip-btn" type="button">Dip strip in selected vessel</button>
-                <div class="spatula-load-line" id="litmus-result-line">Fresh strip lo, phir vessel select karke Dip dabao. Red→Blue = base · Blue→Red = acid.</div>
-                <div class="dock-dropper-hint">Litmus sirf acid/base batata hai, exact pH nahi — exact number ke liye pH Meter hai. Har dip ke liye fresh strip.</div>
+                <div class="dock-transfer-actions">
+                  <button class="dock-action-btn pick-btn spatula-big-btn" id="litmus-pick-btn" type="button" title="Fresh strip haath mein lo (P)">2 · PICK strip (P)</button>
+                  <button class="dock-action-btn drop-btn spatula-big-btn" id="litmus-dip-btn" type="button" title="Strip vessel mein dip karo (D)">3 · DIP in vessel (D)</button>
+                </div>
+                <div class="spatula-hover-line" id="litmus-hover-line" hidden></div>
+                <div class="spatula-load-line" id="litmus-result-line">Strip choose karo, PICK dabao — strip haath mein ayegi, vessel par click = dip. Red→Blue = base · Blue→Red = acid.</div>
+                <div class="dock-dropper-hint">Card/strip click ya P = pick · vessel hover = "Dip here", click ya D = dip · bench click = strip wahi rakho · Escape = park. Litmus sirf acid/base batata hai, exact pH ke liye pH Meter hai. Har dip fresh strip.</div>
               </div>
 
               <!-- Filtration Controls (v2.21.0) -->

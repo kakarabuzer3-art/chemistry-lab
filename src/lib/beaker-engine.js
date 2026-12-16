@@ -846,6 +846,11 @@ let litmus3DGroup = null;
 let litmusStripMesh = null;      // the fresh strip in hand / resting
 let litmusStripKind = "blue";    // "red" | "blue" fresh strip chosen
 let litmusLastResult = null;     // {kind, before, after, verdict, vesselId, ph}
+let isLitmusHeld = false;        // v2.21.1 fresh strip in hand, follows pointer
+let litmusTargetApparatus = null; // vessel hovered while strip in hand
+let litmusStripUsed = false;     // dipped strip keeps its result colour resting
+let litmusDippedVesselId = null; // used strip resting in this vessel
+let litmusStripBenchPos = null;  // used strip resting on bench (Vector3)
 const activeSolidStreams = [];       // falling grain-stream visuals
 
 // --- v2.20.0 EQUIPMENT PERSISTENCE (Abuzer: "ek uthata hoon to doosra
@@ -874,6 +879,9 @@ function savePlacedTools() {
         dropper: pipetteMountedContainerId, thermometer: thermometerMountedContainerId,
         phmeter: phMeterMountedContainerId, gassyringe: gasSyringeMountedContainerId,
       },
+      litmusStrip: { kind: litmusStripKind, used: litmusStripUsed, dippedId: litmusDippedVesselId,
+        after: litmusLastResult?.after ?? null,
+        bench: litmusStripBenchPos ? [litmusStripBenchPos.x, litmusStripBenchPos.z] : null }, // v2.21.1
     }));
   } catch {}
 }
@@ -918,9 +926,17 @@ function parkToolResting(name) {
     }
     if (gasSyringe3DGroup) gasSyringe3DGroup.visible = toolPlaced.gassyringe;
   } else if (name === "litmus") {
+    isLitmusHeld = false; // v2.21.1 park: tray + strip stay, never despawn
+    litmusTargetApparatus = null;
     if (litmus3DGroup) {
       litmus3DGroup.position.copy(litmusBenchPos);
       litmus3DGroup.visible = toolPlaced.litmus;
+    }
+    if (litmusStripMesh) {
+      litmusStripMesh.visible = toolPlaced.litmus;
+      if (!litmusStripUsed) returnLitmusStripToTray();
+      else if (litmusDippedVesselId) poseLitmusStripInVessel(activeApparatusMap.get(litmusDippedVesselId));
+      else if (litmusStripBenchPos) poseLitmusStripOnBench(litmusStripBenchPos);
     }
   }
   savePlacedTools();
@@ -956,6 +972,18 @@ function restorePlacedTools() {
   mountOf("thermometer", id => { thermometerMountedContainerId = id; });
   mountOf("phmeter", id => { phMeterMountedContainerId = id; });
   mountOf("gassyringe", id => { gasSyringeMountedContainerId = id; });
+  const ls = saved.litmusStrip; // v2.21.1 used strip restores with colour
+  if (ls && toolPlaced.litmus) {
+    litmusStripKind = ls.kind === "red" ? "red" : "blue";
+    litmusStripUsed = !!ls.used;
+    litmusDippedVesselId = ls.dippedId && activeApparatusMap.has(ls.dippedId) ? ls.dippedId : null;
+    if (Array.isArray(ls.bench) && ls.bench.every(Number.isFinite))
+      litmusStripBenchPos = new THREE.Vector3(ls.bench[0], 0.03, ls.bench[1]);
+    if (litmusStripUsed && (ls.after === "red" || ls.after === "blue"))
+      litmusLastResult = { kind: litmusStripKind, before: litmusStripKind, after: ls.after, changed: ls.after !== litmusStripKind, vesselId: litmusDippedVesselId, text: `Used ${litmusStripKind} strip (${ls.after}) resting — P se fresh strip lo.` };
+    if (litmusStripMesh && litmusStripUsed && litmusLastResult)
+      litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusLastResult.after]);
+  }
   for (const name of Object.keys(toolPlaced)) if (toolPlaced[name]) parkToolResting(name);
   // Mounted poses snap to vessel (parkToolResting keeps mounted as-is).
   const snap = (id, group, yFn, rotZ) => {
@@ -11183,7 +11211,7 @@ function cancelCameraAnimation() {
 function syncOrbitInteractionLock() {
   if (!controls) return;
   controls.enabled = true;
-  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld || isPhMeterHeld || isSpatulaHeld; // v2.17.0
+  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld || isPhMeterHeld || isSpatulaHeld || isLitmusHeld; // v2.21.1
   controls.enableRotate = !isPointerLocked;
   controls.enablePan = !isPointerLocked;
   // Always allow mouse-wheel zoom unless actively mid-drag on a 3D apparatus
@@ -13077,19 +13105,103 @@ function initLitmus3DModel() {
 
 function syncLitmusPanel() {
   const line = $("#litmus-result-line");
-  if (line && litmusLastResult) line.textContent = litmusLastResult.text;
+  if (line && litmusLastResult && !isLitmusHeld) line.textContent = litmusLastResult.text;
   $("#litmus-red-btn")?.classList.toggle("is-active", litmusStripKind === "red");
   $("#litmus-blue-btn")?.classList.toggle("is-active", litmusStripKind === "blue");
+  $("#litmus-pick-btn")?.classList.toggle("is-next-step", !isLitmusHeld);
+  $("#litmus-dip-btn")?.classList.toggle("is-next-step", isLitmusHeld);
   if (litmusStripMesh && !litmusLastResult) litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusStripKind]);
+}
+
+function updateLitmusHoverHint(target) {
+  const line = $("#litmus-hover-line");
+  if (!line) return;
+  if (isLitmusHeld && target?.liquid) {
+    line.hidden = false;
+    line.textContent = target.liquid.volumeMl > 0.005
+      ? `Dip here: ${getApparatusDisplayName(target)} (${target.id}) — click ya D dabao`
+      : `${getApparatusDisplayName(target)} (${target.id}) khali hai — pehle liquid dalo`;
+  } else if (isLitmusHeld) {
+    line.hidden = false;
+    line.textContent = `Fresh ${litmusStripKind} strip haath mein hai — vessel par le jao, click = dip, bench click = wahi rakho`;
+  } else line.hidden = true;
+}
+
+// Strip leaves the tray and becomes a scene object while held / dipped /
+// resting used; fresh unused strip returns to the tray holder pose.
+function detachLitmusStrip() {
+  if (!litmusStripMesh || !scene) return;
+  if (litmusStripMesh.parent !== scene) scene.attach(litmusStripMesh);
+  litmusStripMesh.visible = toolPlaced.litmus;
+}
+function returnLitmusStripToTray() {
+  if (!litmusStripMesh || !litmus3DGroup) return;
+  if (litmusStripMesh.parent !== litmus3DGroup) litmus3DGroup.attach(litmusStripMesh);
+  litmusStripMesh.position.set(0, 0.3, -0.1);
+  litmusStripMesh.rotation.set(0, 0, 0.1);
+  litmusStripMesh.visible = toolPlaced.litmus;
+}
+function poseLitmusStripInVessel(target) {
+  if (!target || target.deleted || !litmusStripMesh) return;
+  detachLitmusStrip();
+  const hW = (target.preset?.heightMm || 120) * SCALE_FACTOR;
+  litmusStripMesh.position.set(target.position.x + 0.16, getVesselBaseY(target) + hW + 0.05, target.position.z);
+  litmusStripMesh.rotation.set(0, 0, 0.28); // tip down into the liquid
+  litmusStripMesh.visible = toolPlaced.litmus;
+}
+function poseLitmusStripOnBench(pos) {
+  if (!litmusStripMesh || !pos) return;
+  detachLitmusStrip();
+  litmusStripMesh.position.set(pos.x, 0.03, pos.z);
+  litmusStripMesh.rotation.set(-Math.PI / 2, 0, 0.4); // flat on bench, colour up
+  litmusStripMesh.visible = toolPlaced.litmus;
 }
 
 function chooseLitmusStrip(kind) {
   litmusStripKind = kind === "red" ? "red" : "blue";
-  litmusLastResult = null; // fresh strip, old result gone
-  if (litmusStripMesh) litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusStripKind]);
+  if (isLitmusHeld) { // fresh strip in hand changes colour choice live
+    litmusLastResult = null;
+    if (litmusStripMesh) litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusStripKind]);
+    updateLitmusHoverHint(litmusTargetApparatus);
+  }
   const line = $("#litmus-result-line");
-  if (line) line.textContent = `Fresh ${litmusStripKind} strip ready — vessel select karke Dip dabao.`;
+  if (line && !isLitmusHeld) line.textContent = `1 · ${litmusStripKind} strip choose ho gayi — ab 2 · PICK (P) dabao, phir vessel mein dip karo.`;
   syncLitmusPanel();
+}
+
+// PICK (v2.21.1): fresh strip in hand, follows pointer like spatula/dropper.
+function pickLitmusStrip() {
+  if (!isLitmusToolActive) { toggleLitmusTool(true); return true; } // toggle picks
+  toolPlaced.litmus = true;
+  litmusStripUsed = false;
+  litmusDippedVesselId = null;
+  litmusStripBenchPos = null;
+  litmusLastResult = null;
+  isLitmusHeld = true;
+  detachLitmusStrip();
+  if (litmusStripMesh) {
+    litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusStripKind]);
+    litmusStripMesh.rotation.set(0, 0, 0.18);
+    litmusStripMesh.visible = true;
+  }
+  if (litmus3DGroup) litmus3DGroup.visible = true;
+  const line = $("#litmus-result-line");
+  if (line) line.textContent = `Fresh ${litmusStripKind} strip haath mein hai — vessel par hover karo, click ya D = dip.`;
+  showToast(`Fresh ${litmusStripKind} litmus strip in hand — vessel click karo dip karne ke liye (D)`, 4200);
+  playLabImpactSound("tool_metal");
+  syncLitmusPanel(); updateLitmusHoverHint(null); syncOrbitInteractionLock(); savePlacedTools();
+  return true;
+}
+
+function placeLitmusStripOnBench(hitPt) {
+  isLitmusHeld = false;
+  litmusTargetApparatus = null;
+  litmusDippedVesselId = null;
+  litmusStripBenchPos = new THREE.Vector3(hitPt.x, 0.03, hitPt.z);
+  if (!litmusStripUsed) litmusStripUsed = true; // resting strip stays as-is until fresh PICK
+  poseLitmusStripOnBench(litmusStripBenchPos);
+  showToast("Litmus strip bench par rakh di — P se fresh strip lo, strip click = uthao");
+  syncLitmusPanel(); updateLitmusHoverHint(null); syncOrbitInteractionLock(); savePlacedTools();
 }
 
 function toggleLitmusTool(forceState) {
@@ -13102,26 +13214,30 @@ function toggleLitmusTool(forceState) {
     if (isThermometerToolActive) toggleThermometerTool(false);
     if (isPhMeterToolActive) togglePhMeterTool(false);
     if (isSpatulaToolActive) toggleSpatulaTool(false);
-    showToast("Litmus: fresh red ya blue strip lo, vessel select karo, Dip dabao — Red→Blue base, Blue→Red acid", 4800);
+    pickLitmusStrip(); // v2.21.1 card click = strip in hand (pick)
   } else {
     parkToolResting("litmus"); // stays on bench, never despawns (v2.20 rule)
+    updateLitmusHoverHint(null);
   }
   $("#card-litmus")?.classList.toggle("is-active", isLitmusToolActive);
   if (litmus3DGroup) litmus3DGroup.visible = toolPlaced.litmus;
-  syncLitmusPanel();
+  syncLitmusPanel(); syncOrbitInteractionLock();
   updateApparatusActionDock(activeApparatusType);
 }
 
-// Dip the fresh strip into the selected (or first liquid) vessel.
+// Dip the strip into a vessel (click / D / panel button all land here).
 // Real litmus: blue→red in acid (pH < ~4.5), red→blue in base
 // (pH > ~8.3), no clear change near neutral. Indicator, not exact pH.
-function dipLitmusStrip() {
+function dipLitmusStrip(targetOverride = null) {
   if (!isLitmusToolActive) toggleLitmusTool(true);
+  if (!isLitmusHeld && !targetOverride) pickLitmusStrip(); // button path: fresh strip first
   const selected = activeApparatusMap.get(selectedApparatusId);
-  const target = (selected?.liquid && selected.liquid.volumeMl > 0.005)
-    ? selected
-    : [...activeApparatusMap.values()].find(i => !i.deleted && i.liquid && i.liquid.volumeMl > 0.005);
-  if (!target) { showToast("Pehle kisi vessel mein liquid dalo, phir litmus dip karo"); return false; }
+  const target = targetOverride
+    || (litmusTargetApparatus?.liquid ? litmusTargetApparatus : null)
+    || (selected?.liquid && selected.liquid.volumeMl > 0.005 ? selected : null)
+    || [...activeApparatusMap.values()].find(i => !i.deleted && i.liquid && i.liquid.volumeMl > 0.005);
+  if (!target?.liquid) { showToast("Pehle kisi vessel mein liquid dalo, phir litmus dip karo"); return false; }
+  if (target.liquid.volumeMl <= 0.005) { showToast(`${getApparatusDisplayName(target)} (${target.id}) khali hai — pehle liquid dalo, phir dip karo`); return false; }
   syncLiquidChemistry(target);
   const ph = target.liquid.pH;
   const before = litmusStripKind;
@@ -13130,22 +13246,23 @@ function dipLitmusStrip() {
   else if (ph > 8.3) { after = "blue"; verdict = "BASE hai"; }
   else verdict = "neutral ke qareeb hai — litmus par saaf change nahi";
   const changed = after !== before;
-  if (litmusStripMesh) {
-    litmusStripMesh.material.color.setHex(LITMUS_COLORS[after]);
-    // Dip pose over the vessel mouth, then it rests back in the holder.
-    litmus3DGroup.position.set(target.position.x + 0.55, (target.baseY || 0) + 0.15, target.position.z + 0.35);
-    litmusBenchPos.copy(litmus3DGroup.position);
-  }
+  isLitmusHeld = false;
+  litmusTargetApparatus = null;
+  litmusStripUsed = true;
+  litmusDippedVesselId = target.id;
+  litmusStripBenchPos = null;
+  if (litmusStripMesh) litmusStripMesh.material.color.setHex(LITMUS_COLORS[after]);
+  poseLitmusStripInVessel(target); // colour changes IN the vessel, strip rests there
   const range = ph < 4.5 ? "pH lagbhag 4.5 se kam" : (ph > 8.3 ? "pH lagbhag 8.3 se zyada" : "pH lagbhag 4.5–8.3 ke darmiyan");
   const text = changed
-    ? `${before === "red" ? "Red" : "Blue"} strip → ${after === "red" ? "RED" : "BLUE"} ho gayi (${target.id}) — liquid ${verdict}, ${range}. Exact pH ke liye pH Meter use karo.`
-    : `${before === "red" ? "Red" : "Blue"} strip ${before} hi rahi (${target.id}) — liquid ${verdict}, ${range}. Exact pH ke liye pH Meter use karo.`;
+    ? `${before === "red" ? "Red" : "Blue"} strip → ${after === "red" ? "RED" : "BLUE"} ho gayi (${target.id}) — liquid ${verdict}, ${range}. Exact pH ke liye pH Meter use karo. P = fresh strip.`
+    : `${before === "red" ? "Red" : "Blue"} strip ${before} hi rahi (${target.id}) — liquid ${verdict}, ${range}. Exact pH ke liye pH Meter use karo. P = fresh strip.`;
   litmusLastResult = { kind: before, before, after, changed, verdict, vesselId: target.id, ph, text };
   const line = $("#litmus-result-line");
   if (line) line.textContent = text;
   showToast(text, 5600);
   playLabImpactSound("glass_metal");
-  savePlacedTools();
+  syncLitmusPanel(); updateLitmusHoverHint(null); syncOrbitInteractionLock(); savePlacedTools();
   return true;
 }
 
@@ -15340,7 +15457,7 @@ function updateApparatusActionDock(type) {
   // above them was a duplicate that pushed PICK/DROP below the fold.
   const capField = selectElem?.closest(".action-dock-field");
   if (capField) capField.hidden = (type === "spatula" || type === "litmus" || type === "funnel");
-  if (type === "spatula" && updateApparatusActionDock._lastType !== "spatula") {
+  if ((type === "spatula" || type === "litmus") && updateApparatusActionDock._lastType !== type) { // v2.21.1 steps visible
     requestAnimationFrame(() => dock.scrollIntoView({ block: "start", behavior: "smooth" }));
   }
   updateApparatusActionDock._lastType = type;
@@ -16188,6 +16305,23 @@ function onPointerDown(evt) {
     evt.preventDefault();
     evt.stopImmediatePropagation();
 
+    // 0a-litmus. Litmus Right-Click (v2.21.1): vessel = dip, bench = rest strip.
+    if (isLitmusToolActive && isLitmusHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit?.record?.liquid) dipLitmusStrip(hit.record);
+      else if (hit) showToast("Litmus strip liquid vessel mein dip karo — beaker ya flask click karo");
+      else {
+        const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+        if (hitPt) placeLitmusStripOnBench(hitPt);
+      }
+      return;
+    }
+    if (isLitmusToolActive && !isLitmusHeld) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit) showToast("Litmus strip parked hai — P dabao ya strip click karo fresh strip uthane ke liye");
+      return;
+    }
+
     // 0a. Spatula Right-Click (v2.17.0): Drop solid into vessel / on pan, bench = place.
     if (isSpatulaToolActive && isSpatulaHeld) {
       const hit = findApparatusUnderPointer(evt);
@@ -16408,7 +16542,7 @@ function onPointerDown(evt) {
   // pH probe dipped in the beaker you click) must not steal it and park
   // the held tool. Resting pickup only when hand is empty. Hit area is the
   // tool bounding box padded — thin stems/flat spatula are hard to click.
-  const anyToolHeld = isSpatulaHeld || isPhMeterHeld || isThermometerHeld || isPipetteHeld || isGasSyringeHeld;
+  const anyToolHeld = isSpatulaHeld || isPhMeterHeld || isThermometerHeld || isPipetteHeld || isGasSyringeHeld || isLitmusHeld; // v2.21.1
   const toolHit = (group) => {
     if (!group?.visible) return false;
     const hits = raycaster.intersectObject(group, true);
@@ -16426,6 +16560,28 @@ function onPointerDown(evt) {
     if (appHits.length && appHits[0].distance < toolDist - 0.02) return false;
     return true;
   };
+
+  // 0a-litmus. RESTING litmus tray/strip click = pick fresh strip (v2.21.1)
+  updateRaycasterFromPointer(evt);
+  if (!anyToolHeld && toolPlaced.litmus && !isLitmusHeld && litmus3DGroup && litmus3DGroup.visible
+      && (toolHit(litmus3DGroup) || (litmusStripMesh?.visible && toolHit(litmusStripMesh)))) {
+    evt.preventDefault(); evt.stopImmediatePropagation();
+    if (!isLitmusToolActive) toggleLitmusTool(true); else pickLitmusStrip();
+    selectApparatus("litmus", { focus: false });
+    return;
+  }
+  // Litmus in hand: click vessel = DIP, click bench = rest strip there.
+  if (isLitmusToolActive && isLitmusHeld && !activeDragSession) {
+    const hit = findApparatusUnderPointer(evt);
+    evt.preventDefault(); evt.stopImmediatePropagation();
+    if (hit?.record?.liquid) { selectApparatus(hit.record.id, { focus: false }); dipLitmusStrip(hit.record); }
+    else if (hit) showToast("Litmus strip liquid vessel mein dip karo — beaker ya flask click karo");
+    else {
+      const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+      if (hitPt) placeLitmusStripOnBench(hitPt);
+    }
+    return;
+  }
 
   // 0a. Direct 3D Click & Drag on RESTING Spatula (v2.17.0)
   updateRaycasterFromPointer(evt);
@@ -17313,6 +17469,46 @@ function updatePointerInteractions(evt) {
       gasSyringe3DGroup.rotation.z = gasSyringeBenchRotZ;
       gasSyringe3DGroup.visible = true;
     }
+  }
+
+  // 2b-litmus. Used strip rests in vessel (follows it) / bench; held strip
+  // follows pointer, vessel hover = "Dip here" (v2.21.1).
+  if (toolPlaced.litmus && litmusStripMesh && !isLitmusHeld) {
+    if (litmusDippedVesselId) {
+      const v = activeApparatusMap.get(litmusDippedVesselId);
+      if (v && !v.deleted) poseLitmusStripInVessel(v); else litmusDippedVesselId = null;
+    } else if (litmusStripUsed && litmusStripBenchPos) poseLitmusStripOnBench(litmusStripBenchPos);
+    if (litmus3DGroup) { litmus3DGroup.position.copy(litmusBenchPos); litmus3DGroup.visible = true; }
+  }
+  if (isLitmusToolActive && litmusStripMesh && isLitmusHeld) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit?.record?.liquid) {
+      const targetItem = hit.record;
+      litmusTargetApparatus = targetItem;
+      const hW = targetItem.preset.heightMm * SCALE_FACTOR;
+      detachLitmusStrip();
+      litmusStripMesh.position.set(targetItem.position.x + 0.16, getVesselBaseY(targetItem) + hW + 0.18, targetItem.position.z);
+      litmusStripMesh.rotation.set(0, 0, 0.28);
+      litmusStripMesh.visible = true;
+      const ring = targetItem.group.children.find(c => c.userData.isHighlightRing);
+      if (ring) { ring.visible = true; ring.material.color.setHex(COLOR_MINT); }
+      updateLitmusHoverHint(targetItem);
+    } else {
+      if (litmusTargetApparatus) {
+        const ring = litmusTargetApparatus.group.children.find(c => c.userData.isHighlightRing);
+        if (ring) { ring.visible = litmusTargetApparatus.id === selectedApparatusId; ring.material.color.setHex(COLOR_MINT); }
+        litmusTargetApparatus = null;
+      }
+      updateLitmusHoverHint(null);
+      const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55));
+      if (hitPt) {
+        detachLitmusStrip();
+        litmusStripMesh.position.set(Math.max(-45, Math.min(45, hitPt.x)), 0.62, Math.max(-45, Math.min(45, hitPt.z)));
+        litmusStripMesh.rotation.set(0, 0, 0.18);
+        litmusStripMesh.visible = true;
+      }
+    }
+    return;
   }
 
   // 2c. Spatula passive resting pose + active follow (v2.17.0)
@@ -18384,6 +18580,7 @@ function bindEventListeners() {
   });
   on($("#litmus-red-btn"), "click", () => chooseLitmusStrip("red"));
   on($("#litmus-blue-btn"), "click", () => chooseLitmusStrip("blue"));
+  on($("#litmus-pick-btn"), "click", () => pickLitmusStrip()); // v2.21.1
   on($("#litmus-dip-btn"), "click", () => dipLitmusStrip());
   on($("#filter-run-btn"), "click", () => runFiltration());
   on($("#filter-scoop-btn"), "click", () => scoopSeparationSolid(getSelectedFunnel(), "Filter Funnel"));
@@ -19241,7 +19438,7 @@ function bindEventListeners() {
         thermometer: tool("thermometer", thermometer3DGroup, isThermometerToolActive, isThermometerHeld, thermometerMountedContainerId),
         phmeter: tool("phmeter", phMeter3DGroup, isPhMeterToolActive, isPhMeterHeld, phMeterMountedContainerId),
         gassyringe: tool("gassyringe", gasSyringe3DGroup, isGasSyringeToolActive, isGasSyringeHeld, gasSyringeMountedContainerId),
-        litmus: tool("litmus", litmus3DGroup, isLitmusToolActive, false, null), // v2.21.0
+        litmus: tool("litmus", litmus3DGroup, isLitmusToolActive, isLitmusHeld, litmusDippedVesselId), // v2.21.1
       },
       apparatus: [...activeApparatusMap.values()].filter(i => !i.deleted).map(i => ({
         id: i.id, type: i.type, visible: !!i.group?.visible,
@@ -19298,6 +19495,13 @@ function bindEventListeners() {
   // v2.21.0 probe hook (read-only): litmus + funnel residue + dish crystals.
   window.__labSeparation = () => ({
     litmus: { active: isLitmusToolActive, placed: toolPlaced.litmus, visible: !!litmus3DGroup?.visible,
+      held: isLitmusHeld, used: litmusStripUsed, dippedId: litmusDippedVesselId,
+      hoverId: litmusTargetApparatus?.id ?? null,
+      hoverText: document.querySelector("#litmus-hover-line")?.textContent ?? null,
+      stripVisible: !!litmusStripMesh?.visible,
+      stripColor: litmusStripMesh ? litmusStripMesh.material.color.getHex() : null,
+      stripScreen: (() => { if (!litmusStripMesh || !camera || !renderer) return null; const v = new THREE.Vector3(); litmusStripMesh.getWorldPosition(v); v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
+      trayScreen: (() => { if (!litmus3DGroup || !camera || !renderer) return null; const v = litmus3DGroup.position.clone(); v.y += 0.2; v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
       stripKind: litmusStripKind, result: litmusLastResult,
       resultText: document.querySelector("#litmus-result-line")?.textContent ?? null },
     funnels: [...activeApparatusMap.values()].filter(i => !i.deleted && i.type === "funnel").map(i => ({
@@ -19445,7 +19649,8 @@ function bindEventListeners() {
       evt.preventDefault();
       if (!evt.repeat) { // v2.15.11 holding Space must not machine-gun
         // v2.17.0 — Space follows the tool in hand.
-        if (isSpatulaToolActive) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); }
+        if (isLitmusToolActive) { if (evt.shiftKey) dipLitmusStrip(); else pickLitmusStrip(); } // v2.21.1
+        else if (isSpatulaToolActive) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); }
         else if (evt.shiftKey) executeDirectDrop();
         else executeDirectPick();
       }
@@ -19573,12 +19778,12 @@ function bindEventListeners() {
     if ((evt.key === "p" || evt.key === "P" || evt.code === "KeyP") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
       // v2.17.0 — P follows the tool in hand: spatula scoops solid.
-      if (!evt.repeat) { if (isSpatulaToolActive) executeSpatulaPick(); else executeDirectPick(); }
+      if (!evt.repeat) { if (isLitmusToolActive) pickLitmusStrip(); else if (isSpatulaToolActive) executeSpatulaPick(); else executeDirectPick(); } // v2.21.1
       return;
     }
     if ((evt.key === "d" || evt.key === "D" || evt.code === "KeyD") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
-      if (!evt.repeat) { if (isSpatulaToolActive) executeSpatulaDrop(); else executeDirectDrop(); }
+      if (!evt.repeat) { if (isLitmusToolActive) dipLitmusStrip(); else if (isSpatulaToolActive) executeSpatulaDrop(); else executeDirectDrop(); } // v2.21.1
       return;
     }
 
@@ -19609,6 +19814,10 @@ function bindEventListeners() {
       if (isGasSyringeToolActive) { // v2.20.0 Escape parks resting, stays visible
         evt.preventDefault();
         toggleGasSyringeTool(false);
+      }
+      if (isLitmusToolActive) { // v2.21.1 Escape parks strip resting, stays visible
+        evt.preventDefault();
+        toggleLitmusTool(false);
       }
       if (isPlacementActive) {
         evt.preventDefault();
