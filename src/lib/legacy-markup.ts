@@ -195,7 +195,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.19.0 · 2026-12-16</span>
+              <span class="version-text">v2.19.1 · 2026-12-16</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -497,7 +497,7 @@ export const legacyMarkup = `<main class="app-shell">
                 <button class="dock-action-btn flush-btn" id="spatula-return-btn" type="button" title="Return the solid on the spatula back to stock">Return solid to stock</button>
                 <div class="spatula-load-line" id="spatula-load-line">Spatula empty — PICK (P) scoops from stock, or click a vessel / pan pile to pick from there.</div>
                 <div class="spatula-hover-line" id="spatula-hover-line" hidden></div>
-                <div class="dock-dropper-hint">Pick from one place, drop to another: stock → vessel, vessel pile → other vessel, or onto the balance pan. Weigh: vessel on balance → TARE → Pick + Drop = exact grams (1000 g = 1 kg). Click pile = pick · Right-click = drop · P / D keys.</div>
+                <div class="dock-dropper-hint">Pick from one place, drop to another. Weigh: vessel on balance → TARE → Pick + Drop = exact grams. Click pile = pick · Right-click = drop · P / D.</div>
               </div>
 
               <!-- Exact Gas Syringe Dose Controls (Visible when Gas Syringe is selected) -->

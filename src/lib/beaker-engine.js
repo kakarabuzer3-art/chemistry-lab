@@ -813,8 +813,8 @@ let phProbeDamaged = false; // v2.16.1 — pH glass bulb cracked below −5 °C 
 let isSpatulaToolActive = false;
 let isSpatulaHeld = false;
 let spatulaFirstUseToastShown = false;
-let spatulaBenchPos = new THREE.Vector3(2.6, 0.12, 2.2);
-let spatulaBenchRotZ = 0.35;
+let spatulaBenchPos = new THREE.Vector3(2.6, 0.06, 2.2);
+let spatulaBenchRotZ = 0.02; // v2.19.1 flat on bench (model built flat along X)
 let selectedSolidId = "nacl";        // Solid select stock source
 let spatulaDoseG = 5;                // exact scoop/drop dose in grams (0.1–100)
 let spatulaLoad = { solidId: null, grams: 0 }; // what the spoon carries now
@@ -12051,88 +12051,79 @@ function toggleSpatulaTool(forceState) {
   updateApparatusActionDock(activeApparatusType);
 }
 
-// Double-ended lab spatula (v2.19.0) in the burner equipment family:
-// spoon bowl one end, flat blade other end, graphite grip centre,
-// gold collars. Grain mound / ice cubes on
-// the bowl show the exact load, coloured per solid.
+// Double-ended lab spatula (v2.19.1 rebuild) in the burner family.
+// Built FLAT along local X (bowl at -X, blade at +X) at true lab scale:
+// SCALE_FACTOR 0.012 u/mm, 250 mL beaker = 70 mm dia. Total ~160 mm,
+// spoon bowl ~31x21 mm, slim grip. v2.19.0 bowl was 57 mm wide (shovel)
+// and the blade box was rotated perpendicular to the shaft, so it read
+// detached/floating in Abuzer's screenshot. Steel is dark brushed
+// (0x7e8b99, stirrer-plate lesson) so it never reads white plastic.
 function initSpatula3DModel() {
   if (spatula3DGroup || !scene) return;
   const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.55, metalness: 0.35 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, roughness: 0.32, metalness: 0.9 });
-  const satin = new THREE.MeshStandardMaterial({ color: 0x5c6774, roughness: 0.45, metalness: 0.85 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x7e8b99, roughness: 0.38, metalness: 0.85 });
+  const steelDark = new THREE.MeshStandardMaterial({ color: 0x5c6774, roughness: 0.45, metalness: 0.85 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.3, metalness: 0.95 });
 
   const group = new THREE.Group();
   group.name = "LabSpatula";
-  // Bowl: flattened steel spoon at the group origin.
-  const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.30, 40, 24), steel);
-  bowl.scale.set(1.15, 0.22, 0.85);
-  bowl.position.y = 0.02;
+  const alongX = (mesh, x, y = 0.045) => { mesh.position.set(x, y, 0); mesh.rotation.z = Math.PI / 2; mesh.castShadow = true; group.add(mesh); return mesh; };
+
+  // Spoon bowl at -X end: shallow oval dish.
+  const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.16, 36, 20), steel);
+  bowl.scale.set(1.15, 0.30, 0.80);
+  bowl.position.set(-0.75, 0.045, 0);
   bowl.castShadow = true;
   group.add(bowl);
   const bowlInner = new THREE.Mesh(
-    new THREE.CircleGeometry(0.27, 40),
-    new THREE.MeshStandardMaterial({ color: 0x8fa0b3, roughness: 0.4, metalness: 0.9, side: THREE.DoubleSide })
+    new THREE.CircleGeometry(0.145, 36),
+    new THREE.MeshStandardMaterial({ color: 0x66727f, roughness: 0.42, metalness: 0.85, side: THREE.DoubleSide })
   );
   bowlInner.rotation.x = -Math.PI / 2;
-  bowlInner.scale.set(1.15, 0.85, 1);
-  bowlInner.position.y = 0.075;
+  bowlInner.scale.set(1.15, 0.80, 1);
+  bowlInner.position.set(-0.75, 0.082, 0);
   group.add(bowlInner);
-  // Shaft + graphite grip rising up-right, gold collar between.
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.85, 20), satin);
-  shaft.position.set(0.42, 0.34, 0);
-  shaft.rotation.z = -0.9;
-  shaft.castShadow = true;
-  group.add(shaft);
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.10, 20), gold);
-  collar.position.set(0.66, 0.53, 0);
-  collar.rotation.z = -0.9;
-  group.add(collar);
-  // v2.19.0 — real double-ended lab spatula: spoon bowl one end, flat
-  // spatula blade the other end, graphite grip in the middle.
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.070, 0.078, 0.46, 24), graphite);
-  grip.position.set(0.88, 0.71, 0);
-  grip.rotation.z = -0.9;
-  grip.castShadow = true;
-  group.add(grip);
-  const collar2 = new THREE.Mesh(new THREE.CylinderGeometry(0.060, 0.060, 0.08, 20), gold);
-  collar2.position.set(1.08, 0.87, 0);
-  collar2.rotation.z = -0.9;
-  group.add(collar2);
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.022, 0.20), steel);
-  blade.position.set(1.34, 1.05, 0);
-  blade.rotation.z = -0.9;
+  // Neck shaft bowl -> grip, one connected run along X.
+  alongX(new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.026, 0.42, 16), steelDark), -0.40);
+  alongX(new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.040, 0.07, 18), gold), -0.16);
+  // Slim graphite grip in the middle.
+  alongX(new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.050, 0.52, 20), graphite), 0.13);
+  alongX(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.06, 18), gold), 0.42);
+  // Flat spatula blade at +X end, same axis, rounded tip.
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.018, 0.13), steel);
+  blade.position.set(0.65, 0.045, 0);
   blade.castShadow = true;
   group.add(blade);
-  const bladeTip = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 0.022, 24), steel);
-  bladeTip.position.set(1.55, 1.22, 0);
-  bladeTip.rotation.z = -0.9;
-  bladeTip.scale.set(1, 1, 1);
+  const bladeTip = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.018, 24), steel);
+  bladeTip.position.set(0.85, 0.045, 0);
+  bladeTip.castShadow = true;
   group.add(bladeTip);
-  // Grain mound (cone + speckles, one shared material recoloured per solid).
+  // Grain mound on the bowl (cone + speckles, recoloured per solid).
   const grainMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95, metalness: 0.0 });
   const grains = new THREE.Group();
   grains.name = "SpatulaGrains";
-  const mound = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.20, 32), grainMat);
-  mound.position.y = 0.16;
+  grains.position.set(-0.75, 0.07, 0);
+  const mound = new THREE.Mesh(new THREE.ConeGeometry(0.125, 0.11, 28), grainMat);
+  mound.position.y = 0.05;
   mound.castShadow = true;
   grains.add(mound);
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
-    const speck = new THREE.Mesh(new THREE.SphereGeometry(0.028 + (i % 3) * 0.008, 10, 8), grainMat);
-    speck.position.set(Math.cos(a) * 0.17, 0.10 + (i % 4) * 0.02, Math.sin(a) * 0.12);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const speck = new THREE.Mesh(new THREE.SphereGeometry(0.016 + (i % 3) * 0.005, 10, 8), grainMat);
+    speck.position.set(Math.cos(a) * 0.09, 0.025 + (i % 4) * 0.012, Math.sin(a) * 0.065);
     grains.add(speck);
   }
   grains.visible = false;
   group.add(grains);
   spatulaGrainMesh = grains;
   grains.userData.material = grainMat;
-  // Ice cubes load visual.
+  // Ice cubes load visual, sized to the bowl.
   const iceGroup = new THREE.Group();
   iceGroup.name = "SpatulaIce";
+  iceGroup.position.set(-0.75, 0.07, 0);
   const iceMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.88 });
-  [[-0.10, 0.14, 0.02, 0.4], [0.09, 0.15, -0.05, 1.1], [0.0, 0.26, 0.04, 0.8]].forEach(([x, y, z, r]) => {
-    const cube = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.17, 0.17), iceMat);
+  [[-0.055, 0.05, 0.01, 0.4], [0.05, 0.055, -0.03, 1.1], [0.0, 0.12, 0.02, 0.8]].forEach(([x, y, z, r]) => {
+    const cube = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), iceMat);
     cube.position.set(x, y, z);
     cube.rotation.set(r, r * 1.7, r * 0.6);
     cube.castShadow = true;
@@ -12141,18 +12132,20 @@ function initSpatula3DModel() {
   iceGroup.visible = false;
   group.add(iceGroup);
   spatulaIceGroup = iceGroup;
-  // Selection ring (gold, spatula family).
+  // Selection ring: slim ellipse under the whole tool, bench-flat.
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.42, 0.50, 48),
-    new THREE.MeshBasicMaterial({ color: 0xd8b978, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.RingGeometry(0.34, 0.38, 56),
+    new THREE.MeshBasicMaterial({ color: 0xd8b978, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
   );
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = -0.06;
+  ring.scale.set(2.55, 1, 1);
+  ring.position.y = -0.035;
   ring.visible = false;
   ring.userData.isHighlightRing = true;
   group.add(ring);
 
   group.position.copy(spatulaBenchPos);
+  group.rotation.y = -0.5; // tidy bench angle; R rotates from here
   group.rotation.z = spatulaBenchRotZ;
   group.visible = false;
   group.traverse(child => { if (child.isMesh) child.frustumCulled = false; });
@@ -12164,7 +12157,7 @@ function initSpatula3DModel() {
 function updateSpatulaVisuals() {
   const loaded = spatulaLoad.grams > 0.001 && spatulaLoad.solidId;
   const solid = loaded ? SOLID_STOCK[spatulaLoad.solidId] : null;
-  const scale = loaded ? Math.max(0.45, Math.min(1.9, Math.cbrt(spatulaLoad.grams / 5))) : 1;
+  const scale = loaded ? Math.max(0.4, Math.min(1.5, Math.cbrt(spatulaLoad.grams / 5))) : 1; // v2.19.1 fits small bowl
   if (spatulaGrainMesh) {
     spatulaGrainMesh.visible = !!loaded && spatulaLoad.solidId !== "ice";
     if (solid && spatulaGrainMesh.userData.material) {
@@ -12283,7 +12276,7 @@ function syncPanSolidVisual(scaleItem) {
 function spawnSolidStream(targetWorldPos, colorHex, grams) {
   if (!scene) return;
   const from = spatula3DGroup?.visible
-    ? spatula3DGroup.position.clone()
+    ? (spatulaGrainMesh ? spatulaGrainMesh.getWorldPosition(new THREE.Vector3()) : spatula3DGroup.position.clone()) // v2.19.1 pour from bowl
     : new THREE.Vector3(targetWorldPos.x, targetWorldPos.y + 0.8, targetWorldPos.z);
   const count = Math.max(10, Math.min(42, Math.round(grams * 4)));
   const geo = new THREE.SphereGeometry(0.022, 8, 6);
@@ -14574,6 +14567,18 @@ function navigateToDockPage(page) {
   }
 }
 
+// v2.19.1 — card drag/dblclick capacity MUST come from the per-type
+// select, never the shared dock select: while Spatula/Dropper is active
+// that select holds a dose (5 g / 1 mL), so dragging a Beaker card made
+// a dollhouse 5 mL beaker (Abuzer screenshot tiny vessel).
+function getCardCapacity(type) {
+  const perType = { beaker: "#beaker-capacity-select", flask: "#flask-capacity-select",
+    testtube: "#testtube-capacity-select", roundflask: "#roundflask-capacity-select",
+    gaschamber: "#gaschamber-capacity-select" }[type];
+  const fallback = type === "testtube" ? 25 : 250;
+  return $(perType)?.value || fallback;
+}
+
 function updateApparatusActionDock(type) {
   const dock = $("#apparatus-action-dock");
   if (!dock) return;
@@ -14620,6 +14625,14 @@ function updateApparatusActionDock(type) {
   const labelElem = $("#action-field-label");
   const selectElem = $("#apparatus-capacity-select");
   const primaryLabel = $("#primary-btn-label");
+  // v2.19.1 — spatula steps already carry the dose; the shared select
+  // above them was a duplicate that pushed PICK/DROP below the fold.
+  const capField = selectElem?.closest(".action-dock-field");
+  if (capField) capField.hidden = (type === "spatula");
+  if (type === "spatula" && updateApparatusActionDock._lastType !== "spatula") {
+    requestAnimationFrame(() => dock.scrollIntoView({ block: "start", behavior: "smooth" }));
+  }
+  updateApparatusActionDock._lastType = type;
 
   if (type === "beaker") {
     if (tagElem) tagElem.textContent = "GRIFFIN BEAKER SELECTED";
@@ -15445,7 +15458,7 @@ function onPointerDown(evt) {
           isSpatulaHeld = false;
           spatulaTargetApparatus = null;
           if (spatula3DGroup) {
-            spatula3DGroup.position.set(hitPt.x, 0.12, hitPt.z);
+            spatula3DGroup.position.set(hitPt.x, 0.06, hitPt.z);
             spatula3DGroup.rotation.z = spatulaBenchRotZ;
             spatulaBenchPos.copy(spatula3DGroup.position);
             spatula3DGroup.visible = true;
@@ -15846,7 +15859,7 @@ function onPointerDown(evt) {
       isSpatulaHeld = false;
       spatulaTargetApparatus = null;
       if (spatula3DGroup) {
-        spatula3DGroup.position.set(hitPt.x, 0.12, hitPt.z);
+        spatula3DGroup.position.set(hitPt.x, 0.06, hitPt.z);
         spatula3DGroup.rotation.z = spatulaBenchRotZ;
         spatulaBenchPos.copy(spatula3DGroup.position);
       }
@@ -16542,11 +16555,12 @@ function updatePointerInteractions(evt) {
       spatulaTargetApparatus = targetItem;
       const hW = targetItem.preset.heightMm * SCALE_FACTOR;
       spatula3DGroup.position.set(
-        targetItem.position.x + 0.18,
-        getVesselBaseY(targetItem) + hW + 0.28,
+        targetItem.position.x + 0.72, // v2.19.1 bowl end over vessel
+        getVesselBaseY(targetItem) + hW + 0.22,
         targetItem.position.z
       );
       spatula3DGroup.rotation.z = 0.12;
+      spatula3DGroup.rotation.y = 0; // v2.19.1 bowl exactly over vessel mouth
       spatula3DGroup.visible = true;
       const ring = targetItem.group.children.find(c => c.userData.isHighlightRing);
       if (ring) {
@@ -16898,7 +16912,7 @@ function onPointerUp(evt) {
       } else if (!hit && spatula3DGroup) {
         isSpatulaHeld = false;
         spatulaTargetApparatus = null;
-        spatula3DGroup.position.y = 0.12;
+        spatula3DGroup.position.y = 0.06;
         spatula3DGroup.rotation.z = spatulaBenchRotZ;
         spatulaBenchPos.copy(spatula3DGroup.position);
         if (!isCancelOrBlur) showToast("Spatula placed on lab bench (Left-click to pick up)");
@@ -17512,12 +17526,12 @@ function bindEventListeners() {
   });
   on($("#card-beaker"), "dblclick", () => {
     setApparatusType("beaker");
-    const cap = $("#apparatus-capacity-select")?.value || 250;
+    const cap = getCardCapacity("beaker");
     addApparatus("beaker", cap);
   });
   on($("#card-beaker"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
-    const cap = $("#apparatus-capacity-select")?.value || 250;
+    const cap = getCardCapacity("beaker");
     startDockDrag(evt, "beaker", cap);
   });
 
@@ -17527,12 +17541,12 @@ function bindEventListeners() {
   });
   on($("#card-flask"), "dblclick", () => {
     setApparatusType("flask");
-    const cap = $("#apparatus-capacity-select")?.value || 250;
+    const cap = getCardCapacity("flask");
     addApparatus("flask", cap);
   });
   on($("#card-flask"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
-    const cap = $("#apparatus-capacity-select")?.value || 250;
+    const cap = getCardCapacity("flask");
     startDockDrag(evt, "flask", cap);
   });
 
@@ -17542,12 +17556,12 @@ function bindEventListeners() {
   });
   on($("#card-testtube"), "dblclick", () => {
     setApparatusType("testtube");
-    const cap = $("#apparatus-capacity-select")?.value || 25;
+    const cap = getCardCapacity("testtube");
     addApparatus("testtube", cap);
   });
   on($("#card-testtube"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
-    const cap = $("#apparatus-capacity-select")?.value || 25;
+    const cap = getCardCapacity("testtube");
     startDockDrag(evt, "testtube", cap);
   });
 
@@ -17557,12 +17571,12 @@ function bindEventListeners() {
   });
   on($("#card-roundflask"), "dblclick", () => {
     setApparatusType("roundflask");
-    const cap = $("#apparatus-capacity-select")?.value || 250;
+    const cap = getCardCapacity("roundflask");
     addApparatus("roundflask", cap);
   });
   on($("#card-roundflask"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
-    const cap = $("#apparatus-capacity-select")?.value || 250;
+    const cap = getCardCapacity("roundflask");
     startDockDrag(evt, "roundflask", cap);
   });
 
@@ -17572,12 +17586,12 @@ function bindEventListeners() {
   });
   on($("#card-gaschamber"), "dblclick", () => {
     setApparatusType("gaschamber");
-    const cap = $("#apparatus-capacity-select")?.value || $("#gaschamber-capacity-select")?.value || 250;
+    const cap = getCardCapacity("gaschamber");
     addApparatus("gaschamber", cap);
   });
   on($("#card-gaschamber"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
-    const cap = $("#gaschamber-capacity-select")?.value || $("#apparatus-capacity-select")?.value || 250;
+    const cap = getCardCapacity("gaschamber");
     startDockDrag(evt, "gaschamber", cap);
   });
 
@@ -18411,6 +18425,7 @@ function bindEventListeners() {
     selectedSolidId, doseG: spatulaDoseG,
     load: { ...spatulaLoad },
     spatulaVisible: !!spatula3DGroup?.visible,
+    spatulaSize: (() => { if (!spatula3DGroup) return null; const b = new THREE.Box3().setFromObject(spatula3DGroup); const v = b.getSize(new THREE.Vector3()); return { x: +v.x.toFixed(3), y: +v.y.toFixed(3), z: +v.z.toFixed(3) }; })(), // v2.19.1 proportion probe
     grainsVisible: !!spatulaGrainMesh?.visible,
     iceVisible: !!spatulaIceGroup?.visible,
     spatulaScreen: (() => {
@@ -18420,7 +18435,7 @@ function bindEventListeners() {
       return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) };
     })(),
     vessels: [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid).map(i => ({
-      id: i.id, type: i.type, volumeMl: i.liquid.volumeMl, tempC: i.liquid.temperatureC, frozenFraction: i.liquid.frozenFraction ?? 0,
+      id: i.id, type: i.type, capacityMl: i.preset?.capacityMl ?? null, volumeMl: i.liquid.volumeMl, tempC: i.liquid.temperatureC, frozenFraction: i.liquid.frozenFraction ?? 0,
       pH: i.liquid.pH, chemId: i.liquid.chemId,
       composition: { ...totalLiquidComposition(i) },
       solidPiles: { ...ensureSolidPiles(i) },
