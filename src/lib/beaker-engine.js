@@ -940,6 +940,137 @@ function restorePlacedTools() {
   updateThermometerHud();
 }
 
+// --- v2.20.1 BENCH APPARATUS PERSISTENCE ---
+// Live-test defect: hand tools restored after refresh, but balance /
+// burner / stirrer / freezer / gas chamber / extra vessels did not —
+// bench reset to the 2 boot vessels. Now the whole bench (type,
+// capacity, position, contents, station settings, mounted vessel
+// relationships, same ids so dipped tools re-attach) persists in
+// localStorage. Boot defaults only when no valid save exists.
+let benchRestoreInProgress = false;
+const BENCH_SAVE_KEY = "lab_bench_apparatus_v1";
+const BENCH_TYPES = ["beaker","flask","roundflask","testtube","gaschamber","burner","scale","stirrer","freezer"];
+
+function bumpSeqForId(type, id) {
+  const n = parseInt(String(id).replace(/\D/g, ""), 10);
+  if (!Number.isFinite(n)) return;
+  const next = n + 1;
+  if (type === "flask") flaskSeq = Math.max(flaskSeq, next);
+  else if (type === "roundflask") roundflaskSeq = Math.max(roundflaskSeq, next);
+  else if (type === "testtube") testtubeSeq = Math.max(testtubeSeq, next);
+  else if (type === "gaschamber") gaschamberSeq = Math.max(gaschamberSeq, next);
+  else if (type === "burner") burnerSeq = Math.max(burnerSeq, next);
+  else if (type === "scale") scaleSeq = Math.max(scaleSeq, next);
+  else if (type === "stirrer") stirrerSeq = Math.max(stirrerSeq, next);
+  else if (type === "freezer") freezerSeq = Math.max(freezerSeq, next);
+  else beakerSeq = Math.max(beakerSeq, next);
+}
+
+const _num = (v, d = 0) => (Number.isFinite(v) ? v : d);
+const _pick = (obj, keys) => { const o = {}; if (obj) for (const k of keys) if (obj[k] !== undefined) o[k] = obj[k]; return o; };
+
+function serializeBenchApparatus() {
+  return [...activeApparatusMap.values()].filter(i => !i.deleted).map(i => ({
+    id: i.id, type: i.type, capacityMl: i.capacityMl,
+    position: { x: _num(i.position?.x), z: _num(i.position?.z) },
+    baseY: _num(i.baseY),
+    mountedOnBurnerId: i.mountedOnBurnerId ?? null,
+    mountedOnScaleId: i.mountedOnScaleId ?? null,
+    mountedOnStirrerId: i.mountedOnStirrerId ?? null,
+    mountedOnFreezerId: i.mountedOnFreezerId ?? null,
+    liquid: i.liquid ? {
+      volumeMl: _num(i.liquid.volumeMl), temperatureC: _num(i.liquid.temperatureC, 21.5),
+      frozenFraction: _num(i.liquid.frozenFraction), chemId: i.liquid.chemId ?? "water",
+      colorHex: i.liquid.color?.getHex?.() ?? null,
+      chemComposition: { ...(i.liquid.chemComposition || {}) },
+      indicator: i.liquid.indicator ?? null,
+    } : null,
+    solidPiles: { ...(i.solidPiles || {}) },
+    gasState: i.gasState ? _pick(i.gasState, ["specId","fillMult","hvIonizerOn","temperatureC","moles","components","coldTargetC"]) : null,
+    burnerState: i.burnerState ? _pick(i.burnerState, ["lit","intensity","fuelValve","airValve","fuelSpecId"]) : null,
+    scaleState: i.scaleState ? _pick(i.scaleState, ["unitId","substanceId","formula","substanceName","molarMassG","densityGml","addedMassG","tareOffsetG","hold","panSolid"]) : null,
+    stirrerState: i.stirrerState ? _pick(i.stirrerState, ["on","rpm"]) : null,
+    freezerState: i.freezerState ? _pick(i.freezerState, ["on","setpointC","actualC","powerPct","lidOpen","frostLevel","alarmEnabled","alarmC","displaySample","eco","locked"]) : null,
+  }));
+}
+
+function saveBenchApparatus() {
+  if (benchRestoreInProgress || !isSceneBooted) return;
+  try { localStorage.setItem(BENCH_SAVE_KEY, JSON.stringify({ v: 1, items: serializeBenchApparatus() })); } catch {}
+}
+
+function applyRestoredApparatusState(record, saved) {
+  try {
+    record.mountedOnBurnerId = saved.mountedOnBurnerId ?? null;
+    record.mountedOnScaleId = saved.mountedOnScaleId ?? null;
+    record.mountedOnStirrerId = saved.mountedOnStirrerId ?? null;
+    record.mountedOnFreezerId = saved.mountedOnFreezerId ?? null;
+    if (record.liquid && saved.liquid) {
+      record.liquid.volumeMl = Math.max(0, Math.min(record.capacityMl || 1e9, _num(saved.liquid.volumeMl)));
+      record.liquid.temperatureC = _num(saved.liquid.temperatureC, 21.5);
+      record.liquid.frozenFraction = Math.max(0, Math.min(1, _num(saved.liquid.frozenFraction)));
+      if (saved.liquid.chemId) record.liquid.chemId = saved.liquid.chemId;
+      if (Number.isFinite(saved.liquid.colorHex)) record.liquid.color = new THREE.Color(saved.liquid.colorHex);
+      if (saved.liquid.chemComposition && typeof saved.liquid.chemComposition === "object") {
+        record.liquid.chemComposition = normalizeChemComposition(saved.liquid.chemComposition);
+      }
+      record.liquid.indicator = saved.liquid.indicator ?? null;
+    }
+    if (saved.solidPiles && typeof saved.solidPiles === "object") {
+      record.solidPiles = {};
+      for (const [k, v] of Object.entries(saved.solidPiles)) if (Number.isFinite(v) && v > 0) record.solidPiles[k] = v;
+    }
+    const merge = (dst, src) => { if (dst && src && typeof src === "object") Object.assign(dst, src); };
+    merge(record.gasState, saved.gasState);
+    merge(record.burnerState, saved.burnerState);
+    merge(record.scaleState, saved.scaleState);
+    merge(record.stirrerState, saved.stirrerState);
+    merge(record.freezerState, saved.freezerState);
+    if (record.stirrerState) record.stirrerState.rpmCurrent = record.stirrerState.on ? _num(record.stirrerState.rpm) : 0;
+  } catch {}
+}
+
+// Returns true when a valid saved bench was restored (even if empty —
+// user cleared the bench on purpose); false = use boot defaults.
+function restoreBenchApparatus() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(BENCH_SAVE_KEY) || "null"); } catch {}
+  if (!saved || !Array.isArray(saved.items)) return false;
+  const items = saved.items.filter(i => i && BENCH_TYPES.includes(i.type) &&
+    i.position && Number.isFinite(i.position.x) && Number.isFinite(i.position.z));
+  if (items.length !== saved.items.length && items.length === 0 && saved.items.length > 0) return false; // corrupt
+  benchRestoreInProgress = true;
+  try {
+    const stations = items.filter(i => ["burner","scale","stirrer","freezer"].includes(i.type));
+    const rest = items.filter(i => !stations.includes(i));
+    for (const i of [...stations, ...rest]) {
+      addApparatus(i.type, i.capacityMl || 250, {
+        forceId: typeof i.id === "string" ? i.id : null,
+        position: { x: i.position.x, z: i.position.z },
+        exactPosition: true, baseY: _num(i.baseY), frame: false,
+        liquidMl: i.liquid ? _num(i.liquid.volumeMl) : 0,
+        chemId: i.liquid?.chemId ?? "water",
+        temperatureC: i.liquid?.temperatureC ?? i.gasState?.temperatureC ?? 21.5,
+        restored: i,
+      });
+    }
+    // Mounted vessels: snap Y to their station exactly.
+    for (const item of activeApparatusMap.values()) {
+      const st = activeApparatusMap.get(item.mountedOnBurnerId || item.mountedOnScaleId || item.mountedOnStirrerId || item.mountedOnFreezerId);
+      if (st) {
+        item.baseY = st.burnerState?.crownWorldY ?? st.scaleState?.panWorldY ?? st.stirrerState?.plateTopY ?? st.freezerState?.plateTopY ?? item.baseY;
+        item.group.position.y = item.baseY;
+      } else {
+        item.mountedOnBurnerId = item.mountedOnScaleId = item.mountedOnStirrerId = item.mountedOnFreezerId = null;
+        if (!item.baseY) item.group.position.y = 0;
+      }
+      if (item.liquid) updateApparatusLiquid(item);
+      syncStirBarForVessel(item);
+    }
+  } finally { benchRestoreInProgress = false; }
+  return true;
+}
+
 const MODULE_SPECS = {
   mod_a: {
     id: "mod_a",
@@ -10573,12 +10704,13 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   const preset = getPreset(type, capacity);
   if (!preset) return;
 
-  const id = generateNextId(type);
+  const id = options.forceId && !activeApparatusMap.has(options.forceId) ? options.forceId : generateNextId(type);
+  if (options.forceId) bumpSeqForId(type, id); // v2.20.1 restored ids never collide
   const rEff = getApparatusWorldRadius(preset);
   const allActive = getAllActiveApparatus();
 
   let targetPos = options.position;
-  const snapStation = isBurnerMountableType(preset.type) && targetPos
+  const snapStation = !options.exactPosition && isBurnerMountableType(preset.type) && targetPos
     ? findAvailableMountStation(targetPos.x, targetPos.z, null, rEff)
     : null;
   const snapBurner = snapStation?.kind === "burner" ? snapStation.item : null;
@@ -10594,7 +10726,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     targetPos = { x: snapStirrer.position.x, z: snapStirrer.position.z };
   } else if (snapFreezer) {
     targetPos = { x: snapFreezer.position.x, z: snapFreezer.position.z };
-  } else if (!targetPos || !checkClearance(targetPos, rEff, allActive)) {
+  } else if (!targetPos || (!options.exactPosition && !checkClearance(targetPos, rEff, allActive))) {
     targetPos = findOpenSpot(allActive, rEff);
   }
 
@@ -10605,7 +10737,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     : (type === "flask" ? CHEMICAL_PINK : (type === "roundflask" ? 0xa855f7 : (type === "testtube" ? 0x06b6d4 : CHEMICAL_BLUE))));
 
   const group = create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl, initialColor);
-  const crownY = snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? snapStirrer?.stirrerState?.plateTopY ?? snapFreezer?.freezerState?.plateTopY ?? 0;
+  const crownY = options.baseY ?? snapBurner?.burnerState?.crownWorldY ?? snapScale?.scaleState?.panWorldY ?? snapStirrer?.stirrerState?.plateTopY ?? snapFreezer?.freezerState?.plateTopY ?? 0;
   group.position.set(targetPos.x, crownY, targetPos.z);
   group.userData.beakerId = id;
   scene.add(group);
@@ -10719,6 +10851,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
       : null
   };
 
+  if (options.restored) applyRestoredApparatusState(record, options.restored); // v2.20.1
   if (record.liquid) syncLiquidChemistry(record);
   if (preset.type === "burner") {
     syncBurner3DVisuals(record, simTimeSec);
@@ -10756,6 +10889,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
     autoFrameScene({ animate: !prefersReducedMotion });
   }
   markShadowMapDirty();
+  saveBenchApparatus(); // v2.20.1 bench survives reload
 
   return record;
 }
@@ -19079,7 +19213,9 @@ function bindEventListeners() {
   on(window, "pointermove", handleDockDragMove);
   on(window, "pointerup", handleDockDragEnd);
   on(window, "pointercancel", handleDockDragEnd);
-  on(window, "pointerup", evt => { onPointerUp(evt); savePlacedTools(); }); // v2.20.0 persist bench spots
+  on(window, "pointerup", evt => { onPointerUp(evt); savePlacedTools(); saveBenchApparatus(); }); // v2.20.0/1 persist bench
+  on(window, "keyup", () => saveBenchApparatus()); // v2.20.1 P/D/Delete contents
+  setInterval(saveBenchApparatus, 3000); // v2.20.1 contents/temp drift
   on(window, "pointercancel", onPointerUp);
   on(window, "blur", () => {
     onPointerUp();
@@ -20299,20 +20435,23 @@ function initLabStage() {
     // Default starting apparatus pair:
     // 1. 250 mL Beaker initialized with 100 mL Blue Copper Sulfate Solution (Liquid source)
     // 2. 250 mL Conical Flask initialized Clean & Empty (0 mL) for precise liquid transfer testing
-    addApparatus("beaker", 250, {
-      position: { x: -1.3, z: 0 },
-      frame: false,
-      liquidMl: 100,
-      liquidColor: CHEMICAL_BLUE,
-      chemId: "cuso4"
-    });
-
-    addApparatus("flask", 250, {
-      position: { x: 1.3, z: 0 },
-      frame: false,
-      liquidMl: 0,
-      liquidColor: CHEMICAL_PINK
-    });
+    // v2.20.1 — bench apparatus persists: restore saved bench exactly;
+    // boot defaults only when no valid save exists.
+    if (!restoreBenchApparatus()) {
+      addApparatus("beaker", 250, {
+        position: { x: -1.3, z: 0 },
+        frame: false,
+        liquidMl: 100,
+        liquidColor: CHEMICAL_BLUE,
+        chemId: "cuso4"
+      });
+      addApparatus("flask", 250, {
+        position: { x: 1.3, z: 0 },
+        frame: false,
+        liquidMl: 0,
+        liquidColor: CHEMICAL_PINK
+      });
+    }
 
     restorePlacedTools(); // v2.20.0 tools left in lab come back resting/dipped
     isSceneBooted = true;
