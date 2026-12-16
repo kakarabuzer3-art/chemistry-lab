@@ -4856,3 +4856,9 @@ body.is-resizing-panel * {
   font-size: 12px; font-weight: 700; color: #a7f3d0; line-height: 1.35;
   border: 1px solid rgba(110, 231, 183, 0.45); border-radius: 8px; padding: 5px 8px;
 }
+
+/* v2.19.1 — spatula dock compact so steps + PICK/DROP fit 1366x768 */
+#spatula-exact-dock { gap: 5px; }
+#spatula-exact-dock .dock-dropper-hint { line-height: 1.35; }
+
+.spatula-big-btn { white-space: nowrap; font-size: 13px; }
