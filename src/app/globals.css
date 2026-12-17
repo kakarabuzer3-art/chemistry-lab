@@ -4820,6 +4820,9 @@ body.is-resizing-panel * {
 .litmus-accent { color: #f0abfc; }
 .funnel-accent { color: #7dd3fc; }
 .dish-accent { color: #fda4af; }
+.bottle-accent { color: #6ee7b7; } /* v2.25.0 storage */
+.vial-accent { color: #fcd34d; }
+.cylinder-accent { color: #93c5fd; }
 .litmus-red-btn { border-color: rgba(226,72,61,.65) !important; }
 .litmus-blue-btn { border-color: rgba(61,111,226,.65) !important; }
 .litmus-red-btn.is-active, .litmus-blue-btn.is-active { outline: 2px solid rgba(216,185,120,.9); outline-offset: 1px; }
