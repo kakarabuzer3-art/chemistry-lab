@@ -9536,7 +9536,12 @@ function create3DFunnelGroup(preset, id) {
   group.userData.apparatusType = "funnel";
   group.userData.capacityMl = preset.capacityMl;
   const rTop = (preset.diameterMm / 2) * SCALE_FACTOR; // 0.48
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0xdbeafe, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+  // v2.23.0 — REAL glass funnel (Abuzer: white bowl lagta hai). Same
+  // borosilicate glass as the beakers; only the paper cone inside is
+  // cream, smaller than the glass and below the rim, so glass cone +
+  // stem read clearly and the white-bowl look is gone.
+  const { glassMat: glass } = createBorosilicateGlassMaterials(rTop);
+  glass.opacity = 0.36; // cone silhouette must read against the bench
   const steel = new THREE.MeshStandardMaterial({ color: 0x5c6774, roughness: 0.4, metalness: 0.85 });
   const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.55, metalness: 0.35 });
   // Stand: heavy base + rod + ring holding the cone.
@@ -9552,13 +9557,26 @@ function create3DFunnelGroup(preset, id) {
   const conePts = [new THREE.Vector2(0.045, 0.62), new THREE.Vector2(rTop * 0.55, 1.0), new THREE.Vector2(rTop, 1.38), new THREE.Vector2(rTop * 1.02, 1.42)];
   const cone = new THREE.Mesh(new THREE.LatheGeometry(conePts, 56), glass);
   cone.renderOrder = 3; group.add(cone);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.032, 0.55, 20, 1, true), glass);
+  // Glass rim ring + stem collar: bright glass edges a beginner can see.
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(rTop * 1.01, 0.016, 10, 56), glass);
+  rim.rotation.x = Math.PI / 2; rim.position.y = 1.42; rim.renderOrder = 3.1; group.add(rim);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.036, 0.55, 20, 1, true), glass);
   stem.position.y = 0.36; stem.renderOrder = 3; group.add(stem);
-  // Filter paper cone (white, slightly inside the glass).
-  const paperPts = [new THREE.Vector2(0.03, 0.68), new THREE.Vector2(rTop * 0.5, 1.0), new THREE.Vector2(rTop * 0.92, 1.34)];
+  const stemTip = new THREE.Mesh(new THREE.TorusGeometry(0.037, 0.009, 8, 24), glass);
+  stemTip.rotation.x = Math.PI / 2; stemTip.position.y = 0.085; stemTip.renderOrder = 3.1; group.add(stemTip);
+  // Filter paper cone: cream, clearly SMALLER than the glass cone and
+  // its top edge below the glass rim — paper inside glass, not a bowl.
+  const paperPts = [new THREE.Vector2(0.028, 0.66), new THREE.Vector2(rTop * 0.38, 0.96), new THREE.Vector2(rTop * 0.70, 1.22)];
   const paper = new THREE.Mesh(new THREE.LatheGeometry(paperPts, 48),
-    new THREE.MeshStandardMaterial({ color: 0xf8f5ec, roughness: 0.95, side: THREE.DoubleSide }));
+    new THREE.MeshStandardMaterial({ color: 0xdcc9a3, roughness: 0.95, side: THREE.DoubleSide })); // warm cream paper, never white
   paper.name = "FilterPaper"; paper.renderOrder = 2.4; group.add(paper);
+  // Invisible grab sleeve (v2.23.0): seated funnel on a narrow test tube
+  // was hard to grab (live: missed twice). Fat invisible cylinder over
+  // cone+stem makes the whole funnel easy to pick up; raycast hits it.
+  const grab = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 1.65, 0.30, 0.95, 12),
+    new THREE.MeshBasicMaterial({ visible: false }));
+  grab.position.y = 1.05; grab.name = "FunnelGrab"; // cone zone only: receiver below stays clickable for carry/delete
+  group.add(grab);
   // Selection ring.
   const sel = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
     new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
@@ -9583,9 +9601,13 @@ function syncFilterResidueVisual(item) {
   entries.forEach(([sid, grams], idx) => {
     const solid = SOLID_STOCK[sid]; if (!solid) return;
     const radius = Math.min(0.3, 0.09 + 0.13 * Math.cbrt(grams / 5));
+    // v2.23.0 — white residue (NaCl) on cream paper needs a warm tint +
+    // flat shading or it vanishes against the paper.
+    const residueColor = new THREE.Color(solid.colorHex);
+    if (residueColor.r > 0.9 && residueColor.g > 0.9 && residueColor.b > 0.85) residueColor.setHex(0xe3d3ae);
     const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, radius * 0.7, 36),
-      new THREE.MeshStandardMaterial({ color: solid.colorHex, roughness: 0.95 }));
-    cone.position.set(idx ? 0.12 : 0, 0.86 + radius * 0.3, idx ? 0.08 : 0);
+      new THREE.MeshStandardMaterial({ color: residueColor, roughness: 0.95, flatShading: true }));
+    cone.position.set(idx ? 0.12 : 0, 0.84 + radius * 0.3, idx ? 0.08 : 0);
     cone.renderOrder = 2.6; g.add(cone);
   });
   g.traverse(c => { if (c.isMesh) { c.userData.beakerId = item.id; c.frustumCulled = false; } });
@@ -12907,7 +12929,9 @@ function resolveSpatulaVesselTarget() {
   const hovered = spatulaTargetApparatus?.liquid && !spatulaTargetApparatus.deleted ? spatulaTargetApparatus : null;
   const selectedId = activeApparatusMap.get(selectedApparatusId)?.liquid ? selectedApparatusId : lastSelectedApparatusId;
   const selected = (selectedId && activeApparatusMap.get(selectedId)?.liquid) ? activeApparatusMap.get(selectedId) : null;
-  return { vessels, hovered, selected, target: selected || hovered || vessels[0] || null };
+  // v2.23.0 — hover wins over selection: "Drop here: Beaker" must drop
+  // in the beaker even if the balance was click-selected before.
+  return { vessels, hovered, selected, target: hovered || selected || vessels[0] || null };
 }
 
 function loadSpatula(solidId, grams, sourceLabel) {
@@ -12963,6 +12987,14 @@ function scoopSolidFromPan(scaleItem) {
 // the chosen solid, otherwise scoop exact grams from stock.
 function executeSpatulaPick() {
   if (!isSpatulaToolActive) toggleSpatulaTool(true);
+  // v2.23.0 — hovered pile wins ("Pick from here"), like Drop.
+  const hoveredPick = spatulaTargetApparatus && !spatulaTargetApparatus.deleted ? spatulaTargetApparatus : null;
+  if (hoveredPick?.type === "scale" && hoveredPick.scaleState?.panSolid?.grams > 0.005) {
+    scoopSolidFromPan(hoveredPick); return;
+  }
+  if (hoveredPick?.liquid && dominantSolidId(hoveredPick)) {
+    scoopSolidFromVessel(hoveredPick); return;
+  }
   const selectedItem = activeApparatusMap.get(selectedApparatusId);
   if (selectedItem?.type === "scale" && selectedItem.scaleState?.panSolid?.solidId === selectedSolidId) {
     scoopSolidFromPan(selectedItem);
@@ -13065,10 +13097,12 @@ function executeSpatulaDrop() {
   if (!isSpatulaToolActive) toggleSpatulaTool(true);
   const selectedItem = activeApparatusMap.get(selectedApparatusId);
   const hovered = spatulaTargetApparatus && !spatulaTargetApparatus.deleted ? spatulaTargetApparatus : null;
-  // v2.18.0 — explicit balance selection wins over a hovered vessel:
-  // the user selected the balance to weigh, Drop must land on the pan.
-  if (selectedItem?.type === "scale") { dropSolidOnPan(selectedItem); return; }
+  // v2.23.0 — HOVER wins (live bug: "Drop here: Beaker" sent solid to
+  // the previously selected balance pan). No hover -> selection decides,
+  // so panel DROP after selecting the balance still weighs on the pan.
   if (hovered?.type === "scale") { dropSolidOnPan(hovered); return; }
+  if (hovered?.liquid) { dropSolidIntoVessel(hovered); return; }
+  if (selectedItem?.type === "scale") { dropSolidOnPan(selectedItem); return; }
   const { target } = resolveSpatulaVesselTarget();
   if (!target) {
     showToast("Add a Beaker or Conical Flask first — or a balance to weigh the solid");
@@ -13573,7 +13607,9 @@ function syncFilterPanel() {
   const seatedVessel = funnel?.seatedOnVesselId ? activeApparatusMap.get(funnel.seatedOnVesselId) : null;
   keep(srcSel, withPile?.id || vessels.find(v => v.id !== seatedVessel?.id)?.id || vessels[0]?.id);
   keep(recSel, seatedVessel?.id || vessels.find(v => v.id !== srcSel.value && v.liquid.volumeMl <= 0.005)?.id || vessels.find(v => v.id !== srcSel.value)?.id);
-  if (seatedVessel && vessels.some(v => v.id === seatedVessel.id)) recSel.value = seatedVessel.id;
+  // v2.23.0 — do NOT force Into back to the seated vessel: that made the
+  // dropdown refuse every other choice (live quirk). User's Into choice
+  // stands; FILTER/Set moves the funnel there (see runFiltration).
   const seatLine = $("#filter-seat-line");
   if (seatLine) {
     seatLine.textContent = !funnel
@@ -13612,7 +13648,11 @@ function runFiltration() {
   // Seated vessel IS the receiver (real setup); panel Into is the fallback
   // and seats the funnel there first instead of teleporting mid-filter.
   const seated = funnel.seatedOnVesselId ? activeApparatusMap.get(funnel.seatedOnVesselId) : null;
-  const receiver = isFunnelSeatVessel(seated) ? seated : activeApparatusMap.get($("#filter-receiver-select")?.value);
+  // v2.23.0 — an explicit Into choice different from the seated vessel
+  // wins: the funnel moves there first (dropdown must mean something).
+  const chosen = activeApparatusMap.get($("#filter-receiver-select")?.value);
+  const receiver = (isFunnelSeatVessel(chosen) && chosen.id !== source?.id) ? chosen
+    : isFunnelSeatVessel(seated) ? seated : chosen;
   if (!source?.liquid || !receiver?.liquid) { showToast("Source aur receiver vessel choose karo"); return false; }
   if (source.id === receiver.id) { showToast("Source aur receiver alag vessel hone chahiye"); return false; }
   if (source.liquid.volumeMl <= 0.005 && solidPileTotalG(source) <= 0.005) {
@@ -13624,46 +13664,132 @@ function runFiltration() {
     showToast(`${receiver.id} mein sirf ${Math.round(roomMl)} mL jagah hai, source mein ${Math.round(source.liquid.volumeMl)} mL hai — bara receiver lo`, 4800);
     return false;
   }
+  if (filtrationAnim) { showToast("Filtration chal rahi hai — liquid paper se guzar raha hai, thora wait karo", 3600); return false; }
   // Funnel seats on the receiver mouth (real setup) and stays there.
   if (!seatFunnelOnVessel(funnel, receiver, { announce: false })) return false;
-  const filtrateMl = source.liquid.volumeMl;
-  const residueBefore = { ...ensureSolidPiles(source) };
-  const residueG = Object.values(residueBefore).reduce((a, g) => a + g, 0);
-  // Filtrate: whole liquid (dissolved solid included) moves to receiver.
+  // v2.23.0 — VISIBLE filtration (Abuzer: numbers exact thay lekin
+  // screen par kuch nazar nahi aata tha). Liquid now drains over a few
+  // seconds: stream + drips through the paper, source level falls,
+  // receiver level rises, residue builds on the paper. Mass/volume
+  // conserved at every instant; exact final state as before.
   ensureLiquidChemistry(source); ensureLiquidChemistry(receiver);
-  const totalComp = totalLiquidComposition(source);
-  const recvVolBefore = receiver.liquid.volumeMl;
-  receiver.liquid.chemComposition = addChemComposition(receiver.liquid.chemComposition, totalComp);
-  if (receiver.liquid.layers) {
-    receiver.liquid.chemComposition = addChemComposition(receiver.liquid.chemComposition, receiver.liquid.layers.chemComposition);
-    receiver.liquid.layers = null; receiver.liquid.mixedness = 1;
-  }
-  receiver.liquid.volumeMl = recvVolBefore + filtrateMl;
-  if (filtrateMl > 0.005 && recvVolBefore <= 0.005) {
+  const recvComp0 = totalLiquidComposition(receiver);
+  if (receiver.liquid.layers) { receiver.liquid.layers = null; receiver.liquid.mixedness = 1; }
+  receiver.liquid.chemComposition = recvComp0;
+  const filtrateMl = source.liquid.volumeMl;
+  if (filtrateMl > 0.005 && receiver.liquid.volumeMl <= 0.005) {
     receiver.liquid.color.copy(source.liquid.color);
     receiver.liquid.temperatureC = source.liquid.temperatureC;
   }
+  filtrationAnim = {
+    funnel, source, receiver,
+    t: 0, dur: Math.max(3, Math.min(6, 2.5 + filtrateMl / 60)),
+    filtrateMl,
+    residueBefore: { ...ensureSolidPiles(source) },
+    funnelPiles0: { ...ensureSolidPiles(funnel) },
+    comp: totalLiquidComposition(source),
+    recvComp0, recvVolBefore: receiver.liquid.volumeMl,
+    streamGroup: buildFiltrationStream(source.liquid.color),
+  };
+  source.liquid.layers = null; source.liquid.mixedness = 1;
+  selectApparatus(funnel.id, { focus: false });
+  showToast(`Filtering ${source.id} → ${receiver.id}: liquid filter paper se guzar raha hai…`, 4200);
+  playLabImpactSound("glass_metal");
+  return true;
+}
+
+// v2.23.0 — filtration stream/drips visual (scene-level, follows funnel).
+let filtrationAnim = null;
+function buildFiltrationStream(color) {
+  const g = new THREE.Group(); g.name = "FiltrationStream";
+  const mat = new THREE.MeshPhysicalMaterial({ color: color.clone().lerp(new THREE.Color(0xe8f4fc), 0.35),
+    roughness: 0.1, transparent: true, opacity: 0.8, depthWrite: false });
+  const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 1, 10, 1, true), mat);
+  stream.name = "Stream"; stream.renderOrder = 4; g.add(stream);
+  for (let i = 0; i < 7; i++) {
+    const drip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), mat);
+    drip.name = `Drip${i}`; drip.scale.y = 1.5; drip.renderOrder = 4; g.add(drip);
+  }
+  scene?.add(g);
+  return g;
+}
+function tickFiltrationAnim(dt) {
+  const a = filtrationAnim;
+  if (!a) return;
+  if (a.source.deleted || a.receiver.deleted || a.funnel.deleted) {
+    a.streamGroup?.parent?.remove(a.streamGroup);
+    filtrationAnim = null;
+    return;
+  }
+  a.t += Math.max(0, dt);
+  const p = Math.min(1, a.t / a.dur);
+  const { source, receiver, funnel } = a;
+  // Volumes + dissolved composition move proportionally (conserved).
+  source.liquid.volumeMl = a.filtrateMl * (1 - p);
+  source.liquid.chemComposition = addChemComposition(emptyChemComposition(), a.comp, 1 - p);
+  receiver.liquid.volumeMl = a.recvVolBefore + a.filtrateMl * p;
+  receiver.liquid.chemComposition = addChemComposition(a.recvComp0, a.comp, p);
+  // Residue builds on paper as source pile drains away.
+  const srcPiles = {}, funPiles = { ...a.funnelPiles0 };
+  for (const [sid, g] of Object.entries(a.residueBefore)) {
+    if (g <= 0.005) continue;
+    if (g * (1 - p) > 0.005) srcPiles[sid] = g * (1 - p);
+    funPiles[sid] = (funPiles[sid] || 0) + g * p;
+  }
+  source.solidPiles = srcPiles; funnel.solidPiles = funPiles;
+  source._solidPileSig = null; funnel._residueSig = null;
+  syncLiquidChemistry(source); syncLiquidChemistry(receiver);
+  updateApparatusLiquid(source); updateApparatusLiquid(receiver);
+  syncSolidPileVisual(source); syncFilterResidueVisual(funnel);
+  // Stream: paper cone bottom -> receiver surface; drips fall stem->surface.
+  const s = funnel.group.scale.x || 1;
+  const x = funnel.position.x, z = funnel.position.z;
+  const paperY = funnel.baseY + 0.68 * s;
+  const tipY = funnel.baseY + 0.085 * s;
+  const info = getLiquidSurfaceInfo(receiver);
+  const surfY = getVesselBaseY(receiver) + Math.max(info.surfaceY, info.bottomY + 0.02);
+  const stream = a.streamGroup?.children.find(c => c.name === "Stream");
+  if (stream) {
+    const top = paperY, bot = Math.max(surfY, tipY - 0.02);
+    stream.scale.y = Math.max(0.01, top - bot);
+    stream.position.set(x, (top + bot) / 2, z);
+    stream.visible = p < 0.985;
+  }
+  a.streamGroup?.children.forEach((c, i) => {
+    if (!c.name.startsWith("Drip")) return;
+    const phase = (a.t * 1.6 + i / 7) % 1;
+    c.position.set(x, tipY - phase * Math.max(0.02, tipY - surfY), z);
+    c.visible = p < 0.97 && tipY > surfY + 0.03;
+  });
+  if (p >= 1) finishFiltrationAnim();
+}
+function finishFiltrationAnim() {
+  const a = filtrationAnim;
+  if (!a) return;
+  filtrationAnim = null;
+  const { source, receiver, funnel } = a;
+  // Exact final state (identical to pre-v2.23 instant transfer).
   source.liquid.volumeMl = 0;
   source.liquid.chemComposition = emptyChemComposition();
-  source.liquid.layers = null; source.liquid.mixedness = 1;
-  // Residue: undissolved piles move onto the filter paper.
-  const funnelPiles = ensureSolidPiles(funnel);
-  for (const [sid, g] of Object.entries(residueBefore)) {
-    if (g > 0.005) funnelPiles[sid] = (funnelPiles[sid] || 0) + g;
-  }
+  receiver.liquid.volumeMl = a.recvVolBefore + a.filtrateMl;
+  receiver.liquid.chemComposition = addChemComposition(a.recvComp0, a.comp);
   source.solidPiles = {};
+  const funPiles = { ...a.funnelPiles0 };
+  for (const [sid, g] of Object.entries(a.residueBefore)) {
+    if (g > 0.005) funPiles[sid] = (funPiles[sid] || 0) + g;
+  }
+  funnel.solidPiles = funPiles;
   source._solidPileSig = null; funnel._residueSig = null;
   syncLiquidChemistry(source); syncLiquidChemistry(receiver);
   updateApparatusLiquid(source); updateApparatusLiquid(receiver);
   syncSolidPileVisual(source); syncFilterResidueVisual(funnel);
   syncVesselThermalBadge(source, true); syncVesselThermalBadge(receiver, true);
-  selectApparatus(funnel.id, { focus: false });
+  a.streamGroup?.parent?.remove(a.streamGroup);
+  const residueG = Object.values(a.residueBefore).reduce((x, g) => x + g, 0);
   updateUI(); syncFilterPanel(); saveBenchApparatus();
   showToast(residueG > 0.005
-    ? `Filtered: ${Math.round(filtrateMl)} mL filtrate ${receiver.id} mein, ${formatGrams(residueG)} residue filter paper par. Dissolved solid liquid ke saath gaya.`
-    : `Filtered: ${Math.round(filtrateMl)} mL ${receiver.id} mein gaya, paper par kuch nahi ruka — solid dissolved tha, wo liquid ke saath guzar gaya.`, 6200);
-  playLabImpactSound("glass_metal");
-  return true;
+    ? `Filtered: ${Math.round(a.filtrateMl)} mL filtrate ${receiver.id} mein, ${formatGrams(residueG)} residue filter paper par. Dissolved solid liquid ke saath gaya.`
+    : `Filtered: ${Math.round(a.filtrateMl)} mL ${receiver.id} mein gaya, paper par kuch nahi ruka — solid dissolved tha, wo liquid ke saath guzar gaya.`, 6200);
 }
 
 // Scoop residue / crystals with the spatula at exact grams (dose auto-set).
@@ -14576,6 +14702,24 @@ function renderPhSmartCard(target) {
     <div class="ph-smart-line">Total solute concentration <b>${molarity.toFixed(3)} mol/L</b> · solvent H₂O boils at 100 °C</div>`;
 }
 
+// v2.23.0 — thermometer + pH displays side by side (Abuzer: dono ek
+// jagah aati hain, dono istemal karna ho to kaise?). Thermometer keeps
+// top-left; pH slides right of it when both visible, back when alone.
+// Narrow screens stack pH below the thermometer instead of overlapping.
+function layoutMeterHuds() {
+  const th = $("#thermometer-hud"), ph = $("#ph-hud");
+  if (!ph) return;
+  const thVisible = th && !th.hidden;
+  let left, top;
+  if (thVisible && window.innerWidth > 760) {
+    left = `${16 + th.offsetWidth + 10}px`; top = "52px";
+  } else if (thVisible) {
+    left = "12px"; top = `${52 + th.offsetHeight + 8}px`;
+  } else { left = ""; top = ""; } // CSS single-display spot
+  if (ph.style.left !== left) ph.style.left = left;
+  if (ph.style.top !== top) ph.style.top = top;
+}
+
 function updatePhHud() {
   const hud = $("#ph-hud");
   if (!hud) return;
@@ -14613,6 +14757,7 @@ function updatePhHud() {
       liquidText: "Click a vessel with liquid to dip the probe",
       hplusText: "No liquid — no reading",
     });
+    layoutMeterHuds(); // v2.23.0
     return;
   }
   const target = getPhProbeTarget();
@@ -14720,6 +14865,7 @@ function updatePhHud() {
     liquidText: liquidEl?.textContent || "",
     hplusText: hplusEl?.textContent || "",
   });
+  layoutMeterHuds(); // v2.23.0 both displays readable together
 }
 
 function mountPhProbe(item, { announce = true } = {}) {
@@ -15038,6 +15184,7 @@ function redirectThermometerHit(record) {
   return record;
 }
 function updateThermometerHud(force = false) {
+  layoutMeterHuds(); // v2.23.0 before throttle: visibility changes move pH
   syncPhaseTargetLabel(); // v2.13.1 — keep the phase-select target label current (before the throttle return below)
   const cVal = displayTempC;
   const fVal = (cVal * 9 / 5) + 32;
@@ -15120,6 +15267,15 @@ function updateThermometerHud(force = false) {
       : noLiquid
         ? `NO LIQUID · GLASS/AIR TEMP`
         : `${zoneInfo.label} · ${Math.round(ratio * 100)}% SCALE`;
+    // v2.23.0 — name the vessel this display reads, like the pH display,
+    // so two displays side by side are never confused.
+    const vesselLabel = $("#thermometer-vessel-label");
+    if (vesselLabel) {
+      const txt = probe.kind === "flame" ? "THERMOMETER · OPEN FLAME"
+        : probeVessel ? `THERMOMETER · ${getApparatusDisplayName(probeVessel)} (${probeVessel.id})`
+        : "THERMOMETER · PROBE IN HAND";
+      if (vesselLabel.textContent !== txt) vesselLabel.textContent = txt;
+    }
   }
 
   // 2. Hero Center Temperature Readout
@@ -16428,12 +16584,53 @@ function updateRaycasterFromPointer(evt) {
 }
 
 function findApparatusUnderPointer(evt) {
+  // v2.23.0 — funnel grab assist: with the funnel panel open, a click
+  // within 75 px of a funnel cone on screen grabs that funnel (seated
+  // on a narrow tube it was missed repeatedly, live + probe). Screen
+  // distance is what the beginner aims with; raycast alone was too thin.
+  if (activeApparatusType === "funnel" && camera && renderer) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    let best = null, bestPx = 75;
+    for (const it of getAllActiveApparatus()) {
+      if (it.deleted || it.type !== "funnel" || !it.group) continue;
+      const v = it.group.position.clone();
+      v.y += 1.05 * (it.group.scale.x || 1);
+      v.project(camera);
+      if (v.z > 1) continue;
+      const sx = rect.left + (v.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
+      const d = Math.hypot(evt.clientX - sx, evt.clientY - sy);
+      if (d < bestPx) { best = it; bestPx = d; }
+    }
+    if (best) return { record: best, point: best.group.position.clone(), hitObject: best.group };
+  }
   updateRaycasterFromPointer(evt);
   const items = getAllActiveApparatus();
+  // v2.23.0 — grab sleeve only raycasts while the funnel panel is open;
+  // otherwise it steals receiver drags (carry/delete must hit the vessel).
+  for (const it of items) {
+    if (it.type !== "funnel" || !it.group) continue;
+    const grab = it.group.children.find(c => c.name === "FunnelGrab");
+    if (grab) grab.layers.set(activeApparatusType === "funnel" ? 0 : 1);
+  }
   if (!items.length) return null;
 
   const groups = items.filter(it => !it.deleted && it.group).map(it => it.group);
   const hits = raycaster.intersectObjects(groups, true);
+
+  // v2.23.0 — funnel panel open = user is working the funnel: a funnel
+  // hit near the front wins over vessels/probes crowding in front of it
+  // (grabbing a seated funnel missed twice live + probe). Other times
+  // nearest hit wins as before, so vessel-carry drags are untouched.
+  if (activeApparatusType === "funnel" && hits.length) {
+    for (const hit of hits) {
+      if (hit.distance > hits[0].distance + 0.9) break;
+      let curr = hit.object;
+      while (curr && !curr.userData.beakerId) curr = curr.parent;
+      const rec = curr?.userData.beakerId ? activeApparatusMap.get(curr.userData.beakerId) : null;
+      if (rec?.type === "funnel") return { record: rec, point: hit.point.clone(), hitObject: hit.object };
+    }
+  }
 
   for (const hit of hits) {
     let curr = hit.object;
@@ -19967,6 +20164,7 @@ function bindEventListeners() {
       pH: i.liquid?.pH ?? null, composition: { ...totalLiquidComposition(i) },
       crystals: { ...ensureSolidPiles(i) }, crystalsG: solidPileTotalG(i),
       mountedOnBurnerId: i.mountedOnBurnerId ?? null })),
+    filtration: filtrationAnim ? { active: true, progress: +(filtrationAnim.t / filtrationAnim.dur).toFixed(3), sourceId: filtrationAnim.source.id, receiverId: filtrationAnim.receiver.id, streamVisible: !!filtrationAnim.streamGroup?.parent } : { active: false },
     filterSource: document.querySelector("#filter-source-select")?.value ?? null,
     filterReceiver: document.querySelector("#filter-receiver-select")?.value ?? null,
     residueText: document.querySelector("#filter-residue-line")?.textContent ?? null,
@@ -21437,6 +21635,7 @@ function renderLoop() {
   updateDroplets(dt);
   updateSolidStreams(dt); // v2.17.0 grain stream visual
   tickDissolving(simDt); // v2.17.0 solid dissolving / ice melting on lab time
+  tickFiltrationAnim(dt); // v2.23.0 visible filtration drain (real seconds)
   updateDropletFx(); // v2.14.15 — ripple ring + specks after a droplet lands
   updateGlassShards(); // v2.11 — 10 s shard lifetime, fade 8→10 s
   tickMixing(dt, simDt); // shake = real time; stirrer = lab time (v2.14.22)
@@ -21637,7 +21836,7 @@ function initLabStage() {
 
     sceneResizeObserver = new ResizeObserver(handleResize);
     sceneResizeObserver.observe(container);
-    window.addEventListener("resize", handleResize, { passive: true, signal: labAbortController?.signal });
+    window.addEventListener("resize", () => { handleResize(); layoutMeterHuds(); }, { passive: true, signal: labAbortController?.signal }); // v2.23.0 HUDs re-layout
     window.addEventListener("beforeunload", disposeLabStage, { signal: labAbortController?.signal });
 
     renderLoop();
