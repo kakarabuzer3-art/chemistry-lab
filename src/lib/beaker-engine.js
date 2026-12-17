@@ -11704,10 +11704,16 @@ let activeCameraAnimId = 0;
 const BOOT_CAMERA_POS = { x: 7.8, y: 6.2, z: 9.7 };
 const BOOT_CAMERA_TARGET = { x: 0, y: 0.48, z: 0 };
 const BOOT_CAMERA_FOV = 38;
-// The view the user actually sees at load is the boot autoFrame result
-// (measured pos [5.41,4.52,6.86] target [0.05,0.47,0] for default bench),
-// not the raw init constants — capture that end state at boot and reset to it.
-let bootCameraState = null;
+// v2.25.1 — HOME view is FIXED (default-bench framing measured live:
+// pos [5.41,4.52,6.86] target [0.05,0.47,0]), never the captured boot
+// autoFrame. With a crowded saved bench (14 items) boot capture was
+// pos [14.0,11.3,17.7] — reset "worked" but landed zoomed far out, so
+// it read as not restoring (live FAIL 2026-12-17). Reset always lands
+// on this exact home view whatever is on the bench.
+const HOME_CAMERA_POS = { x: 5.4099, y: 4.5227, z: 6.8628 };
+const HOME_CAMERA_TARGET = { x: 0.0504, y: 0.4704, z: 0 };
+let bootCameraState = null; // boot autoFrame capture (load framing only)
+let cameraResetGen = 0; // bumped by user orbit start; guards re-snap
 
 function cancelCameraAnimation() {
   if (activeCameraAnimId) {
@@ -11726,47 +11732,37 @@ function clearControlsDampingResiduals() {
   if ("_performCursorZoom" in controls) controls._performCursorZoom = false;
 }
 
-// One click smoothly restores the exact boot position/target/FOV.
+// One click restores the exact home position/target/FOV — SYNCHRONOUSLY
+// in the click handler (v2.25.1). The old 450 ms rAF lerp was frame-
+// starved on a crowded bench at low FPS: reproduced locally, 700 ms
+// after the click the camera was still gliding ([-61,12,27]) and only
+// landed ~2.7 s later, so two live clicks read as "reset does nothing".
+// A snap cannot be starved, fought by damping, or left half-way.
 function resetCameraToBoot() {
   if (!camera || !controls) return;
   cancelCameraAnimation();
-  clearControlsDampingResiduals();
-  const endPos = bootCameraState ? bootCameraState.pos.clone()
-    : new THREE.Vector3(BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z);
-  const endTarget = bootCameraState ? bootCameraState.target.clone()
-    : new THREE.Vector3(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z);
+  const gen = ++cameraResetGen;
   const snap = () => {
     clearControlsDampingResiduals();
-    camera.position.copy(endPos);
-    controls.target.copy(endTarget);
+    camera.position.set(HOME_CAMERA_POS.x, HOME_CAMERA_POS.y, HOME_CAMERA_POS.z);
+    controls.target.set(HOME_CAMERA_TARGET.x, HOME_CAMERA_TARGET.y, HOME_CAMERA_TARGET.z);
     camera.fov = BOOT_CAMERA_FOV;
     camera.updateProjectionMatrix();
-    camera.lookAt(endTarget);
+    camera.lookAt(controls.target);
     controls.update();
-  };
-  if (prefersReducedMotion) { snap(); return; }
-  const startPos = camera.position.clone();
-  const startTarget = controls.target.clone();
-  const startFov = camera.fov;
-  const startTime = performance.now();
-  const easeOut = t => 1 - Math.pow(1 - t, 3);
-  const anim = now => {
-    const progress = Math.min(1, (now - startTime) / 450);
-    const eased = easeOut(progress);
     clearControlsDampingResiduals();
-    camera.position.lerpVectors(startPos, endPos, eased);
-    controls.target.lerpVectors(startTarget, endTarget, eased);
-    camera.fov = startFov + (BOOT_CAMERA_FOV - startFov) * eased;
-    camera.updateProjectionMatrix();
-    controls.update();
-    if (progress < 1) {
-      activeCameraAnimId = requestAnimationFrame(anim);
-    } else {
-      activeCameraAnimId = 0;
-      snap(); // exact boot state, no residual glide
-    }
   };
-  activeCameraAnimId = requestAnimationFrame(anim);
+  snap();
+  // Re-assert on the next two frames in case a queued wheel/damping
+  // update lands after the click — unless the user starts orbiting,
+  // which bumps the generation and wins immediately.
+  let frames = 0;
+  const reassert = () => {
+    if (gen !== cameraResetGen) return;
+    snap();
+    if (++frames < 2) requestAnimationFrame(reassert);
+  };
+  requestAnimationFrame(reassert);
 }
 
 function syncOrbitInteractionLock() {
@@ -13934,7 +13930,15 @@ function seatFunnelOnVessel(funnel, vessel, { announce = true } = {}) {
   }
   applyFunnelSeatPose(funnel, vessel);
   selectApparatus(funnel.id, { focus: false });
-  syncFilterPanel(); saveBenchApparatus(); markShadowMapDirty();
+  syncFilterPanel();
+  // v2.25.1 — INTO combobox follows the vessel the funnel was dragged
+  // onto. syncFilterPanel preserves the old selection (so a manual
+  // Into choice stands), which left INTO pointing at the previous
+  // vessel after a drag-seat (live minor 2026-12-17). Seating is the
+  // explicit choice, so set it after the sync rebuilds the options.
+  const recSel = $("#filter-receiver-select");
+  if (recSel && [...recSel.options].some(o => o.value === vessel.id)) recSel.value = vessel.id;
+  saveBenchApparatus(); markShadowMapDirty();
   if (announce) {
     playLabImpactSound("glass_metal");
     showToast(`Filter funnel set on ${getApparatusDisplayName(vessel)} (${vessel.id}) — ab source vessel choose karke FILTER dabao`, 5200);
@@ -20956,9 +20960,11 @@ function bindEventListeners() {
     pos: camera ? camera.position.toArray().map(v => +v.toFixed(4)) : null,
     target: controls ? controls.target.toArray().map(v => +v.toFixed(4)) : null,
     fov: camera ? +camera.fov.toFixed(3) : null,
-    boot: bootCameraState
-      ? { pos: bootCameraState.pos.toArray().map(v => +v.toFixed(4)), target: bootCameraState.target.toArray().map(v => +v.toFixed(4)), fov: BOOT_CAMERA_FOV }
-      : { pos: [BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z], target: [BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z], fov: BOOT_CAMERA_FOV },
+    // v2.25.1 — boot = fixed HOME view reset lands on (not crowded capture)
+    boot: { pos: [HOME_CAMERA_POS.x, HOME_CAMERA_POS.y, HOME_CAMERA_POS.z], target: [HOME_CAMERA_TARGET.x, HOME_CAMERA_TARGET.y, HOME_CAMERA_TARGET.z], fov: BOOT_CAMERA_FOV },
+    bootCapture: bootCameraState
+      ? { pos: bootCameraState.pos.toArray().map(v => +v.toFixed(4)), target: bootCameraState.target.toArray().map(v => +v.toFixed(4)) }
+      : null,
   });
   // v2.17.0 probe hook (read-only): spatula + solid piles + balance mass.
   window.__labSolid = () => ({
@@ -21730,7 +21736,7 @@ function initCameraAndControls(container) {
   controls.update();
 
   // Immediately yield any automatic focus/auto-frame animation when the user zooms or orbits
-  controls.addEventListener("start", cancelCameraAnimation);
+  controls.addEventListener("start", () => { cameraResetGen++; cancelCameraAnimation(); }); // v2.25.1 user orbit beats reset re-assert
 }
 
 function handleResize() {
