@@ -1132,6 +1132,10 @@ function restoreBenchApparatus() {
     // v2.22.0 — seated funnels snap back onto their vessel mouth exactly;
     // a missing/invalid receiver unseats to a plain bench rest (no stuck).
     for (const item of activeApparatusMap.values()) {
+      if (item.type === "funnel") { // v2.24.0 residue pile + wet paper survive reload visibly
+        item._residueSig = null; syncFilterResidueVisual(item);
+        setFilterPaperWet(item, solidPileTotalG(item) > 0.005 ? 1 : 0);
+      }
       if (item.type !== "funnel" || !item.seatedOnVesselId) continue;
       const vessel = activeApparatusMap.get(item.seatedOnVesselId);
       if (vessel && isFunnelSeatVessel(vessel) && !getFunnelSeatedOn(vessel.id, item.id)) {
@@ -9527,8 +9531,72 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
   return group;
 }
 
-// v2.21.0 — filter funnel on a ring stand: glass cone + stem, white
-// filter-paper cone inside, residue pile appears on the paper.
+// v2.24.0 — CLASSIC REAL filtration setup (Abuzer repeated: "bowl
+// filter paper kya hai, colours design ko real aur lab ke tarha bana
+// do" — v2.23 glass/cream still read as a bowl). Instantly recognisable
+// school-lab filtration: clear borosilicate funnel (rolled rim, long
+// narrow stem with angled tip) + white PLEATED (fluted) filter paper
+// whose folded rim sits ABOVE the glass rim + dark retort stand
+// (heavy base plate, rod, boss, ring) when resting on the bench.
+// Proportions (group units): glass cone y .80→1.60 (h .80, r .48),
+// stem y .12→.82 (len .70 ≈ cone height), paper y .86→1.68.
+function buildPleatedFilterPaperGeometry() {
+  const SEG = 144, RINGS = 16, PLEATS = 18;
+  const pos = [], col = [], uv = [], idx = [];
+  for (let j = 0; j <= RINGS; j++) {
+    const t = j / RINGS;
+    const yBase = 0.86 + 0.82 * t;
+    const rBase = 0.035 + 0.415 * t;
+    const amp = 0.005 + 0.030 * t; // folds deepen toward the rim
+    for (let i = 0; i <= SEG; i++) {
+      const th = (i / SEG) * Math.PI * 2;
+      const fold = Math.cos(th * PLEATS);
+      const r = rBase + amp * fold;
+      // Scalloped folded top edge, like hand-pleated paper.
+      const y = yBase + (j === RINGS ? 0.010 * Math.sin(th * PLEATS) : 0);
+      pos.push(Math.cos(th) * r, y, Math.sin(th) * r);
+      // Warm-white paper, pleat valleys shaded so folds read at a glance.
+      const shade = 0.74 + 0.26 * (0.5 + 0.5 * fold);
+      col.push(shade, shade * 0.975, shade * 0.905);
+      uv.push((i / SEG) * 6, t);
+    }
+  }
+  for (let j = 0; j < RINGS; j++) for (let i = 0; i < SEG; i++) {
+    const a = j * (SEG + 1) + i, b = a + 1, c = a + SEG + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+let _filterPaperTexture = null;
+function filterPaperTexture() {
+  if (_filterPaperTexture) return _filterPaperTexture;
+  const cv = document.createElement("canvas"); cv.width = cv.height = 256;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, 256, 256);
+  // Subtle paper fibres — matte, never glossy plastic.
+  for (let i = 0; i < 2600; i++) {
+    const x = Math.random() * 256, y = Math.random() * 256, l = 3 + Math.random() * 7;
+    ctx.strokeStyle = `rgba(176,164,140,${0.05 + Math.random() * 0.10})`;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + l, y + (Math.random() - 0.5) * 3); ctx.stroke();
+  }
+  _filterPaperTexture = new THREE.CanvasTexture(cv);
+  _filterPaperTexture.wrapS = _filterPaperTexture.wrapT = THREE.RepeatWrapping;
+  return _filterPaperTexture;
+}
+// Wet paper darkens during/after filtration (real filter paper does).
+function setFilterPaperWet(funnel, w) {
+  const paper = funnel?.group?.children.find(c => c.name === "FilterPaper");
+  if (!paper) return;
+  const dry = new THREE.Color(0xf5edda), wet = new THREE.Color(0xb3a284);
+  paper.material.color.copy(dry).lerp(wet, Math.max(0, Math.min(1, w)));
+  paper.material.roughness = 0.95 - 0.35 * Math.max(0, Math.min(1, w));
+}
 function create3DFunnelGroup(preset, id) {
   const group = new THREE.Group();
   group.name = `Filter Funnel ${id} · ${preset.label}`;
@@ -9536,51 +9604,92 @@ function create3DFunnelGroup(preset, id) {
   group.userData.apparatusType = "funnel";
   group.userData.capacityMl = preset.capacityMl;
   const rTop = (preset.diameterMm / 2) * SCALE_FACTOR; // 0.48
-  // v2.23.0 — REAL glass funnel (Abuzer: white bowl lagta hai). Same
-  // borosilicate glass as the beakers; only the paper cone inside is
-  // cream, smaller than the glass and below the rim, so glass cone +
-  // stem read clearly and the white-bowl look is gone.
   const { glassMat: glass } = createBorosilicateGlassMaterials(rTop);
-  glass.opacity = 0.36; // cone silhouette must read against the bench
-  const steel = new THREE.MeshStandardMaterial({ color: 0x5c6774, roughness: 0.4, metalness: 0.85 });
+  glass.color.setHex(0xcfe4ee); // pale blue-grey borosilicate tint
+  glass.opacity = 0.34;
+  const edgeGlass = new THREE.MeshBasicMaterial({ color: 0xbfe0ee, transparent: true, opacity: 0.55, depthWrite: false });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x707c8a, roughness: 0.35, metalness: 0.88 });
   const graphite = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.55, metalness: 0.35 });
-  // Stand: heavy base + rod + ring holding the cone.
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.05, 40), graphite);
-  base.position.y = 0.025; base.castShadow = true; base.userData.isFunnelStand = true; group.add(base);
-  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.55, 16), steel);
-  rod.position.set(-0.38, 0.8, 0); rod.castShadow = true; rod.userData.isFunnelStand = true; group.add(rod);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(rTop * 0.72, 0.022, 12, 48), steel);
-  ring.rotation.x = Math.PI / 2; ring.position.y = 1.02; ring.userData.isFunnelStand = true; group.add(ring);
-  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 12), steel);
-  arm.rotation.z = Math.PI / 2; arm.position.set(-0.2, 1.02, 0); arm.userData.isFunnelStand = true; group.add(arm);
-  // Glass cone (open) + stem.
-  const conePts = [new THREE.Vector2(0.045, 0.62), new THREE.Vector2(rTop * 0.55, 1.0), new THREE.Vector2(rTop, 1.38), new THREE.Vector2(rTop * 1.02, 1.42)];
-  const cone = new THREE.Mesh(new THREE.LatheGeometry(conePts, 56), glass);
+  // ── Retort stand (bench rest): heavy base plate + rod + boss + ring.
+  const stand = new THREE.Group(); stand.name = "FunnelStand";
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.07, 0.66), graphite);
+  base.position.set(-0.16, 0.045, -0.05); base.castShadow = true; base.receiveShadow = true; stand.add(base);
+  const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.016, 0.58), steel);
+  baseTrim.position.set(-0.16, 0.088, -0.05); stand.add(baseTrim);
+  [[-0.58, -0.30], [0.26, -0.30], [-0.58, 0.20], [0.26, 0.20]].forEach(([fx, fz]) => {
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.025, 14),
+      new THREE.MeshStandardMaterial({ color: 0x14181f, roughness: 0.9 }));
+    foot.position.set(fx, 0.012, fz); stand.add(foot);
+  });
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.030, 1.92, 16), steel);
+  rod.position.set(-0.54, 1.03, -0.24); rod.castShadow = true; stand.add(rod);
+  const rodCap = new THREE.Mesh(new THREE.SphereGeometry(0.042, 16, 12), graphite);
+  rodCap.position.set(-0.54, 2.0, -0.24); stand.add(rodCap);
+  const boss = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.13), graphite);
+  boss.position.set(-0.54, 1.28, -0.24); boss.castShadow = true; stand.add(boss);
+  const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.10, 14), steel);
+  screw.rotation.z = Math.PI / 2; screw.position.set(-0.65, 1.28, -0.24); stand.add(screw);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.335, 0.024, 12, 56), steel);
+  ring.rotation.x = Math.PI / 2; ring.position.y = 1.28; ring.castShadow = true; stand.add(ring);
+  const cork = new THREE.Mesh(new THREE.TorusGeometry(0.322, 0.011, 8, 56),
+    new THREE.MeshStandardMaterial({ color: 0xa9805a, roughness: 0.95 }));
+  cork.rotation.x = Math.PI / 2; cork.position.y = 1.28; stand.add(cork);
+  const armDir = new THREE.Vector3(0.54, 0, 0.24);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, armDir.length(), 12), steel);
+  arm.position.set(-0.27, 1.28, -0.12);
+  arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), armDir.clone().normalize());
+  stand.add(arm);
+  stand.traverse(c => { c.userData.isFunnelStand = true; });
+  group.add(stand);
+  // ── Glass funnel: double-wall cone with rolled rim (lathe profile
+  // goes up the outside, over the rim, back down the inside).
+  const conePts = [
+    new THREE.Vector2(0.050, 0.80), new THREE.Vector2(rTop * 0.55, 1.20),
+    new THREE.Vector2(rTop, 1.60), new THREE.Vector2(rTop + 0.014, 1.618),
+    new THREE.Vector2(rTop - 0.016, 1.588), new THREE.Vector2(rTop * 0.52, 1.22),
+    new THREE.Vector2(0.072, 0.865),
+  ];
+  const cone = new THREE.Mesh(new THREE.LatheGeometry(conePts, 64), glass);
   cone.renderOrder = 3; group.add(cone);
-  // Glass rim ring + stem collar: bright glass edges a beginner can see.
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(rTop * 1.01, 0.016, 10, 56), glass);
-  rim.rotation.x = Math.PI / 2; rim.position.y = 1.42; rim.renderOrder = 3.1; group.add(rim);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.036, 0.55, 20, 1, true), glass);
-  stem.position.y = 0.36; stem.renderOrder = 3; group.add(stem);
-  const stemTip = new THREE.Mesh(new THREE.TorusGeometry(0.037, 0.009, 8, 24), glass);
-  stemTip.rotation.x = Math.PI / 2; stemTip.position.y = 0.085; stemTip.renderOrder = 3.1; group.add(stemTip);
-  // Filter paper cone: cream, clearly SMALLER than the glass cone and
-  // its top edge below the glass rim — paper inside glass, not a bowl.
-  const paperPts = [new THREE.Vector2(0.028, 0.66), new THREE.Vector2(rTop * 0.38, 0.96), new THREE.Vector2(rTop * 0.70, 1.22)];
-  const paper = new THREE.Mesh(new THREE.LatheGeometry(paperPts, 48),
-    new THREE.MeshStandardMaterial({ color: 0xdcc9a3, roughness: 0.95, side: THREE.DoubleSide })); // warm cream paper, never white
-  paper.name = "FilterPaper"; paper.renderOrder = 2.4; group.add(paper);
-  // Invisible grab sleeve (v2.23.0): seated funnel on a narrow test tube
-  // was hard to grab (live: missed twice). Fat invisible cylinder over
-  // cone+stem makes the whole funnel easy to pick up; raycast hits it.
-  const grab = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 1.65, 0.30, 0.95, 12),
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(rTop + 0.004, 0.015, 10, 64), edgeGlass);
+  rim.rotation.x = Math.PI / 2; rim.position.y = 1.612; rim.renderOrder = 3.2; group.add(rim);
+  const throat = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.013, 10, 32), edgeGlass);
+  throat.rotation.x = Math.PI / 2; throat.position.y = 0.825; throat.renderOrder = 3.2; group.add(throat);
+  // Long narrow stem, angled (bevelled) tip like a real funnel.
+  const stemGeo = new THREE.CylinderGeometry(0.044, 0.036, 0.70, 24, 1, true);
+  const sp = stemGeo.attributes.position;
+  for (let i = 0; i < sp.count; i++) {
+    if (sp.getY(i) < -0.30) sp.setY(i, sp.getY(i) + sp.getX(i) * 0.9);
+  }
+  stemGeo.computeVertexNormals();
+  const stem = new THREE.Mesh(stemGeo, glass);
+  stem.position.y = 0.47; stem.renderOrder = 3; group.add(stem);
+  // Glass highlight streaks down the cone so the transparent wall reads.
+  [0.65, 2.5, 4.4].forEach(az => {
+    const pts = [0.88, 1.12, 1.36, 1.56].map(y => {
+      const r = 0.05 + (rTop - 0.05) * ((y - 0.80) / 0.80) + 0.004;
+      return new THREE.Vector3(Math.cos(az) * r, y, Math.sin(az) * r);
+    });
+    const streak = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.006, 6, false),
+      new THREE.MeshBasicMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.42, depthWrite: false }));
+    streak.renderOrder = 3.3; group.add(streak);
+  });
+  // ── Pleated filter paper: folded cone, rim ABOVE the glass rim.
+  const paper = new THREE.Mesh(buildPleatedFilterPaperGeometry(),
+    new THREE.MeshStandardMaterial({ color: 0xf5edda, map: filterPaperTexture(), vertexColors: true,
+      roughness: 0.95, metalness: 0, side: THREE.DoubleSide, flatShading: true }));
+  paper.name = "FilterPaper"; paper.renderOrder = 2.4; paper.castShadow = true; group.add(paper);
+  // Invisible grab sleeve (v2.23.0): fat invisible cylinder over cone
+  // zone makes the seated funnel easy to pick up; raycast hits it.
+  const grab = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 1.65, 0.30, 1.05, 12),
     new THREE.MeshBasicMaterial({ visible: false }));
-  grab.position.y = 1.05; grab.name = "FunnelGrab"; // cone zone only: receiver below stays clickable for carry/delete
+  grab.position.y = 1.22; grab.name = "FunnelGrab"; // cone zone only: receiver below stays clickable
   group.add(grab);
   // Selection ring.
   const sel = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
     new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
-  sel.rotation.x = -Math.PI / 2; sel.scale.set(0.55, 0.55, 1); sel.position.y = 0.006;
+  sel.rotation.x = -Math.PI / 2; sel.scale.set(0.62, 0.62, 1); sel.position.y = 0.006;
   sel.visible = false; sel.userData.isHighlightRing = true; group.add(sel);
   group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
   return group;
@@ -9600,14 +9709,14 @@ function syncFilterResidueVisual(item) {
   g = new THREE.Group(); g.name = "FilterResidueGroup";
   entries.forEach(([sid, grams], idx) => {
     const solid = SOLID_STOCK[sid]; if (!solid) return;
-    const radius = Math.min(0.3, 0.09 + 0.13 * Math.cbrt(grams / 5));
+    const radius = Math.min(0.34, 0.12 + 0.16 * Math.cbrt(grams / 5)); // v2.24 readable pile
     // v2.23.0 — white residue (NaCl) on cream paper needs a warm tint +
     // flat shading or it vanishes against the paper.
     const residueColor = new THREE.Color(solid.colorHex);
-    if (residueColor.r > 0.9 && residueColor.g > 0.9 && residueColor.b > 0.85) residueColor.setHex(0xe3d3ae);
+    if (residueColor.r > 0.9 && residueColor.g > 0.9 && residueColor.b > 0.85) residueColor.setHex(0xd9bd85);
     const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, radius * 0.7, 36),
       new THREE.MeshStandardMaterial({ color: residueColor, roughness: 0.95, flatShading: true }));
-    cone.position.set(idx ? 0.12 : 0, 0.84 + radius * 0.3, idx ? 0.08 : 0);
+    cone.position.set(idx ? 0.12 : 0, 1.30 + radius * 0.3, idx ? 0.08 : 0); // v2.24.0 pile visible inside pleated paper from above
     cone.renderOrder = 2.6; g.add(cone);
   });
   g.traverse(c => { if (c.isMesh) { c.userData.beakerId = item.id; c.frustumCulled = false; } });
@@ -13490,9 +13599,9 @@ function applyFunnelSeatPose(funnel, vessel) {
   funnel.seatedOnVesselId = vessel.id;
   funnel.position.x = vessel.position.x;
   funnel.position.z = vessel.position.z;
-  // Stem bottom sits 0.085*s above group origin; insert it below the rim.
+  // Stem tip sits 0.12*s above group origin (v2.24 long stem); insert below rim.
   const insert = Math.min(0.3, vessel.preset.heightMm * SCALE_FACTOR * 0.32);
-  funnel.baseY = vesselTopWorldY(vessel) - insert - 0.085 * s;
+  funnel.baseY = vesselTopWorldY(vessel) - insert - 0.12 * s;
   funnel.group.scale.setScalar(s);
   funnel.group.position.set(funnel.position.x, funnel.baseY, funnel.position.z);
   setFunnelStandVisible(funnel, false);
@@ -13741,11 +13850,12 @@ function tickFiltrationAnim(dt) {
   syncLiquidChemistry(source); syncLiquidChemistry(receiver);
   updateApparatusLiquid(source); updateApparatusLiquid(receiver);
   syncSolidPileVisual(source); syncFilterResidueVisual(funnel);
+  setFilterPaperWet(funnel, 0.25 + 0.75 * p); // v2.24 paper wets as liquid passes
   // Stream: paper cone bottom -> receiver surface; drips fall stem->surface.
   const s = funnel.group.scale.x || 1;
   const x = funnel.position.x, z = funnel.position.z;
-  const paperY = funnel.baseY + 0.68 * s;
-  const tipY = funnel.baseY + 0.085 * s;
+  const paperY = funnel.baseY + 0.88 * s; // v2.24 pleated paper bottom
+  const tipY = funnel.baseY + 0.12 * s; // v2.24 long stem tip
   const info = getLiquidSurfaceInfo(receiver);
   const surfY = getVesselBaseY(receiver) + Math.max(info.surfaceY, info.bottomY + 0.02);
   const stream = a.streamGroup?.children.find(c => c.name === "Stream");
@@ -13782,7 +13892,7 @@ function finishFiltrationAnim() {
   source._solidPileSig = null; funnel._residueSig = null;
   syncLiquidChemistry(source); syncLiquidChemistry(receiver);
   updateApparatusLiquid(source); updateApparatusLiquid(receiver);
-  syncSolidPileVisual(source); syncFilterResidueVisual(funnel);
+  syncSolidPileVisual(source); syncFilterResidueVisual(funnel); setFilterPaperWet(funnel, 1);
   syncVesselThermalBadge(source, true); syncVesselThermalBadge(receiver, true);
   a.streamGroup?.parent?.remove(a.streamGroup);
   const residueG = Object.values(a.residueBefore).reduce((x, g) => x + g, 0);
@@ -13809,6 +13919,7 @@ function scoopSeparationSolid(item, label) {
   if (piles[solidId] <= 0.005) delete piles[solidId];
   item._solidPileSig = null; item._residueSig = null;
   syncSolidPileVisual(item); syncFilterResidueVisual(item);
+  if (item.type === "funnel") setFilterPaperWet(item, 0); // fresh dry paper after scoop
   if (!isSpatulaToolActive) toggleSpatulaTool(true);
   syncFilterPanel(); syncDishPanel(); saveBenchApparatus();
   return true;
@@ -20152,8 +20263,9 @@ function bindEventListeners() {
       residueVisible: !!i.group?.children.find(c => c.name === "FilterResidueGroup"),
       seatedOnVesselId: i.seatedOnVesselId ?? null, // v2.22.0
       scale: +(i.group.scale.x || 1).toFixed(3),
+      paperWet: (() => { const pp = i.group?.children.find(c => c.name === "FilterPaper"); return pp ? +pp.material.color.r.toFixed(3) : null; })(),
       standVisible: !!i.group?.children.find(c => c.userData.isFunnelStand)?.visible,
-      screen: (() => { if (!i.group || !camera || !renderer) return null; const v = i.group.position.clone(); v.y += 0.9 * (i.group.scale.x || 1); v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
+      screen: (() => { if (!i.group || !camera || !renderer) return null; const v = i.group.position.clone(); v.y += 1.25 * (i.group.scale.x || 1); v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
       pos: i.group.position.toArray().map(v => +v.toFixed(3)) })),
     filterSeatText: document.querySelector("#filter-seat-line")?.textContent ?? null,
     filterHoverText: document.querySelector("#filter-hover-line")?.textContent ?? null,
