@@ -4869,3 +4869,8 @@ body.is-resizing-panel * {
 #spatula-exact-dock .dock-dropper-hint { line-height: 1.35; }
 
 .spatula-big-btn { white-space: nowrap; font-size: 13px; }
+
+/* v2.23.0 — thermometer + pH displays side by side (layoutMeterHuds
+   sets pH left/top; transition slides it, text stays crisp). */
+.ph-floating-hud { transition: left .18s ease, top .18s ease; }
+.thermometer-vessel-label { color: #e8cf9a; font-weight: 800; letter-spacing: .04em; }
