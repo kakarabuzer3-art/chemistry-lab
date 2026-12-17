@@ -169,6 +169,26 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
             </button>
 
+            <!-- Category Button: Storage (v2.25.0) -->
+            <button class="category-nav-card" id="cat-card-storage" type="button" aria-label="Open Storage">
+              <div class="cat-card-left">
+                <span class="cat-card-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                    <path d="M10 3h4M10 3v3l-2.5 3v10a2 2 0 0 0 2 2h5a2 2 0 0 0 2-2V9L14 6V3" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M7.5 14h9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div class="cat-card-text">
+                  <strong class="cat-card-title">Storage</strong>
+                </div>
+              </div>
+              <div class="cat-card-right">
+                <span class="cat-card-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+              </div>
+            </button>
+
           </div>
         </div>
 
@@ -196,7 +216,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.24.0 · 2026-12-17</span>
+              <span class="version-text">v2.25.0 · 2026-12-17</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -1369,6 +1389,138 @@ export const legacyMarkup = `<main class="app-shell">
               <div class="dock-dropper-hint" id="freezer-equipment-limits">Equipment break limits (real world): glass beaker/flask breaks below −196 °C (liquid N₂) · above 455–505 °C · pH probe below 0 °C (bulb cracks — never freeze it) · dropper/syringe plastic below −20 °C (brittle) · PTFE stir bar −200…+260 °C · balance works +10…+30 °C. Cool and warm glass slowly (steps under 100 °C).</div>
               <button class="burner-preset-btn" id="freezer-sound-chip" type="button" aria-pressed="true">🔊 Sound: On</button>
               <div class="dock-dropper-hint">Cools only, no heat. Absolute zero −273.15 °C (0 K) is the limit — nothing can be colder.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- VIEW PAGE 4: STORAGE (v2.25.0)             -->
+        <!-- ========================================== -->
+        <div class="dock-page" id="dock-page-storage" hidden>
+          <div class="subpage-nav-bar">
+            <button class="subpage-back-button" id="storage-back-btn" type="button" title="Return to Categories">
+              <svg viewBox="0 0 24 24" fill="none" class="back-svg" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Back to Categories</span>
+            </button>
+          </div>
+          <div class="subpage-header">
+            <div class="subpage-header-left">
+              <span class="subpage-header-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg">
+                  <path d="M10 3h4M10 3v3l-2.5 3v10a2 2 0 0 0 2 2h5a2 2 0 0 0 2-2V9L14 6V3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                  <path d="M7.5 14h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <span class="section-eyebrow subpage-title-text">STORAGE · BAND KARKE RAKHO</span>
+            </div>
+            <div class="subpage-header-right"></div>
+          </div>
+          <div class="dock-dropper-hint">Liquid / solid ko bottle ya vial mein band karo, gas ko cylinder mein. Card drag karo ya double-click — bench par aa jayega.</div>
+          <p class="spatula-hover-line" id="storage-hover-line" hidden></p>
+          <div class="measuring-grid" role="region" aria-label="Storage equipment">
+            <article class="measuring-card" id="card-bottle" data-type="bottle" tabindex="0" role="button" aria-label="Reagent Bottle 250 mL">
+              <div class="card-header-row"><div class="card-type-icon bottle-accent">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                  <path d="M9.5 2.8h5M10 2.8v3.4L7.8 9v10.2a2 2 0 0 0 2 2h4.4a2 2 0 0 0 2-2V9L14 6.2V2.8" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M7.8 14.5h8.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                </svg>
+              </div></div>
+              <div class="card-info"><strong class="card-title">Reagent Bottle</strong></div>
+            </article>
+            <article class="measuring-card" id="card-vial" data-type="vial" tabindex="0" role="button" aria-label="Sample Vial 20 mL">
+              <div class="card-header-row"><div class="card-type-icon vial-accent">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                  <path d="M10 3h4v2.5h-4zM10.5 5.5v2L9 9.5V19a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2V9.5L13.5 7.5v-2" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M9 15h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                </svg>
+              </div></div>
+              <div class="card-info"><strong class="card-title">Sample Vial</strong></div>
+            </article>
+            <article class="measuring-card" id="card-cylinder" data-type="cylinder" tabindex="0" role="button" aria-label="Gas Cylinder 1 L">
+              <div class="card-header-row"><div class="card-type-icon cylinder-accent">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                  <path d="M12 5.5c2.8 0 4.5 1.8 4.5 4.5v8a2.5 2.5 0 0 1-2.5 2.5h-4A2.5 2.5 0 0 1 7.5 18v-8c0-2.7 1.7-4.5 4.5-4.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M12 5.5V3.5M8.5 3.5h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  <circle cx="12" cy="12" r="2.2" stroke="currentColor" stroke-width="1.4"/>
+                </svg>
+              </div></div>
+              <div class="card-info"><strong class="card-title">Gas Cylinder</strong></div>
+            </article>
+          </div>
+
+          <div id="bottle-details" hidden>
+            <div class="transfer-dose-section">
+              <span class="transfer-dose-label">REAGENT BOTTLE · 250 mL</span>
+              <p class="spatula-load-line" id="bottle-status-line">1 · Reagent Bottle card drag / double-click karke bench par lao.</p>
+              <button class="dock-action-btn is-primary" id="bottle-add-btn" type="button">1 · Add Reagent Bottle</button>
+              <button class="dock-action-btn" id="bottle-cap-btn" type="button">2 · Cap BAND karo (seal)</button>
+              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+                <select class="action-dock-select" id="bottle-vessel-select" aria-label="Vessel for bottle store or pour"></select>
+              </label>
+              <label class="action-dock-field"><span>Kya move karna hai</span>
+                <select class="action-dock-select" id="bottle-mode-select" aria-label="Liquid or solid">
+                  <option value="liquid">Liquid (mL)</option>
+                  <option value="solid">Solid (g)</option>
+                </select>
+              </label>
+              <label class="action-dock-field"><span>Amount (khali = sab)</span>
+                <input class="action-dock-select" id="bottle-amount-input" type="number" min="0" step="any" placeholder="e.g. 40" aria-label="Amount in mL or grams, blank means all">
+              </label>
+              <button class="dock-action-btn is-primary" id="bottle-store-btn" type="button">4 · STORE — vessel se bottle mein</button>
+              <button class="dock-action-btn" id="bottle-pour-btn" type="button">POUR — bottle se vessel mein</button>
+              <div class="dock-dropper-hint">Drag bhi chalta hai: vessel ko bottle par = store · bottle ko vessel par = pour. Cap par click = open/close. Cap band = sealed, kuch andar/bahar nahi.</div>
+            </div>
+          </div>
+
+          <div id="vial-details" hidden>
+            <div class="transfer-dose-section">
+              <span class="transfer-dose-label">SAMPLE VIAL · 20 mL</span>
+              <p class="spatula-load-line" id="vial-status-line">1 · Sample Vial card drag / double-click karke bench par lao.</p>
+              <button class="dock-action-btn is-primary" id="vial-add-btn" type="button">1 · Add Sample Vial</button>
+              <button class="dock-action-btn" id="vial-cap-btn" type="button">2 · Cap BAND karo (seal)</button>
+              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+                <select class="action-dock-select" id="vial-vessel-select" aria-label="Vessel for vial store or pour"></select>
+              </label>
+              <label class="action-dock-field"><span>Kya move karna hai</span>
+                <select class="action-dock-select" id="vial-mode-select" aria-label="Liquid or solid">
+                  <option value="liquid">Liquid (mL)</option>
+                  <option value="solid">Solid (g)</option>
+                </select>
+              </label>
+              <label class="action-dock-field"><span>Amount (khali = sab)</span>
+                <input class="action-dock-select" id="vial-amount-input" type="number" min="0" step="any" placeholder="e.g. 5" aria-label="Amount in mL or grams, blank means all">
+              </label>
+              <button class="dock-action-btn is-primary" id="vial-store-btn" type="button">4 · STORE — vessel se vial mein</button>
+              <button class="dock-action-btn" id="vial-pour-btn" type="button">POUR — vial se vessel mein</button>
+              <div class="dock-dropper-hint">Chhota sample / crystals rakhne ke liye. Drag: vessel → vial = store · vial → vessel = pour. Cap par click = open/close.</div>
+            </div>
+          </div>
+
+          <div id="cylinder-details" hidden>
+            <div class="transfer-dose-section">
+              <span class="transfer-dose-label">GAS CYLINDER · 1 L</span>
+              <p class="spatula-load-line" id="cylinder-status-line">1 · Gas Cylinder card drag / double-click karke bench par lao.</p>
+              <button class="dock-action-btn is-primary" id="cylinder-add-btn" type="button">1 · Add Gas Cylinder</button>
+              <label class="action-dock-field"><span>Gas choose karo (naya full cylinder)</span>
+                <select class="action-dock-select" id="cylinder-gas-select" aria-label="Cylinder gas">
+                  <option value="gas:oxygen">O₂ · Oxygen</option>
+                  <option value="gas:nitrogen">N₂ · Nitrogen</option>
+                  <option value="gas:hydrogen">H₂ · Hydrogen</option>
+                  <option value="gas:co2">CO₂ · Carbon dioxide</option>
+                  <option value="gas:chlorine">Cl₂ · Chlorine</option>
+                </select>
+              </label>
+              <button class="dock-action-btn" id="cylinder-valve-btn" type="button">2 · Valve KHOLO</button>
+              <label class="action-dock-field"><span>3 · Gas Chamber choose karo</span>
+                <select class="action-dock-select" id="cylinder-chamber-select" aria-label="Gas chamber to fill"></select>
+              </label>
+              <label class="action-dock-field"><span>Fill amount (mol)</span>
+                <input class="action-dock-select" id="cylinder-fill-input" type="number" min="0" step="any" value="0.010" aria-label="Fill amount in moles">
+              </label>
+              <button class="dock-action-btn is-primary" id="cylinder-fill-btn" type="button">4 · FILL CHAMBER</button>
+              <button class="dock-action-btn" id="cylinder-syringe-btn" type="button">Syringe mein draw karo</button>
+              <button class="dock-action-btn" id="cylinder-refill-btn" type="button">Refill (stock se full)</button>
+              <div class="dock-dropper-hint">Valve wheel par click = open/close. Cylinder ko chamber par drag karo = 0.010 mol fill. Gauge pressure dikhata hai — gas use hogi to gauge girega.</div>
             </div>
           </div>
         </div>

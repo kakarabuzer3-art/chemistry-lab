@@ -184,6 +184,18 @@ const DISH_PRESETS = Object.freeze([
   { type: "dish", capacityMl: 100, label: "100 mL", diameterMm: 90, heightMm: 35, graduationMl: 0, standard: "Porcelain evaporating dish" },
   { type: "dish", capacityMl: 250, label: "250 mL", diameterMm: 120, heightMm: 45, graduationMl: 0, standard: "Porcelain evaporating dish" }
 ]);
+// v2.25.0 — STORAGE (Abuzer: liquid/solid/gas band karke rakhne ke liye
+// equipment). Reagent bottle + sample vial seal with a screw cap; gas
+// cylinder holds pressurised gas behind a valve + gauge.
+const BOTTLE_PRESETS = Object.freeze([
+  { type: "bottle", capacityMl: 250, label: "250 mL", diameterMm: 70, heightMm: 150, neckDiameterMm: 32, graduationMl: 0, solidCapG: 250, standard: "Borosilicate reagent bottle · screw cap" }
+]);
+const VIAL_PRESETS = Object.freeze([
+  { type: "vial", capacityMl: 20, label: "20 mL", diameterMm: 28, heightMm: 62, neckDiameterMm: 16, graduationMl: 0, solidCapG: 25, standard: "Glass sample vial · screw cap" }
+]);
+const CYLINDER_PRESETS = Object.freeze([
+  { type: "cylinder", capacityMl: 1000, label: "1 L", diameterMm: 76, heightMm: 215, graduationMl: 0, standard: "Steel gas cylinder · valve + pressure gauge" }
+]);
 const FREEZER_MIN_C = -273.15; // absolute zero — hard physical limit
 const FREEZER_MAX_C = 10;
 const FREEZER_DEFAULT_C = -20;
@@ -226,6 +238,8 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
   gaschamber: { minC: -269, warnC: 980, burstC: 1150, shockDeltaC: 280 },
   funnel:     { minC: -70, warnC: 440, burstC: 485, shockDeltaC: 120 },
   dish:       { minC: -70, warnC: 700, burstC: 900, shockDeltaC: 200 },
+  bottle:     { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 }, // glass + PP cap: never heat a sealed bottle
+  vial:       { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
 });
 
 // v2.16.1 — every equipment's REAL cold/hot break limits (Abuzer: har
@@ -259,6 +273,9 @@ const EQUIPMENT_TEMP_LIMITS = Object.freeze({
   thermometer:{ material: "Alcohol thermometer", coldC: -70, hotC: 50 },
   dropper:    { material: "Glass + polypropylene bulb", coldC: -20, hotC: 135 },
   syringe:    { material: "Polypropylene barrel", coldC: -20, hotC: 80 },
+  bottle:     { material: "Borosilicate bottle + PP screw cap", coldC: -20, hotC: 135 },
+  vial:       { material: "Glass vial + PP screw cap", coldC: -20, hotC: 135 },
+  cylinder:   { material: "Steel pressure cylinder", coldC: -40, hotC: 65 },
 });
 function equipmentLimitsText(type) {
   const lim = EQUIPMENT_TEMP_LIMITS[type];
@@ -465,7 +482,10 @@ let scaleSeq = 1;
 let stirrerSeq = 1; // v2.14.7 — ST### ids for magnetic stirrers
 let freezerSeq = 1;
 let funnelSeq = 1; // v2.21.0 — FN### filter funnels
-let dishSeq = 1; // v2.21.0 — ED### evaporating dishes // v2.16.0 — FZ### ids for lab freezers
+let dishSeq = 1;
+let bottleSeq = 1; // v2.25.0 — RB### reagent bottles
+let vialSeq = 1; // v2.25.0 — SV### sample vials
+let cylinderSeq = 1; // v2.25.0 — CY### gas cylinders // v2.21.0 — ED### evaporating dishes // v2.16.0 — FZ### ids for lab freezers
 
 const defaultGasChamberSettings = {
   specId: "gas:nitrogen",
@@ -656,6 +676,31 @@ const defaultScaleSettings = {
 function isLiquidVesselType(type) {
   return type === "beaker" || type === "flask" || type === "roundflask" || type === "testtube" || type === "dish"; // v2.21.0 dish holds liquid
 }
+
+// v2.25.0 — storage equipment: bottle/vial seal liquid+solid behind a
+// screw cap; cylinder seals pressurised gas behind a valve.
+function isStorageType(type) { return type === "bottle" || type === "vial" || type === "cylinder"; }
+function isSealedStorage(item) {
+  return !!item && (item.type === "bottle" || item.type === "vial") && !!item.storageState?.capClosed;
+}
+function storageContentsLabel(item) {
+  if (!item) return "Empty";
+  if (item.type === "cylinder") {
+    const spec = getGasChamberSpecById(item.storageState?.specId);
+    return `${spec.symbol} ${spec.name}`;
+  }
+  const vol = item.liquid?.volumeMl ?? 0;
+  const pile = solidPileLabel(item);
+  const parts = [];
+  if (vol > 0.005) parts.push(`${chemCompositionLabel(totalLiquidComposition(item), vol)} ${Math.round(vol * 10) / 10} mL`);
+  if (pile) parts.push(pile);
+  return parts.length ? parts.join(" + ") : "Empty · Khali";
+}
+function cylinderPressureAtm(item) {
+  // 1 L cylinder, ideal gas at room temp: 24.16 L/mol at 1 atm.
+  return Math.max(0, (item?.storageState?.moles ?? 0) * 24.16 / Math.max(0.1, (item?.capacityMl ?? 1000) / 1000));
+}
+const CYLINDER_FULL_MOLES = 10 / 24.16; // 1 L at 10 atm, room temperature
 
 function isBurnerMountableType(type) {
   return isLiquidVesselType(type) || type === "gaschamber";
@@ -1007,7 +1052,7 @@ function restorePlacedTools() {
 // localStorage. Boot defaults only when no valid save exists.
 let benchRestoreInProgress = false;
 const BENCH_SAVE_KEY = "lab_bench_apparatus_v1";
-const BENCH_TYPES = ["beaker","flask","roundflask","testtube","gaschamber","burner","scale","stirrer","freezer","funnel","dish"]; // v2.21.0
+const BENCH_TYPES = ["beaker","flask","roundflask","testtube","gaschamber","burner","scale","stirrer","freezer","funnel","dish","bottle","vial","cylinder"]; // v2.25.0 storage
 
 function bumpSeqForId(type, id) {
   const n = parseInt(String(id).replace(/\D/g, ""), 10);
@@ -1023,6 +1068,9 @@ function bumpSeqForId(type, id) {
   else if (type === "freezer") freezerSeq = Math.max(freezerSeq, next);
   else if (type === "funnel") funnelSeq = Math.max(funnelSeq, next);
   else if (type === "dish") dishSeq = Math.max(dishSeq, next);
+  else if (type === "bottle") bottleSeq = Math.max(bottleSeq, next);
+  else if (type === "vial") vialSeq = Math.max(vialSeq, next);
+  else if (type === "cylinder") cylinderSeq = Math.max(cylinderSeq, next);
   else beakerSeq = Math.max(beakerSeq, next);
 }
 
@@ -1052,6 +1100,7 @@ function serializeBenchApparatus() {
     scaleState: i.scaleState ? _pick(i.scaleState, ["unitId","substanceId","formula","substanceName","molarMassG","densityGml","addedMassG","tareOffsetG","hold","panSolid"]) : null,
     stirrerState: i.stirrerState ? _pick(i.stirrerState, ["on","rpm"]) : null,
     freezerState: i.freezerState ? _pick(i.freezerState, ["on","setpointC","actualC","powerPct","lidOpen","frostLevel","alarmEnabled","alarmC","displaySample","eco","locked"]) : null,
+    storageState: i.storageState ? _pick(i.storageState, ["capClosed","specId","moles","valveOpen"]) : null, // v2.25.0
   }));
 }
 
@@ -1088,6 +1137,7 @@ function applyRestoredApparatusState(record, saved) {
     merge(record.scaleState, saved.scaleState);
     merge(record.stirrerState, saved.stirrerState);
     merge(record.freezerState, saved.freezerState);
+    merge(record.storageState, saved.storageState); // v2.25.0
     if (record.stirrerState) record.stirrerState.rpmCurrent = record.stirrerState.on ? _num(record.stirrerState.rpm) : 0;
   } catch {}
 }
@@ -1132,6 +1182,7 @@ function restoreBenchApparatus() {
     // v2.22.0 — seated funnels snap back onto their vessel mouth exactly;
     // a missing/invalid receiver unseats to a plain bench rest (no stuck).
     for (const item of activeApparatusMap.values()) {
+      if (isStorageType(item.type)) syncStorageVisuals(item); // v2.25.0 label/cap/gauge after reload
       if (item.type === "funnel") { // v2.24.0 residue pile + wet paper survive reload visibly
         item._residueSig = null; syncFilterResidueVisual(item);
         setFilterPaperWet(item, solidPileTotalG(item) > 0.005 ? 1 : 0);
@@ -1296,6 +1347,9 @@ function getApparatusDisplayName(item) {
   }
   if (item.type === "funnel") return `${item.preset.label} Filter Funnel`;
   if (item.type === "dish") return `${item.preset.label} Evaporating Dish`;
+  if (item.type === "bottle") return `${item.preset.label} Reagent Bottle`;
+  if (item.type === "vial") return `${item.preset.label} Sample Vial`;
+  if (item.type === "cylinder") return `${item.preset.label} Gas Cylinder (${getGasChamberSpecById(item.storageState?.specId).symbol})`;
   const kind = item.type === "flask"
     ? "Flask"
     : (item.type === "roundflask"
@@ -1307,7 +1361,8 @@ function getApparatusDisplayName(item) {
 function getPreset(type, capacity) {
   const lists = { flask: FLASK_PRESETS, roundflask: ROUNDFLASK_PRESETS, testtube: TESTTUBE_PRESETS,
     gaschamber: GASCHAMBER_PRESETS, scale: SCALE_PRESETS, stirrer: STIRRER_PRESETS,
-    burner: BURNER_PRESETS, freezer: FREEZER_PRESETS, funnel: FUNNEL_PRESETS, dish: DISH_PRESETS };
+    burner: BURNER_PRESETS, freezer: FREEZER_PRESETS, funnel: FUNNEL_PRESETS, dish: DISH_PRESETS,
+    bottle: BOTTLE_PRESETS, vial: VIAL_PRESETS, cylinder: CYLINDER_PRESETS };
   const list = lists[type] || BEAKER_PRESETS;
   return list.find(p => p.capacityMl === Number(capacity)) || list[0];
 }
@@ -9429,6 +9484,12 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
   if (preset.type === "dish") {
     return create3DDishGroup(preset, id);
   }
+  if (preset.type === "bottle" || preset.type === "vial") {
+    return create3DBottleGroup(preset, id);
+  }
+  if (preset.type === "cylinder") {
+    return create3DCylinderGroup(preset, id);
+  }
   const isFlask = preset.type === "flask";
   const isRoundFlask = preset.type === "roundflask";
   const isTestTube = preset.type === "testtube";
@@ -9748,6 +9809,225 @@ function create3DDishGroup(preset, id) {
   sel.rotation.x = -Math.PI / 2; sel.scale.set(r * 1.18, r * 1.18, 1); sel.position.y = 0.006;
   sel.visible = false; sel.userData.isHighlightRing = true; group.add(sel);
   attachVesselThermalBadge(group, preset, { radius: r, height: Math.max(h, 0.42) }, id);
+  group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
+  return group;
+}
+
+// ── v2.25.0 STORAGE 3D ────────────────────────────────────────────────
+// Reagent bottle / sample vial: clear glass body + shoulder + neck,
+// ribbed graphite screw cap (click cap = open/close; open cap rests
+// lifted+tilted beside the neck so the state reads at a glance), and a
+// printed paper label (contents + amount + OPEN/SEALED) front and back.
+// Gas cylinder: steel body, shoulder, valve wheel (click = open/close),
+// pressure gauge dial with live needle, gas label band.
+function drawStorageLabelCanvas(item) {
+  const refs = item.group?.userData?.storageRefs;
+  if (!refs?.labelCanvas) return;
+  const ctx = refs.labelCanvas.getContext("2d");
+  const W = 512, H = 300;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#f8f4e8"; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 6; ctx.strokeRect(8, 8, W - 16, H - 16);
+  const kind = item.type === "bottle" ? "REAGENT BOTTLE" : item.type === "vial" ? "SAMPLE VIAL" : "GAS CYLINDER";
+  ctx.fillStyle = "#0f3b57"; ctx.fillRect(8, 8, W - 16, 58);
+  ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "800 29px Inter, sans-serif";
+  ctx.fillText(`${kind} · ${item.id}`, W / 2, 38);
+  ctx.fillStyle = "#16202e";
+  const lines = storageContentsLabel(item).split(" + ");
+  ctx.font = "900 52px Inter, sans-serif";
+  lines.slice(0, 2).forEach((ln, i) => {
+    let f = 52; ctx.font = `900 ${f}px Inter, sans-serif`;
+    while (ctx.measureText(ln).width > W - 120 && f > 24) { f -= 2; ctx.font = `900 ${f}px Inter, sans-serif`; }
+    ctx.fillText(ln, W / 2, 118 + i * 58);
+  });
+  const state = item.type === "cylinder"
+    ? `${cylinderPressureAtm(item).toFixed(1)} atm · valve ${item.storageState?.valveOpen ? "OPEN" : "CLOSED"}`
+    : (item.storageState?.capClosed ? "🔒 SEALED · cap band" : "OPEN · cap khula");
+  ctx.font = "800 31px Inter, sans-serif";
+  ctx.fillStyle = item.type !== "cylinder" && item.storageState?.capClosed ? "#b45309" : "#047857";
+  ctx.fillText(state, W / 2, H - 44);
+  if (refs.labelTex) refs.labelTex.needsUpdate = true;
+}
+function drawCylinderGaugeCanvas(item) {
+  const refs = item.group?.userData?.storageRefs;
+  if (!refs?.gaugeCanvas) return;
+  const ctx = refs.gaugeCanvas.getContext("2d");
+  const S = 256, c = S / 2;
+  ctx.clearRect(0, 0, S, S);
+  ctx.fillStyle = "#f8fafc"; ctx.beginPath(); ctx.arc(c, c, c - 6, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 7; ctx.stroke();
+  const atm = cylinderPressureAtm(item);
+  for (let v = 0; v <= 10; v += 2) {
+    const a = Math.PI * 0.75 + (v / 10) * Math.PI * 1.5;
+    ctx.strokeStyle = v >= 8 ? "#dc2626" : "#334155"; ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(c + Math.cos(a) * (c - 34), c + Math.sin(a) * (c - 34));
+    ctx.lineTo(c + Math.cos(a) * (c - 18), c + Math.sin(a) * (c - 18));
+    ctx.stroke();
+    ctx.fillStyle = "#1e293b"; ctx.font = "800 30px Inter, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(String(v), c + Math.cos(a) * (c - 58), c + Math.sin(a) * (c - 58));
+  }
+  const na = Math.PI * 0.75 + (Math.min(10, atm) / 10) * Math.PI * 1.5;
+  ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 8; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(c, c);
+  ctx.lineTo(c + Math.cos(na) * (c - 40), c + Math.sin(na) * (c - 40)); ctx.stroke();
+  ctx.fillStyle = "#1e293b"; ctx.beginPath(); ctx.arc(c, c, 13, 0, Math.PI * 2); ctx.fill();
+  ctx.font = "800 26px Inter, sans-serif"; ctx.fillText("atm", c, c + 52);
+  if (refs.gaugeTex) refs.gaugeTex.needsUpdate = true;
+}
+// One sync for every storage visual: cap pose, label, gauge, wheel,
+// liquid level, solid pile. Cheap sig gate so per-frame calls are safe.
+function syncStorageVisuals(item) {
+  if (!item?.group || !isStorageType(item.type)) return;
+  const refs = item.group.userData.storageRefs;
+  if (!refs) return;
+  const st = item.storageState || {};
+  if (refs.cap) {
+    const closed = !!st.capClosed;
+    refs.cap.position.set(closed ? 0 : refs.capOpenX, closed ? refs.capClosedY : refs.capOpenY, 0);
+    refs.cap.rotation.z = closed ? 0 : 0.5;
+  }
+  if (refs.wheel) refs.wheel.rotation.y = st.valveOpen ? 1.2 : 0;
+  const sig = [storageContentsLabel(item), st.capClosed, st.valveOpen,
+    item.type === "cylinder" ? cylinderPressureAtm(item).toFixed(2) : ""].join("|");
+  if (sig !== item._storageLabelSig) {
+    item._storageLabelSig = sig;
+    drawStorageLabelCanvas(item);
+    if (item.type === "cylinder") drawCylinderGaugeCanvas(item);
+  }
+  if (item.liquid) {
+    const volSig = `${Math.round(item.liquid.volumeMl * 100)}|${item.liquid.color?.getHex?.()}`;
+    if (volSig !== item._storageVolSig) {
+      item._storageVolSig = volSig;
+      updateApparatusLiquid(item); item._solidPileSig = null; syncSolidPileVisual(item);
+    }
+  }
+}
+function storageLabelMesh(item, r, y, h) {
+  const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 300;
+  const tex = hdDisplayTexture(new THREE.CanvasTexture(canvas));
+  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide });
+  const mk = (rotY) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 32, 1, true, -0.78, 1.56), mat);
+    m.position.y = y; m.rotation.y = rotY; m.renderOrder = 2.8;
+    return m;
+  };
+  return { canvas, tex, meshes: [mk(0), mk(Math.PI)] };
+}
+function create3DBottleGroup(preset, id) {
+  const isVial = preset.type === "vial";
+  const group = new THREE.Group();
+  group.name = `${isVial ? "Sample Vial" : "Reagent Bottle"} ${id} · ${preset.label}`;
+  group.userData.beakerId = id; group.userData.apparatusType = preset.type;
+  group.userData.capacityMl = preset.capacityMl;
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const neckR = (preset.neckDiameterMm / 2) * SCALE_FACTOR;
+  const shoulderY = h * 0.78, neckTopY = h * 0.94;
+  const { glassMat: glass } = createBorosilicateGlassMaterials(r);
+  glass.color.setHex(0xd6e9f2); glass.opacity = 0.30;
+  const pts = [
+    new THREE.Vector2(0, 0.015), new THREE.Vector2(r * 0.92, 0.015),
+    new THREE.Vector2(r, 0.06), new THREE.Vector2(r, shoulderY),
+    new THREE.Vector2(neckR * 1.25, h * 0.88), new THREE.Vector2(neckR, h * 0.90),
+    new THREE.Vector2(neckR, neckTopY), new THREE.Vector2(neckR * 1.12, neckTopY),
+    new THREE.Vector2(neckR * 1.12, neckTopY + 0.018), new THREE.Vector2(neckR * 0.9, neckTopY + 0.018),
+  ];
+  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 56), glass);
+  body.renderOrder = 3; group.add(body);
+  const edge = new THREE.MeshBasicMaterial({ color: 0xbfe0ee, transparent: true, opacity: 0.5, depthWrite: false });
+  const baseRing = new THREE.Mesh(new THREE.TorusGeometry(r * 0.97, 0.012, 8, 56), edge);
+  baseRing.rotation.x = Math.PI / 2; baseRing.position.y = 0.03; baseRing.renderOrder = 3.2; group.add(baseRing);
+  // Ribbed graphite screw cap (click = open/close).
+  const cap = new THREE.Group(); cap.name = "StorageCap";
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.5, metalness: 0.3 });
+  const capR = neckR * 1.28, capH = isVial ? 0.16 : 0.20;
+  const capBody = new THREE.Mesh(new THREE.CylinderGeometry(capR, capR, capH, 36), capMat);
+  capBody.castShadow = true; cap.add(capBody);
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.014, capH * 0.86, 0.014), capMat);
+    rib.position.set(Math.cos(a) * capR, 0, Math.sin(a) * capR); cap.add(rib);
+  }
+  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(capR * 0.82, capR * 0.82, 0.016, 36),
+    new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.35, metalness: 0.85 }));
+  capTop.position.y = capH / 2 + 0.006; cap.add(capTop);
+  cap.traverse(c => { c.userData.storageControl = "cap"; });
+  group.add(cap);
+  const label = storageLabelMesh({ id, type: preset.type }, r + 0.006, h * 0.40, h * 0.44);
+  label.meshes.forEach(m => group.add(m));
+  const sel = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
+    new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
+  sel.rotation.x = -Math.PI / 2; sel.scale.set(r * 1.25, r * 1.25, 1); sel.position.y = 0.006;
+  sel.visible = false; sel.userData.isHighlightRing = true; group.add(sel);
+  group.userData.storageRefs = {
+    cap, capClosedY: neckTopY + capH / 2 - 0.01,
+    capOpenY: neckTopY + capH / 2 + 0.14, capOpenX: r * 0.85,
+    labelCanvas: label.canvas, labelTex: label.tex,
+  };
+  group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
+  return group;
+}
+function create3DCylinderGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Gas Cylinder ${id} · ${preset.label}`;
+  group.userData.beakerId = id; group.userData.apparatusType = "cylinder";
+  group.userData.capacityMl = preset.capacityMl;
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const steel = new THREE.MeshStandardMaterial({ color: 0x3d5a73, roughness: 0.34, metalness: 0.85 });
+  const darkSteel = new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.45, metalness: 0.7 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.3, metalness: 0.9 });
+  const bodyPts = [
+    new THREE.Vector2(0, 0.02), new THREE.Vector2(r * 0.9, 0.02),
+    new THREE.Vector2(r, 0.09), new THREE.Vector2(r, h * 0.72),
+    new THREE.Vector2(r * 0.82, h * 0.86), new THREE.Vector2(r * 0.34, h * 0.94),
+    new THREE.Vector2(r * 0.30, h * 0.97),
+  ];
+  const body = new THREE.Mesh(new THREE.LatheGeometry(bodyPts, 56), steel);
+  body.castShadow = true; body.receiveShadow = true; group.add(body);
+  const foot = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.04, r * 1.08, 0.07, 48), darkSteel);
+  foot.position.y = 0.035; foot.castShadow = true; group.add(foot);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.004, r + 0.004, 0.10, 48, 1, true), brass);
+  band.position.y = h * 0.66; group.add(band);
+  // Valve block + hand wheel (click wheel = open/close).
+  const valve = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.16), brass);
+  valve.position.y = h * 0.97 + 0.07; valve.castShadow = true; group.add(valve);
+  const outlet = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.16, 16), brass);
+  outlet.rotation.z = Math.PI / 2; outlet.position.set(0.13, h * 0.97 + 0.07, 0); group.add(outlet);
+  const wheel = new THREE.Group(); wheel.name = "CylinderWheel";
+  const rimW = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.022, 10, 40),
+    new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.4 }));
+  rimW.rotation.x = Math.PI / 2; rimW.castShadow = true; wheel.add(rimW);
+  for (let i = 0; i < 3; i++) {
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.022, 0.03), rimW.material);
+    spoke.rotation.y = (i / 3) * Math.PI; wheel.add(spoke);
+  }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.07, 16), darkSteel);
+  wheel.add(hub);
+  wheel.position.y = h * 0.97 + 0.19;
+  wheel.traverse(c => { c.userData.storageControl = "valve"; });
+  group.add(wheel);
+  // Pressure gauge on the shoulder, facing front (+z).
+  const gaugeCanvas = document.createElement("canvas"); gaugeCanvas.width = 256; gaugeCanvas.height = 256;
+  const gaugeTex = hdDisplayTexture(new THREE.CanvasTexture(gaugeCanvas));
+  const gauge = new THREE.Group();
+  const gaugeCase = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.055, 40), darkSteel);
+  gaugeCase.rotation.x = Math.PI / 2; gauge.add(gaugeCase);
+  const gaugeFace = new THREE.Mesh(new THREE.CircleGeometry(0.155, 40),
+    new THREE.MeshBasicMaterial({ map: gaugeTex }));
+  gaugeFace.position.z = 0.029; gauge.add(gaugeFace);
+  gauge.position.set(0, h * 0.80, r * 0.92); gauge.rotation.x = -0.18;
+  group.add(gauge);
+  const label = storageLabelMesh({ id, type: "cylinder" }, r + 0.006, h * 0.42, h * 0.34);
+  label.meshes.forEach(m => group.add(m));
+  const sel = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
+    new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
+  sel.rotation.x = -Math.PI / 2; sel.scale.set(r * 1.3, r * 1.3, 1); sel.position.y = 0.006;
+  sel.visible = false; sel.userData.isHighlightRing = true; group.add(sel);
+  group.userData.storageRefs = { wheel, labelCanvas: label.canvas, labelTex: label.tex, gaugeCanvas, gaugeTex };
   group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
   return group;
 }
@@ -10387,6 +10667,13 @@ function injectGasIntoChamber(item, requestedMoles = null) {
 
 // Direct Draw & Inject Action Handlers (targets gas chambers only)
 function executeDirectDraw() {
+  // v2.25.0 — cylinder selected: syringe draws from its valve.
+  const selCyl = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+  if (selCyl?.type === "cylinder" && !selCyl.deleted) {
+    if (!isGasSyringeToolActive) toggleGasSyringeTool(true);
+    aspirateGasFromCylinder(selCyl);
+    return;
+  }
   const chambers = getAllActiveApparatus().filter(it => !it.deleted && it.gasState);
   if (!chambers.length) {
     showToast("Add a Gas Chamber to the bench first");
@@ -10666,6 +10953,9 @@ function generateNextId(type) {
     dishSeq++;
     return id;
   }
+  if (type === "bottle") { const id = `RB${String(bottleSeq).padStart(3, "0")}`; bottleSeq++; return id; }
+  if (type === "vial") { const id = `SV${String(vialSeq).padStart(3, "0")}`; vialSeq++; return id; }
+  if (type === "cylinder") { const id = `CY${String(cylinderSeq).padStart(3, "0")}`; cylinderSeq++; return id; }
   const id = `B${String(beakerSeq).padStart(3, "0")}`;
   beakerSeq++;
   return id;
@@ -10795,11 +11085,17 @@ function handleDockDragMove(evt) {
                   ? `${dockDragSession.capacity} W Electric Burner`
                   : (dockDragSession.type === "scale"
                     ? `${dockDragSession.capacity >= 1000 ? (dockDragSession.capacity / 1000) + " kg" : dockDragSession.capacity + " g"} Digital Balance`
+                    : (dockDragSession.type === "bottle"
+                      ? "250 mL Reagent Bottle — bench par rakho"
+                      : (dockDragSession.type === "vial"
+                        ? "20 mL Sample Vial — bench par rakho"
+                        : (dockDragSession.type === "cylinder"
+                          ? "1 L Gas Cylinder — bench par rakho"
                     : (dockDragSession.type === "funnel"
                       ? "Filter Funnel + Paper — vessel ke munh par rakho"
                       : (dockDragSession.type === "gaschamber"
                       ? `${dockDragSession.capacity} mL Gas Chamber`
-                      : `${dockDragSession.capacity} mL ${dockDragSession.type === "flask" ? "Flask" : (dockDragSession.type === "roundflask" ? "Round Flask" : (dockDragSession.type === "testtube" ? "Test Tube" : "Beaker"))}`))))));
+                      : `${dockDragSession.capacity} mL ${dockDragSession.type === "flask" ? "Flask" : (dockDragSession.type === "roundflask" ? "Round Flask" : (dockDragSession.type === "testtube" ? "Test Tube" : "Beaker"))}`)))))))));
       }
     }
   }
@@ -11164,7 +11460,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           locked: false         // control lock (real ULT freezers have it)
         }
       : null,
-    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "stirrer" || preset.type === "freezer" || preset.type === "gaschamber" || preset.type === "funnel")
+    liquid: (preset.type === "burner" || preset.type === "scale" || preset.type === "stirrer" || preset.type === "freezer" || preset.type === "gaschamber" || preset.type === "funnel" || preset.type === "cylinder")
       ? null
       : {
           volumeMl: initialLiquidMl,
@@ -11199,7 +11495,12 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           lastTelemetry: null,
           lastMixtureTelemetry: null
         }
-      : null
+      : null,
+    storageState: preset.type === "cylinder"
+      ? { specId: "gas:oxygen", moles: CYLINDER_FULL_MOLES, valveOpen: false } // v2.25.0 full 1 L @ 10 atm
+      : (preset.type === "bottle" || preset.type === "vial")
+        ? { capClosed: false } // born open, ready to store; user seals it
+        : null
   };
 
   if (options.restored) applyRestoredApparatusState(record, options.restored); // v2.20.1
@@ -11217,6 +11518,8 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   } else if (preset.type === "gaschamber") {
     syncGasChamberVisuals(record, performance.now() / 1000);
     syncVesselThermalBadge(record, true);
+  } else if (isStorageType(preset.type)) {
+    syncStorageVisuals(record); // v2.25.0 label/cap/gauge + contents
   } else {
     updateApparatusLiquid(record);
     syncVesselThermalBadge(record, true);
@@ -11365,6 +11668,10 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
   syncToolRings(null);
 
   const selectedItem = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
+  if (selectedItem && isStorageType(selectedItem.type) && !benchRestoreInProgress) {
+    navigateToDockPage("storage"); // v2.25.0 panel lives on Storage page
+    showStorageDetails(selectedItem.type);
+  }
 
   // Keep the dock in step with the 3D selection: clicking a gas chamber in the scene
   // must reveal its gas controls, just like clicking its card does.
@@ -12030,6 +12337,7 @@ function togglePipetteTool(forceState) {
 
 // Liquid Aspiration (Drawing exact requested mL from Beaker/Flask)
 function aspirateLiquidFromContainer(item, requestedAmount = null) {
+  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle cap kholo (cap par click ya Storage panel)`, 4600); return false; } // v2.25.0
   // v2.14.13 — no silent returns on the Pick path: say why it cannot pick.
   if (!item || !item.liquid || item.type === "burner") {
     showToast("Cannot pick from that vessel");
@@ -12156,6 +12464,7 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
 
 // Liquid Dispense (Dropping exact mL into target Beaker/Conical Flask/etc.)
 function dispenseLiquidIntoContainer(item, requestedAmount = null) {
+  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle cap kholo (cap par click ya Storage panel)`, 4600); return false; } // v2.25.0
   if (!item || !item.liquid || item.type === "burner") return false;
   if (pipetteVolumeMl <= 0) {
     showToast("Dropper is empty (0 mL) — Left-click source vessel to Pick");
@@ -13060,6 +13369,7 @@ function loadSpatula(solidId, grams, sourceLabel) {
 }
 
 function scoopSolidFromVessel(item, solidIdWanted = null) {
+  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle cap kholo (cap par click ya Storage panel)`, 4600); return false; } // v2.25.0
   const piles = ensureSolidPiles(item);
   const solidId = (solidIdWanted && piles[solidIdWanted] > 0.005) ? solidIdWanted : dominantSolidId(item);
   if (!solidId) {
@@ -13118,6 +13428,7 @@ function executeSpatulaPick() {
 }
 
 function dropSolidIntoVessel(item) {
+  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle cap kholo (cap par click ya Storage panel)`, 4600); return false; } // v2.25.0
   if (!item?.liquid) {
     showToast("Drop solid into a beaker, flask or test tube — or onto the balance pan");
     return false;
@@ -13694,7 +14005,7 @@ function updateFilterHoverLine(text) {
   else line.hidden = true;
 }
 function getSeparationVessels() {
-  return [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid);
+  return [...activeApparatusMap.values()].filter(i => !i.deleted && i.liquid && !isStorageType(i.type));
 }
 function getSelectedFunnel() {
   const sel = activeApparatusMap.get(selectedApparatusId);
@@ -13923,6 +14234,292 @@ function scoopSeparationSolid(item, label) {
   if (!isSpatulaToolActive) toggleSpatulaTool(true);
   syncFilterPanel(); syncDishPanel(); saveBenchApparatus();
   return true;
+}
+
+// ── v2.25.0 STORAGE transfers ─────────────────────────────────────────
+// Bottle/vial: liquid (mL + moles composition) and solid piles (grams)
+// move exactly; cap closed = sealed, every transfer path refuses.
+// Cylinder: moles move to a gas chamber / syringe; gauge pressure is
+// ideal-gas honest (24.16 L/mol at 1 atm, room temperature).
+function getSelectedStorage(type = null) {
+  const sel = activeApparatusMap.get(selectedApparatusId);
+  if (sel && isStorageType(sel.type) && (!type || sel.type === type)) return sel;
+  return [...activeApparatusMap.values()].find(i => !i.deleted && isStorageType(i.type) && (!type || i.type === type)) || null;
+}
+function flattenLiquid(item) {
+  ensureLiquidChemistry(item);
+  const comp = totalLiquidComposition(item);
+  item.liquid.layers = null; item.liquid.mixedness = 1;
+  item.liquid.chemComposition = comp;
+  return comp;
+}
+function refreshAfterStorageTransfer(a, b) {
+  for (const it of [a, b]) {
+    if (!it) continue;
+    syncLiquidChemistry(it);
+    updateApparatusLiquid(it);
+    it._solidPileSig = null; syncSolidPileVisual(it);
+    if (isStorageType(it.type)) { it._storageVolSig = null; syncStorageVisuals(it); }
+    syncVesselThermalBadge(it, true);
+  }
+  updateUI(); syncStoragePanel(); saveBenchApparatus();
+}
+// Move liquid from->to. amountMl null = all that fits. Explicit amount
+// that exceeds source/room is REFUSED (never silently capped).
+function moveStorageLiquid(from, to, amountMl = null) {
+  const vol = from.liquid?.volumeMl ?? 0;
+  if (vol <= 0.005) { showToast(`${from.id} mein liquid nahi hai`); return 0; }
+  const room = to.capacityMl - (to.liquid?.volumeMl ?? 0);
+  if (room <= 0.005) { showToast(`${to.id} full hai (${to.capacityMl} mL) — jagah nahi`, 4600); return 0; }
+  let amt = amountMl == null ? Math.min(vol, room) : amountMl;
+  if (amountMl != null && (amt > vol + 0.001 || amt > room + 0.001)) {
+    showToast(`Itna nahi ja sakta: source mein ${Math.round(vol * 10) / 10} mL, ${to.id} mein jagah ${Math.round(room * 10) / 10} mL`, 5200);
+    return 0;
+  }
+  amt = Math.min(amt, vol, room);
+  if (amt <= 0.005) return 0;
+  const fromComp = flattenLiquid(from);
+  const toComp = flattenLiquid(to);
+  const taken = takeChemComposition({ ...fromComp }, amt / vol);
+  from.liquid.chemComposition = addChemComposition(fromComp, taken, -1);
+  to.liquid.chemComposition = addChemComposition(toComp, taken);
+  if ((to.liquid.volumeMl ?? 0) <= 0.005) {
+    to.liquid.color.copy(from.liquid.color);
+    to.liquid.temperatureC = from.liquid.temperatureC;
+  } else {
+    to.liquid.color.lerp(from.liquid.color, amt / (to.liquid.volumeMl + amt));
+  }
+  from.liquid.volumeMl = Math.max(0, vol - amt);
+  to.liquid.volumeMl = (to.liquid.volumeMl ?? 0) + amt;
+  return amt;
+}
+function moveStorageSolid(from, to, amountG = null) {
+  const piles = ensureSolidPiles(from);
+  const entries = Object.entries(piles).filter(([, g]) => g > 0.005);
+  if (!entries.length) { showToast(`${from.id} mein solid nahi hai`); return 0; }
+  const capG = to.preset.solidCapG ?? Infinity;
+  const roomG = capG - solidPileTotalG(to);
+  if (roomG <= 0.005) { showToast(`${to.id} solid se full hai (${capG} g)`, 4600); return 0; }
+  const totalG = entries.reduce((x, [, g]) => x + g, 0);
+  if (amountG != null && (amountG > totalG + 0.001 || amountG > roomG + 0.001)) {
+    showToast(`Itna solid nahi ja sakta: source mein ${formatGrams(totalG)}, ${to.id} mein jagah ${formatGrams(roomG)}`, 5200);
+    return 0;
+  }
+  let budget = amountG == null ? Math.min(totalG, roomG) : amountG;
+  const toPiles = ensureSolidPiles(to);
+  let moved = 0;
+  for (const [sid, g] of entries) {
+    if (budget <= 0.005) break;
+    const take = Math.min(g, budget);
+    piles[sid] = g - take; if (piles[sid] <= 0.005) delete piles[sid];
+    toPiles[sid] = (toPiles[sid] || 0) + take;
+    budget -= take; moved += take;
+  }
+  return moved;
+}
+// STORE vessel -> bottle/vial. mode: "liquid" | "solid" | "all" (drag).
+function storeIntoStorage(storage, vessel, { amount = null, mode = "all" } = {}) {
+  if (!storage || !vessel?.liquid || storage.id === vessel.id) return false;
+  if (isSealedStorage(storage)) {
+    showToast(`${storage.id} sealed hai — pehle cap kholo, phir store karo`, 4800);
+    return false;
+  }
+  if (isLiquidFrozen(vessel)) { showToast(`${vessel.id} frozen hai — pehle melt karo`); return false; }
+  let ml = 0, g = 0;
+  if (mode === "liquid" || mode === "all") {
+    if ((vessel.liquid.volumeMl ?? 0) > 0.005) ml = moveStorageLiquid(vessel, storage, mode === "liquid" ? amount : null);
+    else if (mode === "liquid") { showToast(`${vessel.id} mein liquid nahi hai`); return false; }
+    if (mode === "liquid" && ml <= 0) return false;
+  }
+  if (mode === "solid" || mode === "all") {
+    if (solidPileTotalG(vessel) > 0.005) g = moveStorageSolid(vessel, storage, mode === "solid" ? amount : null);
+    else if (mode === "solid") { showToast(`${vessel.id} mein solid nahi hai`); return false; }
+    if (mode === "solid" && g <= 0) return false;
+  }
+  if (ml <= 0 && g <= 0) { showToast(`${vessel.id} khali hai — store karne ko kuch nahi`); return false; }
+  refreshAfterStorageTransfer(vessel, storage);
+  playLabImpactSound("glass_metal");
+  showToast(`Stored ${[ml > 0 ? `${Math.round(ml * 10) / 10} mL` : "", g > 0 ? formatGrams(g) + " solid" : ""].filter(Boolean).join(" + ")} ${vessel.id} → ${storage.id} (${storageContentsLabel(storage)}). Cap band karke seal kar do.`, 6200);
+  return true;
+}
+// POUR bottle/vial -> vessel.
+function pourFromStorage(storage, vessel, { amount = null, mode = "all" } = {}) {
+  if (!storage || !vessel?.liquid || storage.id === vessel.id) return false;
+  if (isSealedStorage(storage)) {
+    showToast(`${storage.id} sealed hai — pehle cap kholo, phir pour karo`, 4800);
+    return false;
+  }
+  if (isLiquidFrozen(storage)) { showToast(`${storage.id} frozen hai — pehle melt karo`); return false; }
+  let ml = 0, g = 0;
+  if (mode === "liquid" || mode === "all") {
+    if ((storage.liquid.volumeMl ?? 0) > 0.005) ml = moveStorageLiquid(storage, vessel, mode === "liquid" ? amount : null);
+    else if (mode === "liquid") { showToast(`${storage.id} mein liquid nahi hai`); return false; }
+    if (mode === "liquid" && ml <= 0) return false;
+  }
+  if (mode === "solid" || mode === "all") {
+    if (solidPileTotalG(storage) > 0.005) g = moveStorageSolid(storage, vessel, mode === "solid" ? amount : null);
+    else if (mode === "solid") { showToast(`${storage.id} mein solid nahi hai`); return false; }
+    if (mode === "solid" && g <= 0) return false;
+  }
+  if (ml <= 0 && g <= 0) { showToast(`${storage.id} khali hai — pour karne ko kuch nahi`); return false; }
+  refreshAfterStorageTransfer(storage, vessel);
+  playLabImpactSound("glass_metal");
+  showToast(`Poured ${[ml > 0 ? `${Math.round(ml * 10) / 10} mL` : "", g > 0 ? formatGrams(g) + " solid" : ""].filter(Boolean).join(" + ")} ${storage.id} → ${vessel.id} (${vessel.id} ab ${Math.round(vessel.liquid.volumeMl * 10) / 10} mL, pH ${vessel.liquid.pH.toFixed(2)})`, 6200);
+  return true;
+}
+function toggleStorageCap(item) {
+  if (!item || (item.type !== "bottle" && item.type !== "vial")) return false;
+  item.storageState.capClosed = !item.storageState.capClosed;
+  item._storageLabelSig = null; syncStorageVisuals(item);
+  selectApparatus(item.id, { focus: false });
+  syncStoragePanel(); saveBenchApparatus();
+  playLabImpactSound("glass_metal");
+  showToast(item.storageState.capClosed
+    ? `🔒 ${item.id} sealed — cap band. Andar: ${storageContentsLabel(item)}. Ab kuch andar/bahar nahi jayega.`
+    : `${item.id} cap khula — ab store/pour kar sakte ho. Andar: ${storageContentsLabel(item)}`, 5200);
+  return true;
+}
+function toggleCylinderValve(item) {
+  if (!item || item.type !== "cylinder") return false;
+  item.storageState.valveOpen = !item.storageState.valveOpen;
+  item._storageLabelSig = null; syncStorageVisuals(item);
+  selectApparatus(item.id, { focus: false });
+  syncStoragePanel(); saveBenchApparatus();
+  showToast(item.storageState.valveOpen
+    ? `${item.id} valve OPEN — ${storageContentsLabel(item)}, ${cylinderPressureAtm(item).toFixed(1)} atm. Ab chamber fill / syringe draw karo.`
+    : `${item.id} valve CLOSED — gas band hai, ${cylinderPressureAtm(item).toFixed(1)} atm`, 5200);
+  return true;
+}
+// Fill a gas chamber from the cylinder (exact moles; gauge falls).
+function fillChamberFromCylinder(cylinder, chamber, moles = 0.010) {
+  if (!cylinder || cylinder.type !== "cylinder" || !chamber?.gasState) return false;
+  if (!cylinder.storageState.valveOpen) {
+    showToast(`${cylinder.id} valve band hai — pehle valve kholo (wheel par click ya panel)`, 5200);
+    return false;
+  }
+  const amt = Math.max(0, Number(moles) || 0);
+  if (amt <= 0.00001) { showToast("Fill amount mol mein likho (e.g. 0.010)"); return false; }
+  if (amt > cylinder.storageState.moles + 1e-9) {
+    showToast(`Cylinder mein sirf ${formatMoles(cylinder.storageState.moles)} bacha hai — Refill (stock) dabao`, 5200);
+    return false;
+  }
+  const beforeAtm = getGasMixtureTelemetry(chamber)?.totalPressureAtm ?? 0;
+  const addAtm = amt * 24.16 / Math.max(0.01, chamber.capacityMl / 1000);
+  if (beforeAtm + addAtm > GAS_PRESSURE_WARN_ATM) {
+    showToast(`⚠️ ${chamber.id} pressure ${(beforeAtm + addAtm).toFixed(1)} atm ho jayega (limit ${GAS_PRESSURE_WARN_ATM} atm) — kam mol bharo`, 5600);
+    return false;
+  }
+  const spec = getGasChamberSpecById(cylinder.storageState.specId);
+  if (!addGasToChamber(chamber, cylinder.storageState.specId, amt, { warnOnPressure: false })) return false;
+  cylinder.storageState.moles = Math.max(0, cylinder.storageState.moles - amt);
+  cylinder._storageLabelSig = null; syncStorageVisuals(cylinder);
+  updateUI(); syncStoragePanel(); saveBenchApparatus();
+  const afterAtm = getGasMixtureTelemetry(chamber)?.totalPressureAtm ?? 0;
+  showToast(`Filled ${chamber.id}: +${formatMoles(amt)} ${spec.symbol} → ${afterAtm.toFixed(2)} atm. Cylinder gauge ab ${cylinderPressureAtm(cylinder).toFixed(1)} atm.`, 6200);
+  return true;
+}
+function refillCylinder(cylinder) {
+  if (!cylinder || cylinder.type !== "cylinder") return false;
+  cylinder.storageState.moles = CYLINDER_FULL_MOLES;
+  cylinder._storageLabelSig = null; syncStorageVisuals(cylinder);
+  syncStoragePanel(); saveBenchApparatus();
+  showToast(`${cylinder.id} refill ho gaya (stock se naya full cylinder) — ${storageContentsLabel(cylinder)}, ${cylinderPressureAtm(cylinder).toFixed(1)} atm`, 5200);
+  return true;
+}
+// Gas syringe draws straight from the cylinder valve.
+function aspirateGasFromCylinder(cylinder) {
+  if (!cylinder || cylinder.type !== "cylinder") return false;
+  if (!cylinder.storageState.valveOpen) {
+    showToast(`${cylinder.id} valve band hai — pehle valve kholo`, 4800);
+    return false;
+  }
+  const specId = cylinder.storageState.specId;
+  if (syringeGas.moles > 0 && syringeGas.specId && syringeGas.specId !== specId) {
+    showToast(`Syringe holds ${getGasChamberSpecById(syringeGas.specId).symbol} — vent it first.`);
+    return false;
+  }
+  const space = GAS_SYRINGE_MAX_MOL - syringeGas.moles;
+  if (space <= 0.00001) { showToast(`Syringe full (${formatMoles(GAS_SYRINGE_MAX_MOL)}) — chamber mein Inject karo`); return false; }
+  const want = getActiveSyringeAmount(cylinder.storageState.moles, true);
+  const taken = Math.min(want, cylinder.storageState.moles, space);
+  if (taken <= 0.00001) { showToast(`Cylinder khali hai — Refill (stock) dabao`); return false; }
+  cylinder.storageState.moles -= taken;
+  syringeGas.specId = specId;
+  syringeGas.moles = Math.min(GAS_SYRINGE_MAX_MOL, syringeGas.moles + taken);
+  cylinder._storageLabelSig = null; syncStorageVisuals(cylinder);
+  updateGasSyringeVisuals(); updateUI(); syncStoragePanel(); saveBenchApparatus();
+  showToast(`Drew ${formatMoles(taken)} ${getGasChamberSpecById(specId).symbol} from cylinder ${cylinder.id} — gauge ab ${cylinderPressureAtm(cylinder).toFixed(1)} atm`, 5600);
+  return true;
+}
+// ── Storage panel sync (beginner steps + live contents) ──
+function showStorageDetails(kind) {
+  for (const k of ["bottle", "vial", "cylinder"]) {
+    const d = $(`#${k}-details`);
+    if (d) d.hidden = k !== kind;
+  }
+}
+function syncStoragePanel() {
+  const page = $("#dock-page-storage");
+  if (!page) return;
+  const vessels = getSeparationVessels();
+  const fillVesselSelect = (sel) => {
+    if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = vessels.map(v => `<option value="${v.id}">${v.id} · ${getApparatusDisplayName(v)} · ${Math.round(v.liquid.volumeMl)} mL${solidPileTotalG(v) > 0.005 ? " + " + solidPileLabel(v) : ""}</option>`).join("");
+    if (vessels.some(v => v.id === cur)) sel.value = cur;
+  };
+  for (const kind of ["bottle", "vial"]) {
+    const item = getSelectedStorage(kind);
+    const line = $(`#${kind}-status-line`);
+    if (line) line.textContent = !item
+      ? `1 · ${kind === "bottle" ? "Reagent Bottle" : "Sample Vial"} card drag / double-click karke bench par lao.`
+      : `${item.id} · ${storageContentsLabel(item)} · cap ${item.storageState.capClosed ? "BAND (sealed 🔒)" : "khula"} · capacity ${item.capacityMl} mL / ${item.preset.solidCapG} g solid. ${item.storageState.capClosed ? "Transfer ke liye pehle cap kholo." : "Vessel ko is par drag karo = store · isko vessel par drag karo = pour."}`;
+    const capBtn = $(`#${kind}-cap-btn`);
+    if (capBtn) capBtn.textContent = item?.storageState.capClosed ? "2 · Cap KHOLO" : "2 · Cap BAND karo (seal)";
+    fillVesselSelect($(`#${kind}-vessel-select`));
+  }
+  const cyl = getSelectedStorage("cylinder");
+  const cylLine = $("#cylinder-status-line");
+  if (cylLine) cylLine.textContent = !cyl
+    ? "1 · Gas Cylinder card drag / double-click karke bench par lao."
+    : `${cyl.id} · ${storageContentsLabel(cyl)} · ${formatMoles(cyl.storageState.moles)} · gauge ${cylinderPressureAtm(cyl).toFixed(1)} atm · valve ${cyl.storageState.valveOpen ? "OPEN" : "CLOSED"}. ${cyl.storageState.valveOpen ? "Chamber choose karke FILL dabao, ya cylinder ko chamber par drag karo." : "Fill ke liye pehle valve kholo."}`;
+  const valveBtn = $("#cylinder-valve-btn");
+  if (valveBtn) valveBtn.textContent = cyl?.storageState.valveOpen ? "2 · Valve BAND karo" : "2 · Valve KHOLO";
+  const gasSel = $("#cylinder-gas-select");
+  if (gasSel && cyl && gasSel.value !== cyl.storageState.specId) gasSel.value = cyl.storageState.specId;
+  const chSel = $("#cylinder-chamber-select");
+  if (chSel) {
+    const chambers = [...activeApparatusMap.values()].filter(i => !i.deleted && i.type === "gaschamber");
+    const cur = chSel.value;
+    chSel.innerHTML = chambers.length
+      ? chambers.map(c => `<option value="${c.id}">${c.id} · ${getApparatusDisplayName(c)}</option>`).join("")
+      : `<option value="">Pehle Gas Chamber add karo (Measuring)</option>`;
+    if (chambers.some(c => c.id === cur)) chSel.value = cur;
+  }
+}
+function updateStorageHoverLine(text) {
+  const line = $("#storage-hover-line");
+  if (!line) return;
+  if (text) { line.textContent = text; line.hidden = false; } else line.hidden = true;
+}
+// Nearest storage/vessel/chamber aim candidate by screen proximity to its
+// top (same aim-assist lesson as funnel seating: bench-plane ray lands
+// behind the object the user is visibly aiming at).
+function findStorageAimCandidate(evt, predicate, exceptId = null) {
+  if (!camera || !renderer) return null;
+  const rect = renderer.domElement.getBoundingClientRect();
+  let best = null, bestPx = 130;
+  for (const it of activeApparatusMap.values()) {
+    if (it.deleted || it.id === exceptId || !predicate(it)) continue;
+    const topY = (it.baseY || 0) + it.preset.heightMm * SCALE_FACTOR;
+    const p = new THREE.Vector3(it.position.x, topY, it.position.z).project(camera);
+    if (p.z > 1) continue;
+    const sx = rect.left + (p.x * 0.5 + 0.5) * rect.width;
+    const sy = rect.top + (-p.y * 0.5 + 0.5) * rect.height;
+    const d = Math.hypot(evt.clientX - sx, evt.clientY - sy);
+    if (d < bestPx) { best = it; bestPx = d; }
+  }
+  return best;
 }
 
 // ── Evaporating dish / crystallisation ────────────────────────────────
@@ -15025,7 +15622,7 @@ function placePhProbeOnBench(point, { announce = true } = {}) {
 // with liquid → any vessel (empty shows the honest no-reading state).
 function findAutoPhTarget() {
   const byId = id => (id ? activeApparatusMap.get(id) : null);
-  const usable = it => it && !it.deleted && it.liquid;
+  const usable = it => it && !it.deleted && it.liquid && !isStorageType(it.type); // v2.25.0 never auto-dip into a storage bottle
   // v2.16.1 — never auto-dip a fresh probe into a sub−5 °C vessel: the
   // bulb would crack again instantly. Manual click-dip still can.
   const withLiquid = it => usable(it) && it.liquid.volumeMl > 0 && (it.liquid.temperatureC ?? 21.5) >= -5;
@@ -15925,9 +16522,10 @@ function navigateToDockPage(page) {
   const measPage = $("#dock-page-measuring");
   const thermPage = $("#dock-page-thermometer");
   const heatingPage = $("#dock-page-heating");
+  const storagePage = $("#dock-page-storage"); // v2.25.0
   const title = $("#panel-main-title");
 
-  [catPage, measPage, thermPage, heatingPage].forEach(p => {
+  [catPage, measPage, thermPage, heatingPage, storagePage].forEach(p => {
     p?.classList.remove("is-active");
     if (p) p.hidden = true;
   });
@@ -15946,6 +16544,11 @@ function navigateToDockPage(page) {
     if (activeApparatusType === "burner") {
       setApparatusType("beaker", false);
     }
+  } else if (page === "storage") { // v2.25.0
+    storagePage?.classList.add("is-active");
+    if (storagePage) storagePage.hidden = false;
+    if (title) title.textContent = "Storage";
+    syncStoragePanel();
   } else if (page === "heating") {
     heatingPage?.classList.add("is-active");
     if (heatingPage) heatingPage.hidden = false;
@@ -15967,7 +16570,7 @@ function getCardCapacity(type) {
   const perType = { beaker: "#beaker-capacity-select", flask: "#flask-capacity-select",
     testtube: "#testtube-capacity-select", roundflask: "#roundflask-capacity-select",
     gaschamber: "#gaschamber-capacity-select" }[type];
-  const fallback = type === "testtube" ? 25 : 250;
+  const fallback = type === "testtube" ? 25 : type === "vial" ? 20 : type === "cylinder" ? 1000 : 250; // v2.25.0
   return $(perType)?.value || fallback;
 }
 
@@ -15988,12 +16591,12 @@ function updateApparatusActionDock(type) {
     // v2.14.11 — and while the dropper tool is active at all: with an
     // empty parked dropper and a vessel selected, the bypass buttons were
     // hidden in exactly the state where the scene clicks cannot pick.
-    dropperExactDock.hidden = (type !== "dropper" && pipetteVolumeMl <= 0 && (!isPipetteToolActive || type === "funnel" || type === "dish" || type === "litmus"));
+    dropperExactDock.hidden = (type !== "dropper" && pipetteVolumeMl <= 0 && (!isPipetteToolActive || type === "funnel" || type === "dish" || type === "litmus" || isStorageType(type)));
   }
 
   const spatulaExactDock = $("#spatula-exact-dock"); // v2.17.0
   if (spatulaExactDock) {
-    spatulaExactDock.hidden = (type !== "spatula" && spatulaLoad.grams <= 0 && (!isSpatulaToolActive || type === "funnel" || type === "dish" || type === "litmus"));
+    spatulaExactDock.hidden = (type !== "spatula" && spatulaLoad.grams <= 0 && (!isSpatulaToolActive || type === "funnel" || type === "dish" || type === "litmus" || isStorageType(type)));
   }
 
   const litmusDock = $("#litmus-dock"); // v2.21.0
@@ -16026,7 +16629,7 @@ function updateApparatusActionDock(type) {
   // v2.19.1 — spatula steps already carry the dose; the shared select
   // above them was a duplicate that pushed PICK/DROP below the fold.
   const capField = selectElem?.closest(".action-dock-field");
-  if (capField) capField.hidden = (type === "spatula" || type === "litmus" || type === "funnel");
+  if (capField) capField.hidden = (type === "spatula" || type === "litmus" || type === "funnel" || isStorageType(type));
   if ((type === "spatula" || type === "litmus") && updateApparatusActionDock._lastType !== type) { // v2.21.1 steps visible
     requestAnimationFrame(() => dock.scrollIntoView({ block: "start", behavior: "smooth" }));
   }
@@ -16318,6 +16921,10 @@ function updateApparatusActionDock(type) {
       selectElem.value = "100";
     }
     syncDishPanel();
+  } else if (type === "bottle" || type === "vial" || type === "cylinder") { // v2.25.0
+    if (tagElem) tagElem.textContent = type === "bottle" ? "REAGENT BOTTLE · STORAGE" : type === "vial" ? "SAMPLE VIAL · STORAGE" : "GAS CYLINDER · STORAGE";
+    if (subElem) subElem.textContent = type === "cylinder" ? "Steel cylinder · valve + gauge" : "Glass · screw cap seal";
+    if (primaryLabel) primaryLabel.textContent = type === "bottle" ? "Add Reagent Bottle to Bench" : type === "vial" ? "Add Sample Vial to Bench" : "Add Gas Cylinder to Bench";
   } else if (type === "labspec") {
     if (tagElem) tagElem.textContent = "ISO & DIN CHEMICAL LAB STANDARDS";
     if (subElem) subElem.textContent = "Borosilicate 3.3 · DIN 12331 · ISO 1773";
@@ -16362,6 +16969,9 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-litmus")?.classList.toggle("is-active", type === "litmus"); // v2.21.0
   $("#card-funnel")?.classList.toggle("is-active", type === "funnel");
   $("#card-dish")?.classList.toggle("is-active", type === "dish");
+  $("#card-bottle")?.classList.toggle("is-active", type === "bottle"); // v2.25.0
+  $("#card-vial")?.classList.toggle("is-active", type === "vial");
+  $("#card-cylinder")?.classList.toggle("is-active", type === "cylinder");
 
   updateApparatusActionDock(type);
 
@@ -16392,7 +17002,7 @@ function setApparatusType(type, resetCapacity = true) {
     // v2.22.0 — opening the funnel panel parks held tools (resting, not
     // removed): a still-held spatula/litmus/dropper stole the source
     // vessel drag/click, so source-drag filtration never started.
-    if (type === "funnel") {
+    if (type === "funnel" || isStorageType(type)) { // v2.25.0 storage drags too
       if (isSpatulaToolActive) toggleSpatulaTool(false);
       if (isLitmusToolActive) toggleLitmusTool(false);
       if (isPipetteToolActive) togglePipetteTool(false);
@@ -16430,6 +17040,9 @@ function setApparatusType(type, resetCapacity = true) {
     else if (type === "freezer") activeCap = 200;
     else if (type === "funnel") activeCap = 100; // v2.21.0
     else if (type === "dish") activeCap = 100;
+    else if (type === "bottle") activeCap = 250; // v2.25.0
+    else if (type === "vial") activeCap = 20;
+    else if (type === "cylinder") activeCap = 1000;
     else activeCap = ($("#beaker-capacity-select")?.value || 250);
 
     const capSelect = $("#capacity-select");
@@ -16591,7 +17204,9 @@ function updateUI() {
   updateApparatusActionDock(activeApparatusType); // v2.14.9 — dock follows held dropper volume, not only type changes
   for (const it of activeApparatusMap.values()) {
     if (it.type === "scale" && !it.deleted) syncScale3DVisuals(it);
+    if (isStorageType(it.type) && !it.deleted) syncStorageVisuals(it); // v2.25.0 label follows contents
   }
+  syncStoragePanel();
 }
 
 function togglePlacementMode(forceState) {
@@ -16652,6 +17267,9 @@ function getActiveCapacityForType(type) {
   if (type === "roundflask") return Number($("#roundflask-capacity-select")?.value || $("#capacity-select")?.value || 250);
   if (type === "gaschamber") return Number($("#gaschamber-capacity-select")?.value || $("#capacity-select")?.value || 250);
   if (type === "testtube") return Number($("#testtube-capacity-select")?.value || $("#capacity-select")?.value || 25);
+  if (type === "bottle") return 250; // v2.25.0
+  if (type === "vial") return 20;
+  if (type === "cylinder") return 1000;
   return Number($("#beaker-capacity-select")?.value || $("#capacity-select")?.value || 250);
 }
 
@@ -17598,6 +18216,13 @@ function onPointerDown(evt) {
   evt.stopImmediatePropagation();
   selectApparatus(record.id, { focus: false });
 
+  // v2.25.0 — storage cap / cylinder valve click (real hand on the cap).
+  if (isStorageType(record.type) && hitObject?.userData?.storageControl) {
+    if (hitObject.userData.storageControl === "cap") toggleStorageCap(record);
+    else if (hitObject.userData.storageControl === "valve") toggleCylinderValve(record);
+    return;
+  }
+
   // Interactive 3D Front Touchscreen & Physical Controls on Smart Burner
   if (record.type === "burner" && hitObject?.userData?.burnerControl) {
     const ctrl = hitObject.userData.burnerControl;
@@ -17863,6 +18488,11 @@ function updatePointerInteractions(evt) {
         if (it.type === "funnel" && it.seatedOnVesselId === item.id) continue;
         if (item.liquid && it.type === "funnel" && it.seatedOnVesselId) continue;
         if (item.liquid && getFunnelSeatedOn(it.id)) continue;
+        // v2.25.0 — storage drags: vessel<->bottle/vial and cylinder->chamber
+        // are transfer targets, not walls.
+        if (item.liquid && !isStorageType(item.type) && (it.type === "bottle" || it.type === "vial")) continue;
+        if ((item.type === "bottle" || item.type === "vial") && it.liquid && !isStorageType(it.type)) continue;
+        if (item.type === "cylinder" && it.type === "gaschamber") continue;
         obstacles.push(it);
       }
 
@@ -18012,6 +18642,36 @@ function updatePointerInteractions(evt) {
           if (filterFunnel) {
             updateFilterHoverLine(`Chhoro — ${item.id} ka liquid filter hokar ${filterFunnel.seatedOnVesselId} mein jayega, solid paper par rukega`);
           }
+        }
+
+        // v2.25.0 — storage drag gestures (hover label + drop transfer).
+        activeDragSession.storageStoreId = null;
+        activeDragSession.storagePourId = null;
+        activeDragSession.cylinderFillId = null;
+        if (item.liquid && !isStorageType(item.type)) {
+          const st = findStorageAimCandidate(evt, it => it.type === "bottle" || it.type === "vial", item.id);
+          if (st) {
+            activeDragSession.storageStoreId = st.id;
+            updateStorageHoverLine(isSealedStorage(st)
+              ? `${st.id} sealed hai — pehle cap kholo, phir store hoga`
+              : `Store here: ${getApparatusDisplayName(st)} (${st.id}) — chhoro, ${item.id} ka liquid + solid band ho jayega`);
+          } else updateStorageHoverLine(null);
+        } else if (item.type === "bottle" || item.type === "vial") {
+          const v = findStorageAimCandidate(evt, it => !!it.liquid && !isStorageType(it.type), item.id);
+          if (v) {
+            activeDragSession.storagePourId = v.id;
+            updateStorageHoverLine(isSealedStorage(item)
+              ? `${item.id} sealed hai — pehle cap kholo, phir pour hoga`
+              : `Pour here: ${getApparatusDisplayName(v)} (${v.id}) — chhoro, ${item.id} se sab pour ho jayega`);
+          } else updateStorageHoverLine(null);
+        } else if (item.type === "cylinder") {
+          const ch = findStorageAimCandidate(evt, it => it.type === "gaschamber", item.id);
+          if (ch) {
+            activeDragSession.cylinderFillId = ch.id;
+            updateStorageHoverLine(item.storageState.valveOpen
+              ? `Fill here: ${ch.id} — chhoro, 0.010 mol ${getGasChamberSpecById(item.storageState.specId).symbol} bhar jayega`
+              : `${item.id} valve band hai — pehle valve kholo, phir fill hoga`);
+          } else updateStorageHoverLine(null);
         }
 
         // If dragging an Electric Burner / Magnetic Stirrer, carry any vessel resting on top of it (and its tools)
@@ -18762,6 +19422,28 @@ function onPointerUp(evt) {
         runFiltration();
       }
     }
+    // v2.25.0 — storage drag drop: transfer, then the dragged item goes
+    // back to where it was picked from (real store/pour/fill gesture).
+    if (activeDragSession.moved && (activeDragSession.storageStoreId || activeDragSession.storagePourId || activeDragSession.cylinderFillId)) {
+      const storeTarget = activeDragSession.storageStoreId ? activeApparatusMap.get(activeDragSession.storageStoreId) : null;
+      const pourTarget = activeDragSession.storagePourId ? activeApparatusMap.get(activeDragSession.storagePourId) : null;
+      const fillTarget = activeDragSession.cylinderFillId ? activeApparatusMap.get(activeDragSession.cylinderFillId) : null;
+      draggedItem.position.x = activeDragSession.startItemX;
+      draggedItem.position.z = activeDragSession.startItemZ;
+      draggedItem.baseY = activeDragSession.startBaseY || 0;
+      draggedItem.mountedOnBurnerId = activeDragSession.startMounts?.burner ?? null;
+      draggedItem.mountedOnScaleId = activeDragSession.startMounts?.scale ?? null;
+      draggedItem.mountedOnStirrerId = activeDragSession.startMounts?.stirrer ?? null;
+      draggedItem.mountedOnFreezerId = activeDragSession.startMounts?.freezer ?? null;
+      draggedItem.group.position.set(draggedItem.position.x, getVesselBaseY(draggedItem), draggedItem.position.z);
+      const ownFunnel2 = getFunnelSeatedOn(draggedItem.id);
+      if (ownFunnel2) applyFunnelSeatPose(ownFunnel2, draggedItem);
+      updateStorageHoverLine(null);
+      if (storeTarget) { storeIntoStorage(storeTarget, draggedItem, { mode: "all" }); selectApparatus(storeTarget.id, { focus: false }); }
+      else if (pourTarget) { pourFromStorage(draggedItem, pourTarget, { mode: "all" }); selectApparatus(draggedItem.id, { focus: false }); }
+      else if (fillTarget) { fillChamberFromCylinder(draggedItem, fillTarget, 0.010); selectApparatus(draggedItem.id, { focus: false }); }
+      syncStoragePanel(); saveBenchApparatus();
+    }
     // v2.22.0 — click (no drag) a vessel while funnel panel open = source.
     if (!activeDragSession.moved && activeDragSession.filterSourceFunnelId && draggedItem.liquid) {
       const funnel = activeApparatusMap.get(activeDragSession.filterSourceFunnelId);
@@ -19117,6 +19799,82 @@ function bindEventListeners() {
   });
   on($("#heating-back-btn"), "click", () => {
     navigateToDockPage("categories");
+  });
+
+  // v2.25.0 — Storage page: cards + beginner step panels.
+  on($("#cat-card-storage"), "click", () => navigateToDockPage("storage"));
+  on($("#storage-back-btn"), "click", () => navigateToDockPage("categories"));
+  for (const kind of ["bottle", "vial", "cylinder"]) {
+    on($(`#card-${kind}`), "click", () => { showStorageDetails(kind); setApparatusType(kind); });
+    on($(`#card-${kind}`), "dblclick", () => {
+      const added = addApparatus(kind, getCardCapacity(kind));
+      if (added) selectApparatus(added.id, { focus: false });
+      showStorageDetails(kind); syncStoragePanel();
+    });
+    on($(`#card-${kind}`), "pointerdown", (evt) => {
+      if (evt.button !== 0) return;
+      startDockDrag(evt, kind, getCardCapacity(kind));
+    });
+    on($(`#${kind}-add-btn`), "click", () => {
+      const added = addApparatus(kind, getCardCapacity(kind));
+      if (added) selectApparatus(added.id, { focus: false });
+      syncStoragePanel();
+    });
+  }
+  for (const kind of ["bottle", "vial"]) {
+    on($(`#${kind}-cap-btn`), "click", () => {
+      const item = getSelectedStorage(kind);
+      if (!item) { showToast(`Pehle ${kind === "bottle" ? "Reagent Bottle" : "Sample Vial"} bench par lao`); return; }
+      toggleStorageCap(item);
+    });
+    const panelTransfer = (direction) => () => {
+      const item = getSelectedStorage(kind);
+      const vessel = activeApparatusMap.get($(`#${kind}-vessel-select`)?.value);
+      if (!item) { showToast(`Pehle ${kind === "bottle" ? "Reagent Bottle" : "Sample Vial"} bench par lao`); return; }
+      if (!vessel) { showToast("Pehle ek vessel (beaker/flask) bench par lao"); return; }
+      const mode = $(`#${kind}-mode-select`)?.value || "liquid";
+      const raw = parseFloat($(`#${kind}-amount-input`)?.value);
+      const amount = Number.isFinite(raw) && raw > 0 ? raw : null; // blank/0 = sab
+      if (direction === "store") storeIntoStorage(item, vessel, { amount, mode });
+      else pourFromStorage(item, vessel, { amount, mode });
+      syncStoragePanel();
+    };
+    on($(`#${kind}-store-btn`), "click", panelTransfer("store"));
+    on($(`#${kind}-pour-btn`), "click", panelTransfer("pour"));
+  }
+  on($("#cylinder-valve-btn"), "click", () => {
+    const cyl = getSelectedStorage("cylinder");
+    if (!cyl) { showToast("Pehle Gas Cylinder bench par lao"); return; }
+    toggleCylinderValve(cyl);
+  });
+  on($("#cylinder-gas-select"), "change", (evt) => {
+    const cyl = getSelectedStorage("cylinder");
+    if (!cyl) { showToast("Pehle Gas Cylinder bench par lao"); return; }
+    cyl.storageState.specId = evt.target.value;
+    cyl.storageState.moles = CYLINDER_FULL_MOLES;
+    cyl._storageLabelSig = null; syncStorageVisuals(cyl);
+    syncStoragePanel(); saveBenchApparatus();
+    showToast(`Stock se naya full cylinder: ${storageContentsLabel(cyl)}, ${cylinderPressureAtm(cyl).toFixed(1)} atm`, 5200);
+  });
+  on($("#cylinder-fill-btn"), "click", () => {
+    const cyl = getSelectedStorage("cylinder");
+    const chamber = activeApparatusMap.get($("#cylinder-chamber-select")?.value);
+    if (!cyl) { showToast("Pehle Gas Cylinder bench par lao"); return; }
+    if (!chamber) { showToast("Pehle Gas Chamber add karo (Measuring page)"); return; }
+    const moles = parseFloat($("#cylinder-fill-input")?.value) || 0.010;
+    fillChamberFromCylinder(cyl, chamber, moles);
+    syncStoragePanel();
+  });
+  on($("#cylinder-refill-btn"), "click", () => {
+    const cyl = getSelectedStorage("cylinder");
+    if (!cyl) { showToast("Pehle Gas Cylinder bench par lao"); return; }
+    refillCylinder(cyl);
+  });
+  on($("#cylinder-syringe-btn"), "click", () => {
+    const cyl = getSelectedStorage("cylinder");
+    if (!cyl) { showToast("Pehle Gas Cylinder bench par lao"); return; }
+    aspirateGasFromCylinder(cyl);
+    syncStoragePanel();
   });
 
   // v2.14 — Heating & Weighing cards: click a card to open its details below
@@ -20281,6 +21039,38 @@ function bindEventListeners() {
     filterReceiver: document.querySelector("#filter-receiver-select")?.value ?? null,
     residueText: document.querySelector("#filter-residue-line")?.textContent ?? null,
     dishText: document.querySelector("#dish-status-line")?.textContent ?? null,
+    toast: document.querySelector("#toast")?.textContent ?? "",
+  });
+  // v2.25.0 probe hook (read-only): storage contents/cap/valve/gauge.
+  window.__labStorage = () => ({
+    items: [...activeApparatusMap.values()].filter(i => !i.deleted && isStorageType(i.type)).map(i => ({
+      id: i.id, type: i.type, capacityMl: i.capacityMl,
+      capClosed: i.storageState?.capClosed ?? null, valveOpen: i.storageState?.valveOpen ?? null,
+      specId: i.storageState?.specId ?? null, moles: i.storageState?.moles ?? null,
+      pressureAtm: i.type === "cylinder" ? +cylinderPressureAtm(i).toFixed(3) : null,
+      volumeMl: i.liquid?.volumeMl ?? null, pH: i.liquid?.pH ?? null,
+      composition: i.liquid ? { ...totalLiquidComposition(i) } : null,
+      solidPiles: { ...ensureSolidPiles(i) }, label: storageContentsLabel(i),
+      capY: i.group?.userData?.storageRefs?.cap ? +i.group.userData.storageRefs.cap.position.y.toFixed(3) : null,
+      capX: i.group?.userData?.storageRefs?.cap ? +i.group.userData.storageRefs.cap.position.x.toFixed(3) : null,
+      pos: i.group.position.toArray().map(v => +v.toFixed(3)),
+      screen: (() => { if (!i.group || !camera || !renderer) return null; const v = i.group.position.clone(); v.y += i.preset.heightMm * SCALE_FACTOR * 0.55; v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
+      mouthScreen: (() => { if (!i.group || !camera || !renderer) return null; const v = i.group.position.clone(); v.y += i.preset.heightMm * SCALE_FACTOR; v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
+      capScreen: (() => { const cap = i.group?.userData?.storageRefs?.cap || i.group?.userData?.storageRefs?.wheel; if (!cap || !camera || !renderer) return null; const v = new THREE.Vector3(); cap.getWorldPosition(v); v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
+    })),
+    chambers: [...activeApparatusMap.values()].filter(i => !i.deleted && i.type === "gaschamber").map(i => ({
+      id: i.id, pressureAtm: +(getGasMixtureTelemetry(i)?.totalPressureAtm ?? 0).toFixed(3),
+      components: (i.gasState?.components || []).map(c => ({ specId: c.specId, moles: c.moles })),
+      screen: (() => { if (!i.group || !camera || !renderer) return null; const v = i.group.position.clone(); v.y += i.preset.heightMm * SCALE_FACTOR * 0.6; v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
+      mouthScreen: (() => { if (!i.group || !camera || !renderer) return null; const v = i.group.position.clone(); v.y += i.preset.heightMm * SCALE_FACTOR; v.project(camera); const el = renderer.domElement; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + (v.x*0.5+0.5)*el.clientWidth), y: Math.round(r.top + (-v.y*0.5+0.5)*el.clientHeight) }; })(),
+    })),
+    syringe: { specId: syringeGas.specId, moles: syringeGas.moles },
+    hoverText: document.querySelector("#storage-hover-line")?.hidden ? null : document.querySelector("#storage-hover-line")?.textContent,
+    dragStoreId: activeDragSession?.storageStoreId ?? null,
+    dragPourId: activeDragSession?.storagePourId ?? null,
+    dragFillId: activeDragSession?.cylinderFillId ?? null,
+    bottleText: document.querySelector("#bottle-status-line")?.textContent ?? null,
+    cylinderText: document.querySelector("#cylinder-status-line")?.textContent ?? null,
     toast: document.querySelector("#toast")?.textContent ?? "",
   });
   on($("#ph-exit-btn"), "click", () => togglePhMeterTool(false));
