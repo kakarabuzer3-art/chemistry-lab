@@ -223,6 +223,13 @@ const BURNER_THERMAL_MODEL = Object.freeze({
 
 const SCALE_FACTOR = 0.012; // 1 mm = 0.012 Three.js units
 const CLEARANCE_PAD = 0.44;
+// v2.28.0 — the WHOLE ground is usable (Abuzer: full zoom out, every
+// equipment to every part of the ground). Marked ground rectangle;
+// placement, drag, tools and camera target all share these bounds.
+const GROUND_HALF_X = 16;
+const GROUND_HALF_Z = 11;
+const clampGroundX = (x) => Math.max(-GROUND_HALF_X, Math.min(GROUND_HALF_X, x));
+const clampGroundZ = (z) => Math.max(-GROUND_HALF_Z, Math.min(GROUND_HALF_Z, z));
 
 // ── Real Borosilicate 3.3 Thermal Limits (ISO 3819 / ISO 1773 / ISO 4142) ──
 // Source: Schott Borosilicate 3.3 technical datasheet + DIN 12331 / ASTM E438
@@ -11209,6 +11216,7 @@ function handleDockDragMove(evt) {
 
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const hitPt = raycastPlaneIntersection(evt, plane);
+    if (hitPt) { hitPt.x = clampGroundX(hitPt.x); hitPt.z = clampGroundZ(hitPt.z); } // v2.28.0 card-drag anywhere on ground
 
     if (hitPt && placementReticle) {
       placementReticle.position.set(hitPt.x, 0.005, hitPt.z);
@@ -11308,6 +11316,7 @@ function handleDockDragEnd(evt) {
     if (isOverScene && isCurrentDropValid) {
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
       const hitPt = raycastPlaneIntersection(evt, plane);
+      if (hitPt) { hitPt.x = clampGroundX(hitPt.x); hitPt.z = clampGroundZ(hitPt.z); }
       if (hitPt) {
         if (dockDragSession.type === "dropper") {
           togglePipetteTool(true);
@@ -13894,7 +13903,7 @@ function placeLitmusStripOnBench(hitPt) {
   isLitmusHeld = false;
   litmusTargetApparatus = null;
   litmusDippedVesselId = null;
-  litmusStripBenchPos = new THREE.Vector3(hitPt.x, 0.03, hitPt.z);
+  litmusStripBenchPos = new THREE.Vector3(clampGroundX(hitPt.x), 0.03, clampGroundZ(hitPt.z)); // v2.28.0
   if (!litmusStripUsed) litmusStripUsed = true; // resting strip stays as-is until fresh PICK
   poseLitmusStripOnBench(litmusStripBenchPos);
   showToast("Litmus strip bench par rakh di — P se fresh strip lo, strip click = uthao");
@@ -15705,7 +15714,7 @@ function placePhProbeOnBench(point, { announce = true } = {}) {
   isPhMeterHeld = false;
   phMeterMountedContainerId = null;
   phMeterTargetApparatus = null;
-  if (point) phMeterBenchPos.set(point.x, 0.08, point.z);
+  if (point) phMeterBenchPos.set(clampGroundX(point.x), 0.08, clampGroundZ(point.z)); // v2.28.0
   if (phMeter3DGroup) {
     phMeter3DGroup.position.copy(phMeterBenchPos);
     phMeter3DGroup.rotation.z = phMeterBenchRotZ;
@@ -17615,8 +17624,8 @@ function resolveDragTargetXZ(evt, session, fallbackX, fallbackZ) {
     session.hasPrevHit = false;
   }
 
-  const nextX = Math.max(-45, Math.min(45, curX + stepDx));
-  const nextZ = Math.max(-45, Math.min(45, curZ + stepDz));
+  const nextX = clampGroundX(curX + stepDx);
+  const nextZ = clampGroundZ(curZ + stepDz);
   session.accumX = nextX;
   session.accumZ = nextZ;
 
@@ -18942,7 +18951,7 @@ function updatePointerInteractions(evt) {
       const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55));
       if (hitPt) {
         detachLitmusStrip();
-        litmusStripMesh.position.set(Math.max(-45, Math.min(45, hitPt.x)), 0.62, Math.max(-45, Math.min(45, hitPt.z)));
+        litmusStripMesh.position.set(clampGroundX(hitPt.x), 0.62, clampGroundZ(hitPt.z));
         litmusStripMesh.rotation.set(0, 0, 0.18);
         litmusStripMesh.visible = true;
       }
@@ -18992,7 +19001,7 @@ function updatePointerInteractions(evt) {
       } else {
         const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55));
         if (hitPt) {
-          spatula3DGroup.position.set(Math.max(-45, Math.min(45, hitPt.x)), 0.55, Math.max(-45, Math.min(45, hitPt.z)));
+          spatula3DGroup.position.set(clampGroundX(hitPt.x), 0.55, clampGroundZ(hitPt.z));
         }
       }
       spatula3DGroup.rotation.z = 0.12;
@@ -19047,8 +19056,8 @@ function updatePointerInteractions(evt) {
         const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -hoverY);
         const hitPt = raycastPlaneIntersection(evt, plane);
         if (hitPt) {
-          const targetX = Math.max(-45, Math.min(45, hitPt.x));
-          const targetZ = Math.max(-45, Math.min(45, hitPt.z));
+          const targetX = clampGroundX(hitPt.x);
+          const targetZ = clampGroundZ(hitPt.z);
           pipette3DGroup.position.set(targetX, hoverY + tipLength, targetZ);
           pipette3DGroup.rotation.z = 0.05;
           pipette3DGroup.visible = true;
@@ -19103,8 +19112,8 @@ function updatePointerInteractions(evt) {
         const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -hoverY);
         const hitPt = raycastPlaneIntersection(evt, plane);
         if (hitPt) {
-          const targetX = Math.max(-45, Math.min(45, hitPt.x));
-          const targetZ = Math.max(-45, Math.min(45, hitPt.z));
+          const targetX = clampGroundX(hitPt.x);
+          const targetZ = clampGroundZ(hitPt.z);
           gasSyringe3DGroup.position.set(targetX, hoverY, targetZ);
           gasSyringe3DGroup.rotation.z = 0.05;
           gasSyringe3DGroup.visible = true;
@@ -19207,8 +19216,8 @@ function updatePointerInteractions(evt) {
         const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
         const hitPt = raycastPlaneIntersection(evt, plane);
         if (hitPt) {
-          const targetX = Math.max(-45, Math.min(45, hitPt.x));
-          const targetZ = Math.max(-45, Math.min(45, hitPt.z));
+          const targetX = clampGroundX(hitPt.x);
+          const targetZ = clampGroundZ(hitPt.z);
           thermometer3DGroup.position.set(targetX, 0.22, targetZ);
           thermometer3DGroup.rotation.z = 0.08;
           thermometer3DGroup.visible = true;
@@ -21760,10 +21769,10 @@ function initScene() {
   keyLight.position.set(-5, 11, 7);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.left = -20; // v2.11 — was ±14; shadows ended mid-bench
-  keyLight.shadow.camera.right = 20;
-  keyLight.shadow.camera.top = 20;
-  keyLight.shadow.camera.bottom = -20;
+  keyLight.shadow.camera.left = -28; // v2.11 — was ±14; shadows ended mid-bench
+  keyLight.shadow.camera.right = 28;
+  keyLight.shadow.camera.top = 28;
+  keyLight.shadow.camera.bottom = -28;
   keyLight.shadow.bias = -0.0001;
   keyLight.shadow.radius = 2.0;
   scene.add(keyLight);
@@ -21796,7 +21805,10 @@ float benchGridMask(vec2 coord, float scale, float widthPx) {
 }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
 float bDist = length(vBenchWorldPos.xz);
-float bFade = 1.0 - smoothstep(34.0, 78.0, bDist); // v2.27.0 grid stays crisp to bench edges, no milky fade
+// v2.28.0 — grid FULLY sharp across the whole marked ground
+// (+-22 x +-16), bright border at its edge, fade only outside it.
+float bBox = max(abs(vBenchWorldPos.x) - 16.0, abs(vBenchWorldPos.z) - 11.0);
+float bFade = 1.0 - smoothstep(0.0, 20.0, bBox);
 float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.25) * 0.24 * bFade;
 float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.55) * 0.46 * bFade;
 vec3 gCol = mix(vec3(0.26, 0.48, 0.57), vec3(0.38, 0.66, 0.73), step(gMinor, gMajor));
@@ -21810,8 +21822,10 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
 // vec3(0.002, 0.022, 0.036) to match the unlit dome; that is what made
 // the ground dissolve.) Tradeoff: the plane edge at ±120 may show at max
 // zoom-out — verify live.
-float bEdge = smoothstep(78.0, 118.0, bDist);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`);
+float bEdge = smoothstep(6.0, 70.0, bBox);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);
+float bBorder = (1.0 - smoothstep(0.0, 0.14, abs(bBox))) * 0.85;
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.62, 0.68), bBorder);`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
   benchMesh.rotation.x = -Math.PI / 2;
@@ -21852,7 +21866,7 @@ function initCameraAndControls(container) {
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.045; // v2.15.6 — longer silky glide, no jumpy stops
-  controls.zoomSpeed = 1.9;       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
+  controls.zoomSpeed = 2.2;       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
   controls.rotateSpeed = 0.75;    // buttery turntable orbit
   controls.panSpeed = 0.8;        // smooth panning
   controls.enablePan = true;
@@ -21861,7 +21875,7 @@ function initCameraAndControls(container) {
   controls.enableZoom = true;
   controls.zoomToCursor = true;   // Cursor-aimed zoom
   controls.minDistance = 0.8;     // v2.27.0 close readable, still outside glass
-  controls.maxDistance = 20;      // v2.27.0 zoom-out actually works: home 9.6 -> 20 in ~8 notches (14.5 = boot already clamped, wheel-out did nothing)
+  controls.maxDistance = 42;      // v2.28.0 FULL zoom out (Abuzer: little nahe): whole ground +-16x+-11 visible, home 9.6 -> 42 in ~13 notches, plateau exact
   controls.minPolarAngle = 0.06;
   controls.maxPolarAngle = Math.PI * 0.445;
   controls.target.set(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z); // v2.21.3
@@ -22144,8 +22158,8 @@ function renderLoop() {
   }
   if (controls) { // v2.26.0 pan/orbit target stays on bench, never lost in empty space
     // v2.26.2 tight clamp: zoom-out with pointer near horizon dragged target to z=8, lab shrank into a corner
-    controls.target.x = Math.max(-7, Math.min(7, controls.target.x)); // v2.27.0 corner work anywhere
-    controls.target.z = Math.max(-5, Math.min(5, controls.target.z));
+    controls.target.x = clampGroundX(controls.target.x); // v2.28.0 focus anywhere on the ground
+    controls.target.z = clampGroundZ(controls.target.z);
     controls.target.y = Math.max(0, Math.min(2.5, controls.target.y));
   }
   controls?.update();
