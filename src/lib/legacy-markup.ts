@@ -17,6 +17,13 @@ export const legacyMarkup = `<main class="app-shell">
       </button>
 
 
+      <!-- v2.27.1 — always-visible Reset view: the dock-header reset is
+           unreachable when the dock is collapsed (inside the hidden panel)
+           and its click can be stolen by the panel slide transition
+           (pointerdown on button, pointerup off it after the 24px shift).
+           This floating button never moves and never hides. -->
+      <button class="reset-view-float" id="reset-view-float" type="button" aria-label="Reset camera view" title="Reset camera view">⟲ Reset view</button>
+
       <!-- Mini Thermometer HUD (v2.12 — compact 232 px: hero + unit chip + gauge + Kelvin line; tiles/ticker/flange moved to the Studio dock page) -->
       <div class="thermometer-telemetry-chassis thermometer-floating-hud" id="thermometer-hud" hidden>
         <div class="telemetry-screen-bezel">
@@ -216,7 +223,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.27.0 · 2026-12-18</span>
+              <span class="version-text">v2.27.1 · 2026-12-18</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>

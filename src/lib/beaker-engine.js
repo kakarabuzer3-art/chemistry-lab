@@ -21559,11 +21559,26 @@ function bindEventListeners() {
     panel?.classList.add("is-hidden");
     document.body.classList.add("lab-panel-hidden"); // v2.27.0 scene reclaims dock width
     if (reopenBtn) reopenBtn.hidden = false;
+    handleResize(); // v2.27.1 scene width changed — renderer/aspect now
   });
 
-  // v2.21.3 — Reset view: one click restores the exact boot camera
-  // (was autoFrameScene, which never matched boot and fought damping).
-  on($("#reset-view-btn"), "click", () => resetCameraToBoot());
+  // v2.21.3 — Reset view: one click restores the exact home camera.
+  // v2.27.1 — live FAIL twice from zoomed-in: the only reset lived in the
+  // dock header. Dock collapsed = inside the hidden panel (pointer-events
+  // none, canvas ate the click); dock just reopened = panel slide
+  // transition moves the button 24px between pointerdown and pointerup,
+  // so the click fires on the header ancestor, never the button.
+  // Fix: always-visible floating reset (#reset-view-float, fixed beside
+  // Lab Guide) + act on pointerdown for both buttons (a moving target
+  // cannot steal pointerdown); keyboard Enter/Space still arrives as a
+  // detail=0 click and is honoured.
+  const bindResetView = (el) => {
+    if (!el) return;
+    on(el, "pointerdown", (evt) => { evt.preventDefault(); resetCameraToBoot(); });
+    on(el, "click", (evt) => { if (evt.detail === 0) resetCameraToBoot(); });
+  };
+  bindResetView($("#reset-view-btn"));
+  bindResetView($("#reset-view-float"));
 
   // v2.11 — Lab sound mute (mandatory with the louder shatter): persists in
   // localStorage "lab_sound_on" ("0" = muted). Gates both sound functions.
@@ -21578,6 +21593,7 @@ function bindEventListeners() {
     panel?.classList.remove("is-hidden");
     document.body.classList.remove("lab-panel-hidden");
     if (reopenBtn) reopenBtn.hidden = true;
+    handleResize(); // v2.27.1 scene width changed back
   });
 
   // In-Lab Floating Recycle Hub Trigger
