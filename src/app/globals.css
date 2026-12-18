@@ -75,7 +75,12 @@ button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .pane
   cursor: default;
   position: absolute;
   inset: 0;
+  /* v2.27.0 — canvas ends where the dock starts: full-width canvas under
+     the dock made zoom feel like it ran to the right / under the panel */
+  right: calc(var(--panel-width, 296px) + 24px);
 }
+body.lab-panel-hidden .scene { right: 0; }
+@media (width <= 760px) { .scene { right: 0; } }
 
 .scene canvas {
   touch-action: none;
