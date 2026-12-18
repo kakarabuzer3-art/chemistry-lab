@@ -21816,7 +21816,7 @@ function initCameraAndControls(container) {
   controls.enableZoom = true;
   controls.zoomToCursor = true;   // Cursor-aimed zoom
   controls.minDistance = 1.05;    // v2.26.0 no clipping inside glass
-  controls.maxDistance = 17;      // v2.26.0 lab always fills frame (was 120 = tiny island)
+  controls.maxDistance = 14.5;    // v2.26.2 lab always fills frame (was 120 = tiny island; 17 still read small live)
   controls.minPolarAngle = 0.06;
   controls.maxPolarAngle = Math.PI * 0.445;
   controls.target.set(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z); // v2.21.3
@@ -22086,8 +22086,9 @@ function renderLoop() {
   simTimeSec += simDt;
 
   if (controls) { // v2.26.0 pan/orbit target stays on bench, never lost in empty space
-    controls.target.x = Math.max(-8, Math.min(8, controls.target.x));
-    controls.target.z = Math.max(-8, Math.min(8, controls.target.z));
+    // v2.26.2 tight clamp: zoom-out with pointer near horizon dragged target to z=8, lab shrank into a corner
+    controls.target.x = Math.max(-5, Math.min(5, controls.target.x));
+    controls.target.z = Math.max(-3.5, Math.min(3.5, controls.target.z));
     controls.target.y = Math.max(0, Math.min(2.5, controls.target.y));
   }
   controls?.update();
