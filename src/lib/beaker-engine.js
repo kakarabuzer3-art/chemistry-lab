@@ -6219,15 +6219,28 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
     ctx.beginPath(); ctx.roundRect(8, 8, w - 16, h - 16, 36); ctx.stroke();
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = "#7dd3fc";
-    ctx.font = "900 46px Inter, -apple-system, sans-serif";
-    ctx.fillText(`${item.preset.capacityMl} mL DISH`, w / 2, 48);
+    ctx.font = "900 42px Inter, -apple-system, sans-serif";
+    ctx.fillText(`${item.preset.capacityMl} mL DISH`, w / 2, 44);
     const dishTemp = formatBurnerTemp(tempC, unit, Math.abs(tempC) >= 200 ? 0 : 1, false);
-    ctx.font = "900 92px ui-monospace, monospace";
+    ctx.font = "900 80px ui-monospace, monospace";
     ctx.lineWidth = 10; ctx.strokeStyle = "rgba(2, 6, 16, 0.96)";
-    ctx.strokeText(dishTemp, w / 2, 128);
-    ctx.fillStyle = "#ffffff"; ctx.fillText(dishTemp, w / 2, 128);
+    ctx.strokeText(dishTemp, w / 2, 122);
+    ctx.fillStyle = "#ffffff"; ctx.fillText(dishTemp, w / 2, 122);
     const dishPile = solidPileLabel(item);
-    const dishLine = dishPile ? `Solid: ${dishPile}` : zone.label;
+    // v2.27.0 — contents phase temperature on the display (Abuzer: boiling/
+    // melting temp likha ho). Honest values from COMPOUND_INFO/SOLID_STOCK.
+    const MELT_C = { nacl: 801, naoh: 318, sugar: 186, ice: 0 };
+    const domSolid = dominantSolidId(item);
+    let phaseLine;
+    if (domSolid === "cuso4") phaseLine = "CuSO₄·5H₂O decomposes ~650 °C";
+    else if (domSolid && MELT_C[domSolid] != null) phaseLine = `Melts ${formatBurnerTemp(MELT_C[domSolid], unit, 0, false)}`;
+    else if ((item.liquid?.frozenFraction ?? 0) > 0.5) phaseLine = `Ice melts ${formatBurnerTemp(0, unit, 0, false)}`;
+    else if (hasLiquid) {
+      const comp = item.liquid?.chemComposition || {};
+      const solute = Object.values(comp).some(v => (Number(v) || 0) > 1e-9);
+      phaseLine = solute ? `Boils ~${formatBurnerTemp(100, unit, 0, false)}` : `Boils ${formatBurnerTemp(100, unit, 0, false)}`;
+    } else phaseLine = `Max ${formatBurnerTemp(900, unit, 0, false)}`;
+    const dishLine = dishPile ? `${phaseLine} · ${dishPile}` : `${phaseLine} · ${zone.label}`;
     ctx.fillStyle = zone.bgTint; ctx.strokeStyle = zone.colorHex; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.roundRect(36, 172, w - 72, 52, 26); ctx.fill(); ctx.stroke();
     let dishFont = 40;
@@ -6394,12 +6407,11 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   const BADGE_SCALE = 0.72;
   badgeW *= BADGE_SCALE;
   badgeH *= BADGE_SCALE;
-  // v2.26.1 — shallow dish: the height-band clamp above shrank its badge
-  // to 0.11 x 0.05 (illegible live). The dish is wide, so its display is a
-  // proper front placard ~78% of the diameter, readable at normal zoom.
+  // v2.27.0 — medium dish display ~62% of diameter (v2.26.1 placard 78%
+  // was hadd se bada per Abuzer; generic clamp 0.11 was illegible).
   const isDish = preset?.type === "dish";
   if (isDish) {
-    badgeW = r * 1.55;
+    badgeW = r * 1.24; // ~62% diameter
     badgeH = badgeW * (236 / 512);
   }
 
@@ -6422,7 +6434,7 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   const mount = new THREE.Group();
   if (isDish) {
     // v2.26.1 placard sits on the sloped cobalt wall, tilted up to camera
-    mount.position.set(0, h * 0.46, r * 1.03); // v2.26.1 top line clear of rim (was occluded)
+    mount.position.set(0, h * 0.44, r * 0.99); // v2.27.0 medium display on cobalt wall
     mount.rotation.x = -0.12;
   } else {
     mount.position.set(0, yCollar, collarRadius + surfaceClearance);
@@ -6476,7 +6488,8 @@ function syncVesselThermalBadge(item, forceRedraw = false) {
     ? `${ensureGasComponents(item.gasState, item.preset.capacityMl).map((c) => `${c.specId}:${(Number(c.moles) || 0).toFixed(4)}`).join(";")}|${!!item.gasState?.hvIonizerOn}|${item.gasState?.coldTargetC ?? "off"}`
     : getThermalZoneInfo(tempC, hasLiquid).label;
   const solidSig = isGasChamber ? "" : solidPileLabel(item); // v2.17.0 badge solid line
-  const metaSig = `${unit}|${vol.toFixed(2)}|${zoneLabel}|${solidSig}`;
+  const compSig = isGasChamber ? "" : Object.entries(item.liquid?.chemComposition || {}).filter(([,v]) => (Number(v)||0) > 1e-9).map(([k]) => k).join(",");
+  const metaSig = `${unit}|${vol.toFixed(2)}|${zoneLabel}|${solidSig}|${compSig}|${(item.liquid?.frozenFraction ?? 0) > 0.5}`;
   const tempKey = Math.abs(tempC) >= 200 ? String(Math.round(tempC)) : (Math.round(tempC * 2) / 2).toFixed(1);
   const sig = `${metaSig}|${tempKey}`;
   if (!forceRedraw && sig === refs.lastSig) return;
@@ -11932,7 +11945,7 @@ function autoFrameScene({ animate = true, captureBoot = false } = {}) {
 
   const center = new THREE.Vector3((minX + maxX) / 2, Math.max(0.35, maxH * 0.28), (minZ + maxZ) / 2);
   const span = Math.max(maxX - minX, maxZ - minZ);
-  const distance = Math.max(6.5, span * 1.45 + maxH * 0.55 + 3.4);
+  const distance = Math.min(14, Math.max(6.5, span * 1.25 + maxH * 0.5 + 2.6)); // v2.27.0 boot leaves zoom-out headroom to maxDistance 20 (was ~18.7, clamped dead)
   const dir = new THREE.Vector3(0.82, 0.62, 1.05).normalize();
   const endPos = center.clone().addScaledVector(dir, distance);
   if (captureBoot) bootCameraState = { pos: endPos.clone(), target: center.clone() }; // v2.21.3
@@ -19759,7 +19772,7 @@ function initControlPanelResizer() {
     if (savedWidth) {
       const w = parseInt(savedWidth, 10);
       if (!isNaN(w) && w >= 264 && w <= 480) { // v2.15.11 one clamp, matches CSS
-        panel.style.setProperty("--panel-width", `${w}px`);
+        document.documentElement.style.setProperty("--panel-width", `${w}px`);
       }
     }
   } catch {}
@@ -19788,7 +19801,7 @@ function initControlPanelResizer() {
     const deltaX = startX - evt.clientX;
     const maxAllowedWidth = Math.min(window.innerWidth - 40, 480); // v2.15.11 matches CSS cap
     const newWidth = Math.max(260, Math.min(maxAllowedWidth, Math.round(startWidth + deltaX)));
-    panel.style.setProperty("--panel-width", `${newWidth}px`);
+    document.documentElement.style.setProperty("--panel-width", `${newWidth}px`);
     if (typeof handleResize === "function") {
       handleResize();
     }
@@ -19815,7 +19828,7 @@ function initControlPanelResizer() {
 
   const onDblClick = (evt) => {
     evt.preventDefault();
-    panel.style.setProperty("--panel-width", "296px");
+    document.documentElement.style.setProperty("--panel-width", "296px");
     try {
       localStorage.removeItem("lab_control_panel_width");
     } catch {}
@@ -19838,7 +19851,7 @@ function initControlPanelResizer() {
     const cur = Math.round(panel.getBoundingClientRect().width);
     const maxAllowedWidth = Math.min(window.innerWidth - 40, 480); // v2.15.11 matches CSS cap
     const next = Math.max(260, Math.min(maxAllowedWidth, cur + (evt.key === "ArrowLeft" ? 16 : -16)));
-    panel.style.setProperty("--panel-width", `${next}px`);
+    document.documentElement.style.setProperty("--panel-width", `${next}px`);
     try { localStorage.setItem("lab_control_panel_width", String(next)); } catch {}
     if (typeof handleResize === "function") handleResize();
   };
@@ -20727,6 +20740,7 @@ function bindEventListeners() {
     const reopenBtn = $("#panel-reopen");
     if (panel?.classList.contains("is-hidden")) {
       panel.classList.remove("is-hidden");
+      document.body.classList.remove("lab-panel-hidden");
       if (reopenBtn) reopenBtn.hidden = true;
     }
     navigateToDockPage("thermometer");
@@ -21543,6 +21557,7 @@ function bindEventListeners() {
 
   on($("#panel-collapse"), "click", () => {
     panel?.classList.add("is-hidden");
+    document.body.classList.add("lab-panel-hidden"); // v2.27.0 scene reclaims dock width
     if (reopenBtn) reopenBtn.hidden = false;
   });
 
@@ -21561,6 +21576,7 @@ function bindEventListeners() {
 
   on(reopenBtn, "click", () => {
     panel?.classList.remove("is-hidden");
+    document.body.classList.remove("lab-panel-hidden");
     if (reopenBtn) reopenBtn.hidden = true;
   });
 
@@ -21751,10 +21767,10 @@ float benchGridMask(vec2 coord, float scale, float widthPx) {
 }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
 float bDist = length(vBenchWorldPos.xz);
-float bFade = 1.0 - smoothstep(18.0, 46.0, bDist); // v2.26.0 sharp bench to edges
-float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.05) * 0.16 * bFade;
-float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.25) * 0.32 * bFade;
-vec3 gCol = mix(vec3(0.20, 0.38, 0.46), vec3(0.30, 0.55, 0.62), step(gMinor, gMajor));
+float bFade = 1.0 - smoothstep(34.0, 78.0, bDist); // v2.27.0 grid stays crisp to bench edges, no milky fade
+float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.25) * 0.24 * bFade;
+float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.55) * 0.46 * bFade;
+vec3 gCol = mix(vec3(0.26, 0.48, 0.57), vec3(0.38, 0.66, 0.73), step(gMinor, gMajor));
 diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
 // v2.11 — a distance fade from r=26 to r=115, so the 240×240 plane has no
 // hard straight edge at ±120 when zoomed out. The grid already faded by
@@ -21765,7 +21781,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
 // vec3(0.002, 0.022, 0.036) to match the unlit dome; that is what made
 // the ground dissolve.) Tradeoff: the plane edge at ±120 may show at max
 // zoom-out — verify live.
-float bEdge = smoothstep(46.0, 115.0, bDist);
+float bEdge = smoothstep(78.0, 118.0, bDist);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
@@ -21815,8 +21831,8 @@ function initCameraAndControls(container) {
   controls.enableRotate = true;
   controls.enableZoom = true;
   controls.zoomToCursor = true;   // Cursor-aimed zoom
-  controls.minDistance = 1.05;    // v2.26.0 no clipping inside glass
-  controls.maxDistance = 14.5;    // v2.26.2 lab always fills frame (was 120 = tiny island; 17 still read small live)
+  controls.minDistance = 0.8;     // v2.27.0 close readable, still outside glass
+  controls.maxDistance = 20;      // v2.27.0 zoom-out actually works: home 9.6 -> 20 in ~8 notches (14.5 = boot already clamped, wheel-out did nothing)
   controls.minPolarAngle = 0.06;
   controls.maxPolarAngle = Math.PI * 0.445;
   controls.target.set(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z); // v2.21.3
@@ -22087,8 +22103,8 @@ function renderLoop() {
 
   if (controls) { // v2.26.0 pan/orbit target stays on bench, never lost in empty space
     // v2.26.2 tight clamp: zoom-out with pointer near horizon dragged target to z=8, lab shrank into a corner
-    controls.target.x = Math.max(-5, Math.min(5, controls.target.x));
-    controls.target.z = Math.max(-3.5, Math.min(3.5, controls.target.z));
+    controls.target.x = Math.max(-7, Math.min(7, controls.target.x)); // v2.27.0 corner work anywhere
+    controls.target.z = Math.max(-5, Math.min(5, controls.target.z));
     controls.target.y = Math.max(0, Math.min(2.5, controls.target.y));
   }
   controls?.update();
