@@ -2922,6 +2922,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
   const isFlask = preset.type === "flask";
   const isRoundFlask = preset.type === "roundflask";
   const isTestTube = preset.type === "testtube";
+  const isDish = preset.type === "dish"; // v2.26.0
   const rBase = (preset.diameterMm / 2) * SCALE_FACTOR;
   const h = preset.heightMm * SCALE_FACTOR;
   const fillRatio = Math.max(0, Math.min(1.0, volumeMl / preset.capacityMl));
@@ -3032,6 +3033,26 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
       new THREE.Vector2(0, topY)
     );
     const geo = new THREE.LatheGeometry(liqPoints, 48);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, liquidMat);
+    mesh.renderOrder = 2.5;
+    liquidGroup.add(mesh);
+  } else if (isDish) {
+    // v2.26.0 dish liquid follows the shallow inner bowl profile, never a
+    // cylinder poking through the sloped porcelain wall.
+    const baseLiqY = h * 0.26;
+    const topY = baseLiqY + Math.max(0.002, (h * 0.66) * fillRatio);
+    const rTop = rBase * (0.55 + 0.38 * fillRatio);
+    layerBaseY = topY; layerBaseR = rTop; surfH = topY - baseLiqY;
+    const liqPoints = [
+      new THREE.Vector2(0, baseLiqY),
+      new THREE.Vector2(rBase * 0.50, baseLiqY + 0.004),
+      new THREE.Vector2(rTop * 0.92, topY - surfH * 0.35),
+      new THREE.Vector2(rTop, topY),
+      new THREE.Vector2(rTop * 0.7, topY),
+      new THREE.Vector2(0, topY)
+    ];
+    const geo = new THREE.LatheGeometry(liqPoints, 64);
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, liquidMat);
     mesh.renderOrder = 2.5;
@@ -9493,6 +9514,7 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
   const isFlask = preset.type === "flask";
   const isRoundFlask = preset.type === "roundflask";
   const isTestTube = preset.type === "testtube";
+  const isDish = preset.type === "dish"; // v2.26.0
   const assets = isFlask
     ? buildFlaskModelAssets(preset, camera, renderer)
     : (isRoundFlask
@@ -9784,8 +9806,9 @@ function syncFilterResidueVisual(item) {
   item.group.add(g);
 }
 
-// v2.21.0 — porcelain evaporating dish: shallow white bowl + pouring lip,
-// thermal badge like other vessels. Liquid uses the default cylinder mesh.
+// v2.26.0 — evaporating dish, real glazed porcelain: deep cobalt exterior,
+// light interior, rolled rim, pouring spout lip, flat base ring. (Was a
+// single white lathe = white bowl, Abuzer 2026-12-18.)
 function create3DDishGroup(preset, id) {
   const group = new THREE.Group();
   group.name = `Evaporating Dish ${id} · ${preset.label}`;
@@ -9794,16 +9817,29 @@ function create3DDishGroup(preset, id) {
   group.userData.capacityMl = preset.capacityMl;
   const r = (preset.diameterMm / 2) * SCALE_FACTOR;
   const h = preset.heightMm * SCALE_FACTOR;
-  const porcelain = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.32, metalness: 0.02, side: THREE.DoubleSide });
-  const pts = [
-    new THREE.Vector2(0, 0.012), new THREE.Vector2(r * 0.45, 0.012),
-    new THREE.Vector2(r * 0.72, h * 0.35), new THREE.Vector2(r * 0.94, h * 0.8),
-    new THREE.Vector2(r, h), new THREE.Vector2(r * 0.96, h),
-    new THREE.Vector2(r * 0.88, h * 0.72), new THREE.Vector2(r * 0.6, h * 0.3),
-    new THREE.Vector2(0, h * 0.22),
+  const cobalt = new THREE.MeshStandardMaterial({ color: 0x1d4e89, roughness: 0.24, metalness: 0.05, side: THREE.DoubleSide });
+  const inner = new THREE.MeshStandardMaterial({ color: 0xf3ead8, roughness: 0.30, metalness: 0.02, side: THREE.DoubleSide });
+  const outerPts = [
+    new THREE.Vector2(0, 0.010), new THREE.Vector2(r * 0.42, 0.010),
+    new THREE.Vector2(r * 0.46, 0.030), new THREE.Vector2(r * 0.72, h * 0.38),
+    new THREE.Vector2(r * 0.95, h * 0.82), new THREE.Vector2(r, h),
   ];
-  const bowl = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), porcelain);
-  bowl.castShadow = true; bowl.receiveShadow = true; bowl.renderOrder = 1.5; group.add(bowl);
+  const outer = new THREE.Mesh(new THREE.LatheGeometry(outerPts, 72), cobalt);
+  outer.castShadow = true; outer.receiveShadow = true; outer.renderOrder = 1.5; group.add(outer);
+  const innerPts = [
+    new THREE.Vector2(0, h * 0.24), new THREE.Vector2(r * 0.58, h * 0.32),
+    new THREE.Vector2(r * 0.86, h * 0.74), new THREE.Vector2(r * 0.965, h * 0.995),
+  ];
+  const innerMesh = new THREE.Mesh(new THREE.LatheGeometry(innerPts, 72), inner);
+  innerMesh.receiveShadow = true; innerMesh.renderOrder = 1.6; group.add(innerMesh);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.985, 0.016, 10, 72), cobalt);
+  rim.rotation.x = Math.PI / 2; rim.position.y = h; rim.castShadow = true; group.add(rim);
+  const foot = new THREE.Mesh(new THREE.TorusGeometry(r * 0.44, 0.014, 8, 56), cobalt);
+  foot.rotation.x = Math.PI / 2; foot.position.y = 0.016; group.add(foot);
+  // Pouring spout lip: small pinched wedge on rim (+X)
+  const spout = new THREE.Mesh(new THREE.ConeGeometry(r * 0.16, r * 0.30, 20), cobalt);
+  spout.rotation.z = -Math.PI / 2.25; spout.scale.set(1, 1, 0.45);
+  spout.position.set(r * 1.02, h + 0.008, 0); spout.castShadow = true; group.add(spout);
   const sel = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
     new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
   sel.rotation.x = -Math.PI / 2; sel.scale.set(r * 1.18, r * 1.18, 1); sel.position.y = 0.006;
@@ -16459,6 +16495,7 @@ function updateDetailsCard(preset, show = true) {
   const isFlask = preset.type === "flask";
   const isRoundFlask = preset.type === "roundflask";
   const isTestTube = preset.type === "testtube";
+  const isDish = preset.type === "dish"; // v2.26.0
   const isGasChamber = preset.type === "gaschamber";
   const titleKind = isFlask
     ? "Flask"
@@ -21516,8 +21553,14 @@ function bindEventListeners() {
   on(sceneElem, "wheel", cancelCameraAnimation, { passive: true });
   on(sceneElem, "dblclick", evt => {
     const hit = findApparatusUnderPointer(evt);
-    if (hit) {
-      selectApparatus(hit.record.id, { focus: true });
+    if (hit) { selectApparatus(hit.record.id, { focus: true }); return; }
+    // v2.26.0 double-click empty bench: orbit/zoom centre moves to that point
+    const pt = raycastPlaneIntersection(evt, _benchPlane);
+    if (pt && controls && camera) {
+      cancelCameraAnimation();
+      const delta = new THREE.Vector3(pt.x - controls.target.x, 0, pt.z - controls.target.z);
+      controls.target.add(delta); camera.position.add(delta); controls.update();
+      showToast("Camera focus yahan set hai — ab zoom/rotate isi jagah hoga", 2600);
     }
   });
   on(sceneElem, "pointerleave", () => {
@@ -21664,7 +21707,7 @@ float benchGridMask(vec2 coord, float scale, float widthPx) {
 }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
 float bDist = length(vBenchWorldPos.xz);
-float bFade = 1.0 - smoothstep(8.0, 26.0, bDist);
+float bFade = 1.0 - smoothstep(18.0, 46.0, bDist); // v2.26.0 sharp bench to edges
 float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.05) * 0.16 * bFade;
 float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.25) * 0.32 * bFade;
 vec3 gCol = mix(vec3(0.20, 0.38, 0.46), vec3(0.30, 0.55, 0.62), step(gMinor, gMajor));
@@ -21678,7 +21721,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
 // vec3(0.002, 0.022, 0.036) to match the unlit dome; that is what made
 // the ground dissolve.) Tradeoff: the plane edge at ±120 may show at max
 // zoom-out — verify live.
-float bEdge = smoothstep(26.0, 115.0, bDist);
+float bEdge = smoothstep(46.0, 115.0, bDist);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
@@ -21728,8 +21771,8 @@ function initCameraAndControls(container) {
   controls.enableRotate = true;
   controls.enableZoom = true;
   controls.zoomToCursor = true;   // Cursor-aimed zoom
-  controls.minDistance = 0.60;    // Prevent clipping inside glassware/burners where zoomToCursor stalls
-  controls.maxDistance = 120;
+  controls.minDistance = 1.05;    // v2.26.0 no clipping inside glass
+  controls.maxDistance = 17;      // v2.26.0 lab always fills frame (was 120 = tiny island)
   controls.minPolarAngle = 0.06;
   controls.maxPolarAngle = Math.PI * 0.445;
   controls.target.set(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z); // v2.21.3
@@ -21998,6 +22041,11 @@ function renderLoop() {
   const simDt = dt * timeScale;
   simTimeSec += simDt;
 
+  if (controls) { // v2.26.0 pan/orbit target stays on bench, never lost in empty space
+    controls.target.x = Math.max(-8, Math.min(8, controls.target.x));
+    controls.target.z = Math.max(-8, Math.min(8, controls.target.z));
+    controls.target.y = Math.max(0, Math.min(2.5, controls.target.y));
+  }
   controls?.update();
 
   // Smooth Ground Clearance Guard (never call lookAt here so OrbitControls zoom/orbit never jams!)
