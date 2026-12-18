@@ -11863,6 +11863,47 @@ function snapCameraHome() {
 // damping/zoom residuals each time. Deliberate orbit/pan
 // (controls "start") cancels the hold instantly and wins; wheel is
 // swallowed during the hold (queued/momentum residual, see below).
+// v2.28.1 — FULL zoom-out must show the WHOLE marked ground border
+// with margin at ANY viewport (live 1920x959 FAIL: bottom border
+// offscreen, sides beyond, far edge foggy; local 1280 barely fit).
+// At fixed maxDistance 42 the near border projected to NDC y=-0.94
+// even centred, so any target offset clipped it. Now maxDistance is
+// FIT-COMPUTED: smallest distance (current direction + target +
+// aspect) at which all 4 ground corners (+0.7 margin) project
+// inside NDC +-0.90. Landscape ~44-50, portrait ~96, offset target
+// farther — plateau always frames the complete border.
+function fitGroundMaxDistance() {
+  if (!camera || !controls) return 55;
+  const dir = camera.position.clone().sub(controls.target);
+  if (dir.lengthSq() < 0.01) dir.set(0.56, 0.42, 0.71);
+  dir.normalize();
+  const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const aspect = Math.max(0.3, camera.aspect || 1.6);
+  const corners = [];
+  for (const cx of [-GROUND_HALF_X - 0.7, GROUND_HALF_X + 0.7])
+    for (const cz of [-GROUND_HALF_Z - 0.7, GROUND_HALF_Z + 0.7])
+      corners.push(new THREE.Vector3(cx, 0, cz));
+  const fits = (dist) => {
+    const camPos = controls.target.clone().addScaledVector(dir, dist);
+    const fwd = dir.clone().negate();
+    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0));
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0); else right.normalize();
+    const up = new THREE.Vector3().crossVectors(right, fwd);
+    for (const c of corners) {
+      const v = c.clone().sub(camPos);
+      const z = v.dot(fwd);
+      if (z <= 0.1) return false;
+      if (Math.abs(v.dot(right)) > 0.90 * z * tanHalf * aspect) return false;
+      if (Math.abs(v.dot(up)) > 0.90 * z * tanHalf) return false;
+    }
+    return true;
+  };
+  let lo = 20, hi = 210;
+  if (fits(lo)) return Math.max(42, lo);
+  for (let i = 0; i < 26; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+  return Math.min(210, Math.max(42, hi));
+}
+
 function resetCameraToBoot() {
   if (!camera || !controls) return;
   cancelCameraAnimation();
@@ -21708,7 +21749,7 @@ function initRenderer(container) {
 }
 
 function createStudioSkyDome(horizonHex = "#124a66", midHex = "#0a1f30", zenithHex = "#04060c") {
-  const geo = new THREE.SphereGeometry(180, 48, 32);
+  const geo = new THREE.SphereGeometry(340, 48, 32); // v2.28.1 portrait full-out camera ~175 stays inside dome
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -21783,7 +21824,7 @@ function initScene() {
   scene.add(rimLight);
 
   // Pure opaque matte cast-iron bench with embedded shader anti-aliased grid (ZERO separate transparent plane sorting conflicts!)
-  const benchGeo = new THREE.PlaneGeometry(240, 240);
+  const benchGeo = new THREE.PlaneGeometry(720, 720); // v2.28.1 no plane edge at portrait full-out
   const benchMat = new THREE.MeshStandardMaterial({
     color: 0x1c2330,
     roughness: 0.88,
@@ -21806,9 +21847,9 @@ float benchGridMask(vec2 coord, float scale, float widthPx) {
       .replace("#include <color_fragment>", `#include <color_fragment>
 float bDist = length(vBenchWorldPos.xz);
 // v2.28.0 — grid FULLY sharp across the whole marked ground
-// (+-22 x +-16), bright border at its edge, fade only outside it.
+// (+-16 x +-11), bright border at its edge, fade only outside it.
 float bBox = max(abs(vBenchWorldPos.x) - 16.0, abs(vBenchWorldPos.z) - 11.0);
-float bFade = 1.0 - smoothstep(0.0, 20.0, bBox);
+float bFade = 1.0 - smoothstep(0.0, 38.0, bBox); // v2.28.1 far edge not foggy at full out
 float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.25) * 0.24 * bFade;
 float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.55) * 0.46 * bFade;
 vec3 gCol = mix(vec3(0.26, 0.48, 0.57), vec3(0.38, 0.66, 0.73), step(gMinor, gMajor));
@@ -21822,9 +21863,9 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
 // vec3(0.002, 0.022, 0.036) to match the unlit dome; that is what made
 // the ground dissolve.) Tradeoff: the plane edge at ±120 may show at max
 // zoom-out — verify live.
-float bEdge = smoothstep(6.0, 70.0, bBox);
+float bEdge = smoothstep(18.0, 120.0, bBox); // v2.28.1 pushed out
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);
-float bBorder = (1.0 - smoothstep(0.0, 0.14, abs(bBox))) * 0.85;
+float bBorder = (1.0 - smoothstep(0.0, 0.18, abs(bBox))) * 0.72;
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.62, 0.68), bBorder);`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
@@ -21859,14 +21900,14 @@ function initCameraAndControls(container) {
     38,
     container.clientWidth / Math.max(1, container.clientHeight),
     0.025, // High depth-buffer precision across foreground and horizon
-    400 // v2.11 — was 260; the sky dome (r=180) clipped at max zoom-out (120)
+    900 // v2.28.1 dome r=340 + portrait fit ~175
   );
   camera.position.set(BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z); // v2.21.3
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.045; // v2.15.6 — longer silky glide, no jumpy stops
-  controls.zoomSpeed = 2.2;       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
+  controls.zoomSpeed = 2.9; // v2.28.1 fit distance farther on portrait/offset, keep full-out ~13-17 notches       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
   controls.rotateSpeed = 0.75;    // buttery turntable orbit
   controls.panSpeed = 0.8;        // smooth panning
   controls.enablePan = true;
@@ -21875,7 +21916,7 @@ function initCameraAndControls(container) {
   controls.enableZoom = true;
   controls.zoomToCursor = true;   // Cursor-aimed zoom
   controls.minDistance = 0.8;     // v2.27.0 close readable, still outside glass
-  controls.maxDistance = 42;      // v2.28.0 FULL zoom out (Abuzer: little nahe): whole ground +-16x+-11 visible, home 9.6 -> 42 in ~13 notches, plateau exact
+  controls.maxDistance = 55;      // v2.28.1 initial; render loop fit-computes exact whole-border distance per viewport/direction/target
   controls.minPolarAngle = 0.06;
   controls.maxPolarAngle = Math.PI * 0.445;
   controls.target.set(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z); // v2.21.3
@@ -22161,6 +22202,7 @@ function renderLoop() {
     controls.target.x = clampGroundX(controls.target.x); // v2.28.0 focus anywhere on the ground
     controls.target.z = clampGroundZ(controls.target.z);
     controls.target.y = Math.max(0, Math.min(2.5, controls.target.y));
+    controls.maxDistance = fitGroundMaxDistance(); // v2.28.1 whole border at full out, any viewport
   }
   controls?.update();
 
