@@ -1291,7 +1291,7 @@ body.lab-panel-hidden .scene { right: 0; }
   border: 1px solid rgba(245, 158, 11, 0.24);
   border-radius: 16px;
   flex-direction: column;
-  transition: transform .25s ease, opacity .22s ease;
+  transition: opacity .22s ease; /* v2.27.1 no slide: moving header buttons stole reset clicks */
   display: flex;
   position: absolute;
   overflow: visible;
@@ -2840,11 +2840,12 @@ body.is-resizing-panel * {
   height: 15px;
 }
 
-/* Hidden state: slide right */
+/* Hidden state: fade only (v2.27.1 — the 24px slide moved the header
+   reset button between pointerdown/up and ate the click) */
 .control-panel.is-hidden {
   opacity: 0;
   pointer-events: none;
-  transform: translate(24px);
+  visibility: hidden;
 }
 
 /* Mobile Responsive */
@@ -2877,7 +2878,7 @@ body.is-resizing-panel * {
     max-width: calc(100vw - 24px);
   }
   .control-panel.is-hidden {
-    transform: translateY(20px);
+    visibility: hidden;
   }
   .panel-reopen {
     top: auto;
@@ -3602,6 +3603,34 @@ body.is-resizing-panel * {
 
 .lab-guide-trigger:hover {
   transform: translateY(-1px);
+  border-color: #fbbf24;
+  background: rgba(20, 22, 30, 0.96);
+}
+
+/* v2.27.1 — always-visible Reset view, beside the Lab Guide pill
+   (meter HUDs live below at top:56, never covered). Fixed position:
+   dock open/closed and panel slide never move it. */
+.reset-view-float {
+  position: fixed;
+  top: 12px;
+  left: 132px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  background: rgba(13, 14, 19, 0.88);
+  backdrop-filter: blur(12px);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+.reset-view-float:hover {
   border-color: #fbbf24;
   background: rgba(20, 22, 30, 0.96);
 }
