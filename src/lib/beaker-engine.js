@@ -21865,8 +21865,13 @@ diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
 // zoom-out — verify live.
 float bEdge = smoothstep(18.0, 120.0, bBox); // v2.28.1 pushed out
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);
-float bBorder = (1.0 - smoothstep(0.0, 0.18, abs(bBox))) * 0.72;
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.62, 0.68), bBorder);`);
+// v2.28.2 — screen-space border width: the old fixed 0.18 world-unit
+// gradient rendered thick on the 2 near sides but sub-pixel on the
+// far/north sides at full zoom-out, so they vanished into the grid
+// and appeared to terminate mid-grid. fwidth keeps ~3px everywhere.
+float bBorderPx = abs(bBox) / max(fwidth(bBox), 0.0001);
+float bBorder = (1.0 - smoothstep(1.4, 2.6, bBorderPx)) * 0.9;
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.85, 0.90), bBorder);`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
   benchMesh.rotation.x = -Math.PI / 2;
@@ -21874,6 +21879,29 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.62, 0.68), bBorder);`);
   benchMesh.renderOrder = -2;
   benchMesh.receiveShadow = true;
   scene.add(benchMesh);
+
+  // v2.28.2 — REAL geometry border: 4 bright strips exactly on the
+  // marked ground (+-16 x +-11), corners overlapped/joined. Unlit
+  // (MeshBasicMaterial, toneMapped off, fog off) so no lighting/fog
+  // can eat the far/north sides; 0.3 wide stays several px at the
+  // full-out plateau on every viewport, incl. portrait fit ~150.
+  const borderMat = new THREE.MeshBasicMaterial({ color: 0xa5ecf5, toneMapped: false, fog: false, depthWrite: false });
+  const borderW = 0.3;
+  const borderGroup = new THREE.Group();
+  borderGroup.name = "GroundBorder";
+  const mkStrip = (len, x, z, rotY) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(len, borderW), borderMat);
+    m.rotation.x = -Math.PI / 2;
+    m.rotation.z = rotY;
+    m.position.set(x, 0.015, z);
+    m.renderOrder = 1;
+    borderGroup.add(m);
+  };
+  mkStrip(GROUND_HALF_X * 2 + borderW, 0, -GROUND_HALF_Z, 0);            // north (far)
+  mkStrip(GROUND_HALF_X * 2 + borderW, 0, GROUND_HALF_Z, 0);             // south (near)
+  mkStrip(GROUND_HALF_Z * 2 + borderW, -GROUND_HALF_X, 0, Math.PI / 2);  // west (far)
+  mkStrip(GROUND_HALF_Z * 2 + borderW, GROUND_HALF_X, 0, Math.PI / 2);   // east (near)
+  scene.add(borderGroup);
 
   try {
     const pmremGen = new THREE.PMREMGenerator(renderer);
