@@ -92,7 +92,7 @@ export default function LabGuideModal() {
                 <h3>1. Interactive Bench Controls</h3>
                 <ul>
                   <li>
-                    <strong>Orbit &amp; Zoom:</strong> Drag the dark bench background to orbit around the pointed area; scroll zooms to your cursor anywhere on the bench (a few wheel notches go from home view to close-up or full bench), right-drag pans, double-click equipment or empty bench to set the focus point there. Zoom stops before the lab becomes tiny or the camera clips inside glass.
+                    <strong>Orbit &amp; Zoom:</strong> Drag the dark bench background to orbit around the pointed area; scroll zooms to your cursor anywhere on the bench — the 3D view ends where the dock starts, so nothing hides under the panel; about 8 wheel notches go from home view to the full bench, and zooming in keeps the pointed equipment under your cursor, right-drag pans, double-click equipment or empty bench to set the focus point there. Zoom stops before the lab becomes tiny or the camera clips inside glass.
                   </li>
                   <li>
                     <strong>Move Apparatus:</strong> Drag any beaker, flask, test tube, or burner across the bench (with live collision avoidance).
