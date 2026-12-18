@@ -6172,7 +6172,7 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
   if (!canvas || !ctx || !item) return;
   const w = 512;
   const h = 236; // v2.16.2 — was 212: limits line at y196/28px crossed the capsule edge (bottom 202) and read vertically clipped when zoomed
-  ctx.setTransform(2, 0, 0, 2, 0, 0); // v2.15.6 HD badge (design 512x236)
+  ctx.setTransform(canvas.width / 512, 0, 0, canvas.width / 512, 0, 0); // v2.15.6 HD badge (design 512x236); v2.26.1 dish canvas is 3x
   ctx.clearRect(0, 0, w, h);
 
   const unit = getActiveLabTempUnit();
@@ -6208,6 +6208,36 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
           bgTint: gasMix?.anyPlasma ? "rgba(147, 51, 234, 0.36)" : "rgba(14, 116, 144, 0.34)"
         })
     : getThermalZoneInfo(tempC, hasLiquid);
+
+  // v2.26.1 — dish badge: TWO big lines only (capacity + temperature +
+  // zone). The generic 3-line badge was clamped by the shallow dish height
+  // to 0.11 x 0.05 world units — illegible even zoomed (live FAIL).
+  if (item.type === "dish") {
+    ctx.fillStyle = "rgba(6, 14, 30, 0.94)";
+    ctx.beginPath(); ctx.roundRect(8, 8, w - 16, h - 16, 36); ctx.fill();
+    ctx.strokeStyle = zone.colorHex; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.roundRect(8, 8, w - 16, h - 16, 36); ctx.stroke();
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "#7dd3fc";
+    ctx.font = "900 46px Inter, -apple-system, sans-serif";
+    ctx.fillText(`${item.preset.capacityMl} mL DISH`, w / 2, 48);
+    const dishTemp = formatBurnerTemp(tempC, unit, Math.abs(tempC) >= 200 ? 0 : 1, false);
+    ctx.font = "900 92px ui-monospace, monospace";
+    ctx.lineWidth = 10; ctx.strokeStyle = "rgba(2, 6, 16, 0.96)";
+    ctx.strokeText(dishTemp, w / 2, 128);
+    ctx.fillStyle = "#ffffff"; ctx.fillText(dishTemp, w / 2, 128);
+    const dishPile = solidPileLabel(item);
+    const dishLine = dishPile ? `Solid: ${dishPile}` : zone.label;
+    ctx.fillStyle = zone.bgTint; ctx.strokeStyle = zone.colorHex; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(36, 172, w - 72, 52, 26); ctx.fill(); ctx.stroke();
+    let dishFont = 40;
+    ctx.font = `900 ${dishFont}px Inter, -apple-system, sans-serif`;
+    while (ctx.measureText(dishLine).width > w - 110 && dishFont > 22) {
+      dishFont -= 2; ctx.font = `900 ${dishFont}px Inter, -apple-system, sans-serif`;
+    }
+    ctx.fillStyle = "#f8fafc"; ctx.fillText(dishLine, w / 2, 199);
+    return;
+  }
 
   // Subtle frosted sapphire-obsidian glass capsule blended smoothly over glassware
   const bgGrad = ctx.createLinearGradient(0, 8, w, h - 8);
@@ -6364,6 +6394,14 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   const BADGE_SCALE = 0.72;
   badgeW *= BADGE_SCALE;
   badgeH *= BADGE_SCALE;
+  // v2.26.1 — shallow dish: the height-band clamp above shrank its badge
+  // to 0.11 x 0.05 (illegible live). The dish is wide, so its display is a
+  // proper front placard ~78% of the diameter, readable at normal zoom.
+  const isDish = preset?.type === "dish";
+  if (isDish) {
+    badgeW = r * 1.55;
+    badgeH = badgeW * (236 / 512);
+  }
 
   const pivot = new THREE.Group();
   pivot.name = "VesselThermalBadgePivot";
@@ -6382,12 +6420,18 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   geo.computeVertexNormals();
 
   const mount = new THREE.Group();
-  mount.position.set(0, yCollar, collarRadius + surfaceClearance);
-  mount.rotation.x = -0.04;
+  if (isDish) {
+    // v2.26.1 placard sits on the sloped cobalt wall, tilted up to camera
+    mount.position.set(0, h * 0.46, r * 1.03); // v2.26.1 top line clear of rim (was occluded)
+    mount.rotation.x = -0.12;
+  } else {
+    mount.position.set(0, yCollar, collarRadius + surfaceClearance);
+    mount.rotation.x = -0.04;
+  }
 
   const canvas = document.createElement("canvas");
-  canvas.width = 1024; // v2.15.6 HD — 512x236 design at 2x (was 384x159 at 0.75x)
-  canvas.height = 472;
+  canvas.width = isDish ? 1536 : 1024; // v2.15.6 HD 2x; v2.26.1 dish 3x
+  canvas.height = isDish ? 708 : 472;
   const ctx = canvas.getContext("2d");
   const tex = hdDisplayTexture(new THREE.CanvasTexture(canvas));
 
@@ -21763,7 +21807,7 @@ function initCameraAndControls(container) {
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.045; // v2.15.6 — longer silky glide, no jumpy stops
-  controls.zoomSpeed = 0.9;       // smooth controlled zoom
+  controls.zoomSpeed = 1.9;       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
   controls.rotateSpeed = 0.75;    // buttery turntable orbit
   controls.panSpeed = 0.8;        // smooth panning
   controls.enablePan = true;
