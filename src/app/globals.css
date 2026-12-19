@@ -187,19 +187,6 @@ body.lab-panel-hidden .scene { right: 0; }
   white-space: nowrap;
 }
 
-.pipette-activate-button {
-  background: linear-gradient(135deg, #38bdf8, #0284c7);
-  border-color: #7dd3fc77;
-  color: #ffffff;
-  box-shadow: 0 3px 12px #0284c733;
-  margin-top: 4px;
-}
-
-.pipette-activate-button:hover {
-  filter: brightness(1.08);
-  box-shadow: 0 5px 16px #0284c755;
-}
-
 
 /* ========================================================================= */
 /* CYBER-LAB TELEMETRY INSTRUMENT CHASSIS (HULKTECH INDUSTRIAL ARCHITECTURE)  */
@@ -316,22 +303,6 @@ body.lab-panel-hidden .scene { right: 0; }
   font-family: ui-monospace, monospace;
 }
 
-/* Main Matrix: Side Softkeys + 4 Telemetry Tiles + Center Hero Value */
-.telemetry-core-grid {
-  display: grid;
-  grid-template-columns: 46px 1fr 48px;
-  gap: 8px;
-  align-items: center;
-}
-
-.telemetry-side-column {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 5px;
-  height: 100%;
-}
-
 .telemetry-soft-btn {
   border-radius: 5px;
   font-size: 9.5px;
@@ -392,69 +363,6 @@ body.lab-panel-hidden .scene { right: 0; }
   box-shadow: 0 0 14px rgba(234, 179, 8, 0.9);
 }
 
-/* Center Display Zone */
-.telemetry-center-display {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.telemetry-metrics-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 4px;
-}
-
-.telemetry-mini-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2.5px;
-  width: 76px;
-}
-
-.tile-val-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  line-height: 1;
-}
-
-.tile-num {
-  font-size: 13.5px;
-  font-weight: 850;
-  color: #ffffff;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  text-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
-}
-
-.tile-mini-bar-track {
-  height: 6px;
-  width: 68px;
-  background: #334155;
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.tile-mini-bar-fill {
-  height: 100%;
-  background: #facc15;
-  box-shadow: 0 0 6px rgba(250, 204, 21, 0.6);
-  transition: width 0.25s ease;
-}
-
-.tile-label {
-  font-size: 8.5px;
-  font-weight: 850;
-  letter-spacing: 0.05em;
-  color: #cbd5e1;
-  text-transform: uppercase;
-  text-align: center;
-  white-space: nowrap;
-  font-family: ui-monospace, monospace;
-}
-
 .telemetry-sub-hero-num {
   font-size: 10px;
   font-weight: 850;
@@ -493,83 +401,9 @@ body.lab-panel-hidden .scene { right: 0; }
   margin-top: 2px;
 }
 
-/* Warning & Battery Icons */
-.telemetry-center-icons {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-
-.telemetry-warning-icon {
-  color: #eab308;
-  display: flex;
-  align-items: center;
-}
-
-.telemetry-battery-icon {
-  color: #ef4444;
-  display: flex;
-  align-items: center;
-}
-
 .telemetry-center-icons .t-svg {
   width: 16px;
   height: 16px;
-}
-
-/* Bottom Ticker — v2.9: the three spans needed ~475 px in a ~330 px bezel
-   and clipped mid-word. All three now ellipsis, with a gap, so each value
-   shortens cleanly instead of overflowing. */
-.telemetry-bottom-ticker {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding-top: 5px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 9.5px;
-  font-family: ui-monospace, monospace;
-  font-weight: 800;
-  line-height: 1.1;
-}
-
-.telemetry-ticker-blend {
-  color: #fde047;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.telemetry-ticker-target {
-  color: #38bdf8;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 140px;
-  flex: none;
-}
-
-.telemetry-ticker-acc {
-  color: #4ade80;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: none;
-}
-
-/* Right Flange with Vertical Laser-Etched Branding */
-.telemetry-hardware-flange {
-  width: 52px;
-  background: linear-gradient(180deg, #181d26 0%, #0d1016 100%);
-  border-left: 2px solid #232a38;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 4px;
 }
 
 .telemetry-chassis-exit {
@@ -593,55 +427,6 @@ body.lab-panel-hidden .scene { right: 0; }
   color: #ffffff;
   border-color: #f43f5e;
   box-shadow: 0 0 10px rgba(244, 63, 94, 0.7);
-}
-
-.telemetry-chassis-branding {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.telemetry-chip-icon {
-  color: #e2e8f0;
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.chip-svg {
-  width: 20px;
-  height: 20px;
-}
-
-.telemetry-brand-vertical-text {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  align-items: center;
-}
-
-.brand-hero {
-  font-size: 8.5px;
-  font-weight: 900;
-  letter-spacing: 0.16em;
-  color: #ffffff;
-  text-transform: uppercase;
-  font-family: ui-monospace, -apple-system, sans-serif;
-  text-shadow: 0 0 6px rgba(255, 255, 255, 0.2);
-}
-
-.brand-sub {
-  font-size: 9px; /* v2.11 — was 5px, unreadable on a projector */
-  font-weight: 750;
-  letter-spacing: 0.1em;
-  color: #cbd5e1;
-  text-transform: uppercase;
 }
 
 /* Dynamic State Psychological Glows for Telemetry Chassis */
@@ -730,13 +515,6 @@ body.lab-panel-hidden .scene { right: 0; }
   letter-spacing: 0.1em;
   color: #fbbf24;
   text-transform: uppercase;
-}
-
-.studio-section-sub {
-  font-size: 10px;
-  color: #f59e0b;
-  font-weight: 750;
-  letter-spacing: 0.04em;
 }
 
 /* v2.13.1 — small note under a studio field (phase-select target label). */
@@ -860,13 +638,6 @@ body.lab-panel-hidden .scene { right: 0; }
   box-shadow: 0 5px 18px rgba(245, 158, 11, 0.65);
 }
 
-.element-bar-label {
-  font-size: 10px;
-  color: #fda4af;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
 .element-phase-select {
   background: #0d0608;
   border: 1px solid rgba(244, 63, 94, 0.35);
@@ -882,12 +653,6 @@ body.lab-panel-hidden .scene { right: 0; }
 .element-phase-select:focus {
   border-color: #fb7185;
   box-shadow: 0 0 8px rgba(244, 63, 94, 0.3);
-}
-
-.module-toggle-group {
-  display: flex;
-  gap: 3px;
-  margin-top: 3px;
 }
 
 .module-tab-btn {
@@ -950,12 +715,6 @@ body.lab-panel-hidden .scene { right: 0; }
   background: #e11d4833;
   color: #f43f5e;
   border-color: #f43f5e66;
-}
-
-.thermometer-hud-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .thermal-action-btn {
@@ -1035,23 +794,6 @@ body.lab-panel-hidden .scene { right: 0; }
   background: #10b981;
   color: #fff;
   box-shadow: 0 0 10px #10b98166;
-}
-
-.thermometer-hud-exit {
-  background: #ffffff10;
-  border: 1px solid #ffffff1a;
-  border-radius: 6px;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 3px 6px;
-  font-size: 10px;
-  line-height: 1;
-  transition: all .12s ease;
-}
-
-.thermometer-hud-exit:hover {
-  background: #ffffff22;
-  color: #fff;
 }
 
 /* Toast */
@@ -1528,31 +1270,12 @@ body.is-resizing-panel * {
   line-height: 1.25;
 }
 
-.cat-card-subtitle {
-  font-size: 9px;
-  color: #d4d4d8;
-  font-weight: 500;
-  line-height: 1.3;
-  margin-top: 2px;
-}
-
 .cat-card-right {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
   margin-left: 6px;
-}
-
-.cat-card-badge {
-  font-size: 8.5px;
-  font-weight: 800;
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  border-radius: 6px;
-  padding: 2.5px 7px;
-  white-space: nowrap;
 }
 
 .cat-card-arrow {
@@ -1647,35 +1370,6 @@ body.is-resizing-panel * {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-}
-
-.category-count-pill {
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  border-radius: 9999px;
-  padding: 2.5px 8px;
-  font-size: 9px;
-  font-weight: 750;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  font-family: ui-monospace, monospace;
-  white-space: nowrap;
-}
-
-/* v2.12.2 — version chip next to the tools pill (bump the one line per release). */
-.version-pill {
-  color: #a9b8b1;
-  background: rgba(169, 184, 177, 0.10);
-  border: 1px solid rgba(169, 184, 177, 0.30);
-  border-radius: 9999px;
-  padding: 2.5px 8px;
-  font-size: 9px;
-  font-weight: 750;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  font-family: ui-monospace, monospace;
-  white-space: nowrap;
 }
 
 /* v2.14 — plain tiny version text (replaces the highlighted v2.12.2 pill). */
@@ -1959,18 +1653,6 @@ body.is-resizing-panel * {
   letter-spacing: -0.01em;
 }
 
-.card-subtitle {
-  display: block;
-  font-size: 10px;
-  color: #d4d4d8;
-  line-height: 1.2;
-  margin-top: 2.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* Selected Apparatus Action Dock (Appears below the 2x2 grid) */
 .apparatus-action-dock {
   background: #111217;
@@ -2126,87 +1808,10 @@ body.is-resizing-panel * {
   border-color: #f59e0b;
 }
 
-.card-ml-select:hover, .card-ml-select:focus {
-  border-color: #f59e0b;
-}
-
-.card-info-btn {
-  width: 22px;
-  height: 24px;
-  background: #ffffff0a;
-  border: 1px solid #ffffff1f;
-  border-radius: 6px;
-  color: #8da399;
-  font-size: 9px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all .12s;
-  padding: 0;
-  flex: none;
-}
-
-.card-info-btn:hover {
-  color: #ffffff;
-  background: #ffffff18;
-  border-color: #ffffff44;
-}
-
 .card-info-btn.flush-btn:hover {
   background: #ef444426;
   border-color: #ef444466;
   color: #fca5a5;
-}
-
-.card-hub-action {
-  width: 100%;
-  height: 24px;
-  background: #ffffff0a;
-  border: 1px solid #ffffff1f;
-  border-radius: 6px;
-  color: #cbd5e1;
-  font-size: 9px;
-  font-weight: 650;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all .12s;
-}
-
-.card-hub-action:hover {
-  background: #80cfac16;
-  border-color: #80cfac44;
-  color: #a7e7d0;
-}
-
-/* Apparatus Selector Tabs (Legacy Compatibility) */
-.apparatus-switch {
-  display: none;
-}
-
-.apparatus-tab {
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  padding: 5px 3px;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  transition: all .14s ease;
-  font-size: 9.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.apparatus-tab:hover {
-  color: var(--text);
-  background: #ffffff08;
 }
 
 .apparatus-tab.is-active {
@@ -2221,24 +1826,6 @@ body.is-resizing-panel * {
   background: linear-gradient(135deg, #0284c7, #0369a1);
   border-color: #7dd3fc;
   box-shadow: 0 2px 8px #38bdf844;
-}
-
-.tab-svg {
-  width: 14px;
-  height: 14px;
-}
-
-/* Capacity Row */
-.capacity-row {
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 9px;
-  display: flex;
-}
-
-.select-wrap {
-  flex: 1;
-  position: relative;
 }
 
 .capacity-select {
@@ -2262,41 +1849,6 @@ body.is-resizing-panel * {
 .capacity-select option {
   color: var(--text);
   background: #111716;
-}
-
-.select-chevron {
-  fill: none;
-  stroke: #8da399;
-  stroke-width: 1.7px;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  pointer-events: none;
-  width: 13px;
-  height: 13px;
-  position: absolute;
-  top: 11px;
-  right: 10px;
-}
-
-.info-button {
-  color: #fbbf24;
-  cursor: pointer;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  border-radius: 7px;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 34px;
-  font: 700 11px/1 Georgia, serif;
-  transition: background .12s, border-color .12s;
-  display: grid;
-}
-
-.info-button:hover, .info-button[aria-expanded=true] {
-  background: rgba(245, 158, 11, 0.25);
-  border-color: #fbbf24;
-  color: #ffffff;
 }
 
 /* Details Card */
@@ -2359,63 +1911,9 @@ body.is-resizing-panel * {
   grid-column: 1 / -1;
 }
 
-/* Primary Action Button */
-.add-button {
-  color: #0b1c15;
-  cursor: pointer;
-  background: linear-gradient(135deg, #aee5d0, #80cfae);
-  border: 1px solid #9de1c977;
-  border-radius: 9px;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 38px;
-  padding: 0 10px;
-  font-size: 11px;
-  font-weight: 750;
-  transition: all .15s ease;
-  display: flex;
-  box-shadow: 0 3px 12px #62b89622;
-}
-
-.add-button:hover {
-  filter: brightness(1.06);
-  transform: translateY(-1px);
-  box-shadow: 0 5px 16px #62b89638;
-}
-
-.add-button:active {
-  transform: translateY(0);
-}
-
-.btn-icon-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .btn-svg {
   width: 15px;
   height: 15px;
-}
-
-.btn-title {
-  flex: 1;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.btn-state-pill {
-  color: #0c2b20;
-  letter-spacing: .08em;
-  background: #ffffff55;
-  border-radius: 5px;
-  padding: 3px 6px;
-  font-size: 10px;
-  font-weight: 850;
 }
 
 .add-button.is-placing {
@@ -2428,52 +1926,6 @@ body.is-resizing-panel * {
 .add-button.is-placing .btn-state-pill {
   color: #e1f7ee;
   background: #ffffff18;
-}
-
-/* Pipette Launcher Card */
-.pipette-launcher-card {
-  background: #14151b;
-  border: 1px solid rgba(2, 132, 199, 0.35);
-  border-radius: 11px;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.tool-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.pipette-badge {
-  font: 7.5px/1 ui-monospace, monospace;
-  color: #38bdf8;
-  background: rgba(2, 132, 199, 0.16);
-  border: 1px solid rgba(2, 132, 199, 0.4);
-  border-radius: 5px;
-  padding: 2px 5px;
-  font-weight: 750;
-}
-
-.pipette-tool-btn {
-  cursor: pointer;
-  background: #181920;
-  border: 1px solid rgba(2, 132, 199, 0.4);
-  border-radius: 8px;
-  padding: 6px 9px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transition: all .14s ease;
-  width: 100%;
-}
-
-.pipette-tool-btn:hover {
-  background: #1f2330;
-  border-color: #38bdf8;
-  transform: translateY(-1px);
 }
 
 .pipette-tool-btn.is-active {
@@ -2493,39 +1945,6 @@ body.is-resizing-panel * {
 .pipette-tool-btn.is-active .pipette-btn-pill {
   background: #ffffff2d;
   color: #fff;
-}
-
-.pipette-btn-icon {
-  font-size: 15px;
-}
-
-.pipette-btn-text {
-  flex: 1;
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.pipette-btn-text strong {
-  font-size: 10.5px;
-  color: #ffffff;
-  font-weight: 700;
-}
-
-.pipette-btn-text small {
-  font-size: 10px;
-  color: #d4d4d8;
-}
-
-.pipette-btn-pill {
-  font-size: 10px;
-  font-weight: 800;
-  padding: 3px 6px;
-  border-radius: 5px;
-  background: rgba(2, 132, 199, 0.18);
-  color: #38bdf8;
-  letter-spacing: .08em;
 }
 
 /* Transfer Dose & Volume Step Selector */
@@ -2908,27 +2327,6 @@ body.is-resizing-panel * {
     bottom: 60px;
     width: calc(100vw - 16px);
   }
-}
-
-/* Lab Burner Controls Studio (Anodized Carbon + Solar Gold Theme) */
-.burner-bench-pill-btn {
-  padding: 3px 9px;
-  border-radius: 9999px;
-  border: 1px solid rgba(245, 158, 11, 0.40);
-  background: rgba(245, 158, 11, 0.14);
-  color: #fbbf24;
-  font: 750 9px/1.2 ui-monospace, monospace;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.burner-bench-pill-btn:hover {
-  border-color: #fbbf24;
-  background: rgba(245, 158, 11, 0.25);
-  color: #ffffff;
 }
 
 .burner-control-studio {
@@ -3837,54 +3235,6 @@ body.is-resizing-panel * {
   margin-right: 5px;
   vertical-align: -1px;
 }
-
-/* ── Gas chamber v2.3: 4 gas slots + Freeze + compact live card ───────── */
-.gaschamber-slot-row {
-  display: grid;
-  grid-template-columns: 1fr 64px 26px;
-  gap: 5px;
-  align-items: center;
-  margin-top: 5px;
-}
-.gc-fill-select {
-  padding-left: 6px;
-  padding-right: 6px;
-  text-align: center;
-}
-.gaschamber-remove-btn {
-  width: 26px;
-  height: 30px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
-  color: #fca5a5;
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-}
-.gaschamber-remove-btn:hover {
-  border-color: rgba(248, 113, 113, 0.6);
-  background: rgba(248, 113, 113, 0.16);
-}
-.gaschamber-add-btn {
-  margin-top: 6px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px dashed rgba(52, 211, 153, 0.5);
-  background: rgba(52, 211, 153, 0.08);
-  color: #6ee7b7;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.gaschamber-add-btn:hover {
-  background: rgba(52, 211, 153, 0.16);
-}
-.gaschamber-add-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
 .gaschamber-freeze-row {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -3952,30 +3302,9 @@ body.is-resizing-panel * {
   background: linear-gradient(180deg, rgba(8, 18, 22, 0.92), rgba(7, 13, 18, 0.96));
 }
 
-.balance-cap-select {
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #e2e8f0;
-  border-radius: 7px;
-  padding: 4px 7px;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.balance-bench-btn {
-  border-color: rgba(16, 185, 129, 0.45);
-  color: #6ee7b7;
-}
-
 .balance-accent {
   background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(6, 182, 212, 0.2));
   color: #34d399;
-}
-
-.badge-balance {
-  background: rgba(16, 185, 129, 0.16);
-  color: #6ee7b7;
-  border-color: rgba(16, 185, 129, 0.4);
 }
 
 .balance-lcd-panel {
@@ -4096,27 +3425,6 @@ body.is-resizing-panel * {
   border-color: rgba(56, 189, 248, 0.6);
   background: #0369a1;
   color: #ffffff;
-}
-
-/* v2.7 — Place on pan: full-width emerald action, same colour language as the 3D TARE button */
-.balance-place-btn {
-  display: block;
-  width: 100%;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(52, 211, 153, 0.6);
-  background: #047857;
-  color: #ffffff;
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.14s ease;
-}
-
-.balance-place-btn:hover {
-  background: #059669;
-  border-color: #34d399;
 }
 
 .balance-field-block {
@@ -4441,13 +3749,13 @@ body.is-resizing-panel * {
 }
 .tm-chip {
   width: auto;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(252, 211, 77, 0.5);
-  background: rgba(13, 14, 19, 0.9);
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 2px solid rgba(252, 211, 77, 0.75);
+  background: rgba(13, 14, 19, 0.94);
   color: #fde68a;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -4714,13 +4022,13 @@ body.is-resizing-panel * {
 .thermometer-floating-hud .telemetry-gauge-label { font-size: 8.5px; text-align: center; }
 
 /* Time Machine: tighter footprint (was 198px + 118px dial). */
-.time-machine { width: 168px; padding: 8px; left: 164px; bottom: 16px; }
+.time-machine { width: 202px; padding: 10px; left: 166px; bottom: 16px; }
 .time-machine .tm-dial { width: 92px; height: 92px; margin: 0 auto 4px; }
 .time-machine .tm-tick { transform: rotate(var(--a)) translateY(-39px); }
 .time-machine .tm-needle { height: 34px; }
 .time-machine .tm-centre { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
 .time-machine .tm-speed { font-size: 16px; }
-.time-machine .tm-hint { display: none; }
+.time-machine .tm-hint { font-size: 10px; }
 
 /* ── v2.15.10 — Heating panel spacing fix ──
    Live FAIL: "FLAME & POWER CONTR…" truncated, heading letters stacked
@@ -4886,3 +4194,16 @@ body.is-resizing-panel * {
    sets pH left/top; transition slides it, text stays crisp). */
 .ph-floating-hud { transition: left .18s ease, top .18s ease; }
 .thermometer-vessel-label { color: #e8cf9a; font-weight: 800; letter-spacing: .04em; }
+
+/* v2.32.0 Timer clock: each line on its own row, never wraps */
+.time-machine { width: 220px; }
+.tm-clock {
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.tm-clock > span { white-space: nowrap; }
+.tm-clock .tm-dot { display: none; }
