@@ -216,7 +216,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.31.1 · 2026-12-19</span>
+              <span class="version-text">v2.32.0 · 2026-12-19</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -583,18 +583,18 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="dock-action-btn litmus-blue-btn" id="litmus-blue-btn" type="button">1 · 🔵 Blue strip</button>
                 </div>
                 <div class="dock-transfer-actions">
-                  <button class="dock-action-btn pick-btn spatula-big-btn" id="litmus-pick-btn" type="button" title="Fresh strip haath mein lo (P)">2 · PICK strip (P)</button>
-                  <button class="dock-action-btn drop-btn spatula-big-btn" id="litmus-dip-btn" type="button" title="Strip vessel mein dip karo (D)">3 · DIP in vessel (D)</button>
+                  <button class="dock-action-btn pick-btn spatula-big-btn" id="litmus-pick-btn" type="button" title="Take a fresh strip in hand (P)">2 · PICK strip (P)</button>
+                  <button class="dock-action-btn drop-btn spatula-big-btn" id="litmus-dip-btn" type="button" title="Dip the strip in a vessel (D)">3 · DIP in vessel (D)</button>
                 </div>
                 <div class="spatula-hover-line" id="litmus-hover-line" hidden></div>
-                <div class="spatula-load-line" id="litmus-result-line">Strip choose karo, PICK dabao — strip haath mein ayegi, vessel par click = dip. Red→Blue = base · Blue→Red = acid.</div>
-                <div class="dock-dropper-hint">Card/strip click ya P = pick · vessel hover = "Dip here", click ya D = dip · bench click = strip wahi rakho · Escape = park. Litmus sirf acid/base batata hai, exact pH ke liye pH Meter hai. Har dip fresh strip.</div>
+                <div class="spatula-load-line" id="litmus-result-line">Choose a strip and press PICK — the strip comes to your hand; click a vessel to dip. Red→Blue = base · Blue→Red = acid.</div>
+                <div class="dock-dropper-hint">P = pick · click vessel or D = dip · bench click = rest · Escape = park. Litmus shows acid/base only; pH Meter gives exact pH. Fresh strip every dip.</div>
               </div>
 
               <!-- Filtration Controls (v2.21.0, seating v2.22.0, visible drain v2.23.0) -->
               <div class="transfer-dose-section" id="funnel-dock" hidden>
-                <div class="dose-subheading">Filtration — 1 Funnel set karo · 2 Source · 3 FILTER</div>
-                <div class="spatula-load-line" id="filter-seat-line">1 · Filter Funnel card ko bench par drag karo, phir funnel ko kisi vessel ke munh par drag karo — wahi set ho jayega.</div>
+                <div class="dose-subheading">Filtration — 1 Seat the funnel · 2 Source · 3 FILTER</div>
+                <div class="spatula-load-line" id="filter-seat-line">1 · Drag the Filter Funnel card to the bench, then drag the funnel onto a vessel mouth to seat it.</div>
                 <div class="spatula-hover-line" id="filter-hover-line" hidden></div>
                 <div class="dropper-liquid-row">
                   <label class="action-dock-label" for="filter-receiver-select">1 · Into</label>
@@ -605,19 +605,19 @@ export const legacyMarkup = `<main class="app-shell">
                   <label class="action-dock-label" for="filter-source-select">2 · From</label>
                   <select class="action-dock-select" id="filter-source-select" aria-label="Vessel to filter from"></select>
                 </div>
-                <button class="dock-action-btn pick-btn spatula-big-btn" id="filter-run-btn" type="button">3 · FILTER — liquid paper se guzrega</button>
-                <div class="spatula-load-line" id="filter-residue-line">Filter paper khali hai.</div>
+                <button class="dock-action-btn pick-btn spatula-big-btn" id="filter-run-btn" type="button">3 · FILTER — liquid passes through paper</button>
+                <div class="spatula-load-line" id="filter-residue-line">The filter paper is empty.</div>
                 <button class="dock-action-btn flush-btn" id="filter-scoop-btn" type="button">Scoop residue with spatula</button>
-                <div class="dock-dropper-hint">Funnel har vessel par set hota hai: beaker, conical flask, test tube, round flask, evaporating dish. Drag funnel → vessel mouth = set · drag funnel → bench = stand par rest · source vessel click = From select · source ko funnel par drag karke chhoro = seedha FILTER. Jo solid ghula hua hai wo liquid ke saath guzar jayega — uske liye Evaporating Dish hai.</div>
+                <div class="dock-dropper-hint">Drag funnel → vessel mouth to seat · funnel → bench to rest · click source to select From · drag source onto funnel to FILTER. Dissolved solid passes with liquid — use the Evaporating Dish for that.</div>
               </div>
 
               <!-- Evaporating Dish Controls (v2.21.0) -->
               <div class="transfer-dose-section" id="dish-dock" hidden>
                 <div class="dose-subheading">Evaporation — dissolved solid wapas crystals</div>
-                <div class="spatula-load-line" id="dish-status-line">Dish khali hai — dropper se solution dalo, dish burner par rakho, halki aanch do.</div>
+                <div class="spatula-load-line" id="dish-status-line">Dish is empty — add solution with the dropper, place the dish on the burner and heat gently.</div>
                 <button class="dock-action-btn pick-btn spatula-big-btn" id="dish-on-burner-btn" type="button">Place dish on burner</button>
                 <button class="dock-action-btn flush-btn" id="dish-scoop-btn" type="button">Scoop crystals with spatula</button>
-                <div class="dock-dropper-hint">Pani urta jayega, crystals bante jayenge. Poora dry hone se pehle burner band karo — zyada garam crystals kharab ho sakte hain.</div>
+                <div class="dock-dropper-hint">Water evaporates and crystals form. Turn the burner off before it is fully dry — overheated crystals can be damaged.</div>
               </div>
 
               <!-- Exact Gas Syringe Dose Controls (Visible when Gas Syringe is selected) -->
@@ -1255,7 +1255,7 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
               </div>
 
-              <!-- Kam / Ziyada Calibration & Sample Mass Adjustment -->
+              <!-- Kam / Ziorda Calibration & Sample Mass Adjustment -->
               <div class="balance-field-block">
                 <div class="balance-field-head">
                   <span class="gaschamber-label">Sample weight</span>
@@ -1414,11 +1414,11 @@ export const legacyMarkup = `<main class="app-shell">
                   <path d="M7.5 14h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
                 </svg>
               </span>
-              <span class="section-eyebrow subpage-title-text">STORAGE · BAND KARKE RAKHO</span>
+              <span class="section-eyebrow subpage-title-text">STORAGE · SEAL AND STORE</span>
             </div>
             <div class="subpage-header-right"></div>
           </div>
-          <div class="dock-dropper-hint">Har kaam ka alag bartan: solid ke liye chaure munh wala Jar (1 kg) aur Bucket (5 kg), liquid ke liye Bottle, Vial aur bada Carboy (10 L), gas ke liye Cylinder. Card drag karo ya double-click — bench par aa jayega.</div>
+          <div class="dock-dropper-hint">Jar (1 kg) and Bucket (5 kg) for solid · Bottle, Vial and Carboy (10 L) for liquid · Cylinder for gas. Drag a card or double-click to add.</div>
           <p class="spatula-hover-line" id="storage-hover-line" hidden></p>
           <div class="measuring-grid" role="region" aria-label="Storage equipment">
             <article class="measuring-card" id="card-bottle" data-type="bottle" tabindex="0" role="button" aria-label="Reagent Bottle 250 mL">
@@ -1483,48 +1483,48 @@ export const legacyMarkup = `<main class="app-shell">
           <div id="bottle-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">REAGENT BOTTLE · 250 mL</span>
-              <p class="spatula-load-line" id="bottle-status-line">1 · Reagent Bottle card drag / double-click karke bench par lao.</p>
+              <p class="spatula-load-line" id="bottle-status-line">1 · Reagent Bottle card: drag it or double-click to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="bottle-add-btn" type="button">1 · Add Reagent Bottle</button>
-              <button class="dock-action-btn" id="bottle-cap-btn" type="button">2 · Cap BAND karo (seal)</button>
-              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+              <button class="dock-action-btn" id="bottle-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
+              <label class="action-dock-field"><span>3 · Choose a vessel</span>
                 <select class="action-dock-select" id="bottle-vessel-select" aria-label="Vessel for bottle store or pour"></select>
               </label>
-              <label class="action-dock-field"><span>Kya move karna hai</span>
+              <label class="action-dock-field"><span>What to move</span>
                 <select class="action-dock-select" id="bottle-mode-select" aria-label="Liquid or solid">
                   <option value="liquid">Liquid (mL)</option>
                   <option value="solid">Solid (g)</option>
                 </select>
               </label>
-              <label class="action-dock-field"><span>Amount (khali = sab)</span>
+              <label class="action-dock-field"><span>Amount (blank = all)</span>
                 <input class="action-dock-select" id="bottle-amount-input" type="number" min="0" step="any" placeholder="e.g. 40" aria-label="Amount in mL or grams, blank means all">
               </label>
-              <button class="dock-action-btn is-primary" id="bottle-store-btn" type="button">4 · STORE — vessel se bottle mein</button>
-              <button class="dock-action-btn" id="bottle-pour-btn" type="button">POUR — bottle se vessel mein</button>
-              <div class="dock-dropper-hint">Drag bhi chalta hai: vessel ko bottle par = store · bottle ko vessel par = pour. Cap par click = open/close. Cap band = sealed, kuch andar/bahar nahi.</div>
+              <button class="dock-action-btn is-primary" id="bottle-store-btn" type="button">4 · STORE — vessel into bottle</button>
+              <button class="dock-action-btn" id="bottle-pour-btn" type="button">POUR — bottle into vessel</button>
+              <div class="dock-dropper-hint">Dragging also works: vessel onto bottle = store · bottle onto vessel = pour. Click the cap to open/close. A closed cap is sealed — nothing goes in or out.</div>
             </div>
           </div>
 
           <div id="vial-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">SAMPLE VIAL · 20 mL</span>
-              <p class="spatula-load-line" id="vial-status-line">1 · Sample Vial card drag / double-click karke bench par lao.</p>
+              <p class="spatula-load-line" id="vial-status-line">1 · Sample Vial card: drag it or double-click to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="vial-add-btn" type="button">1 · Add Sample Vial</button>
-              <button class="dock-action-btn" id="vial-cap-btn" type="button">2 · Cap BAND karo (seal)</button>
-              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+              <button class="dock-action-btn" id="vial-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
+              <label class="action-dock-field"><span>3 · Choose a vessel</span>
                 <select class="action-dock-select" id="vial-vessel-select" aria-label="Vessel for vial store or pour"></select>
               </label>
-              <label class="action-dock-field"><span>Kya move karna hai</span>
+              <label class="action-dock-field"><span>What to move</span>
                 <select class="action-dock-select" id="vial-mode-select" aria-label="Liquid or solid">
                   <option value="liquid">Liquid (mL)</option>
                   <option value="solid">Solid (g)</option>
                 </select>
               </label>
-              <label class="action-dock-field"><span>Amount (khali = sab)</span>
+              <label class="action-dock-field"><span>Amount (blank = all)</span>
                 <input class="action-dock-select" id="vial-amount-input" type="number" min="0" step="any" placeholder="e.g. 5" aria-label="Amount in mL or grams, blank means all">
               </label>
-              <button class="dock-action-btn is-primary" id="vial-store-btn" type="button">4 · STORE — vessel se vial mein</button>
-              <button class="dock-action-btn" id="vial-pour-btn" type="button">POUR — vial se vessel mein</button>
-              <div class="dock-dropper-hint">Chhota sample / crystals rakhne ke liye. Drag: vessel → vial = store · vial → vessel = pour. Cap par click = open/close.</div>
+              <button class="dock-action-btn is-primary" id="vial-store-btn" type="button">4 · STORE — vessel into vial</button>
+              <button class="dock-action-btn" id="vial-pour-btn" type="button">POUR — vial into vessel</button>
+              <div class="dock-dropper-hint">For small samples and crystals. Drag: vessel → vial = store · vial → vessel = pour. Click the cap to open/close.</div>
             </div>
           </div>
 
@@ -1532,17 +1532,17 @@ export const legacyMarkup = `<main class="app-shell">
           <div id="jar-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">WIDE-MOUTH JAR · 1 kg SOLID / 1 L</span>
-              <p class="spatula-load-line" id="jar-status-line">1 · Card drag / double-click karke bench par lao.</p>
+              <p class="spatula-load-line" id="jar-status-line">1 · Drag the card or double-click to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="jar-add-btn" type="button">1 · Add Wide-Mouth Jar</button>
-              <button class="dock-action-btn" id="jar-cap-btn" type="button">2 · Lid BAND karo (seal)</button>
-              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+              <button class="dock-action-btn" id="jar-cap-btn" type="button">2 · CLOSE Lid (seal)</button>
+              <label class="action-dock-field"><span>3 · Choose a vessel</span>
                 <select class="action-dock-select" id="jar-vessel-select" aria-label="Vessel for store or pour"></select>
               </label>
-              <label class="action-dock-field"><span>Kya move karna hai</span>
+              <label class="action-dock-field"><span>What to move</span>
                 <select class="action-dock-select" id="jar-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid</option><option value="solid">Solid</option></select>
               </label>
-              <label class="action-dock-field"><span>Amount (khali = sab)</span>
-                <input class="action-dock-select" id="jar-amount-input" type="number" min="0" step="any" placeholder="e.g. 1 (kg) ya 1000 (g)" aria-label="Amount, blank means all">
+              <label class="action-dock-field"><span>Amount (blank = all)</span>
+                <input class="action-dock-select" id="jar-amount-input" type="number" min="0" step="any" placeholder="e.g. 1 (kg) or 1000 (g)" aria-label="Amount, blank means all">
               </label>
               <label class="action-dock-field"><span>Unit</span>
                 <select class="action-dock-select" id="jar-unit-select" aria-label="Amount unit">
@@ -1550,26 +1550,26 @@ export const legacyMarkup = `<main class="app-shell">
                   <option value="mL">mL</option><option value="L">L (litre)</option>
                 </select>
               </label>
-              <button class="dock-action-btn is-primary" id="jar-store-btn" type="button">4 · STORE — vessel se is bartan mein</button>
-              <button class="dock-action-btn" id="jar-pour-btn" type="button">POUR / SCOOP — is bartan se vessel mein</button>
-              <div class="dock-dropper-hint">Chaura munh — 1 kg solid aaram se jata hai, spatula se scoop/drop bhi. Drag: vessel → jar = store · jar → vessel = pour. Lid par click = open/close. Label bada hai: andar kya hai, kitna hai, OPEN/SEALED.</div>
+              <button class="dock-action-btn is-primary" id="jar-store-btn" type="button">4 · STORE — from vessel into this vessel</button>
+              <button class="dock-action-btn" id="jar-pour-btn" type="button">POUR / SCOOP — from this vessel into a vessel</button>
+              <div class="dock-dropper-hint">Wide mouth — 1 kg solid fits easily; spatula can scoop/drop here. Drag: vessel → jar = store · jar → vessel = pour. Click lid to open/close.</div>
             </div>
           </div>
 
           <div id="bucket-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">STORAGE BUCKET · 5 kg SOLID / 5 L</span>
-              <p class="spatula-load-line" id="bucket-status-line">1 · Card drag / double-click karke bench par lao.</p>
+              <p class="spatula-load-line" id="bucket-status-line">1 · Drag the card or double-click to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="bucket-add-btn" type="button">1 · Add Storage Bucket</button>
-              <button class="dock-action-btn" id="bucket-cap-btn" type="button">2 · Lid BAND karo (seal)</button>
-              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+              <button class="dock-action-btn" id="bucket-cap-btn" type="button">2 · CLOSE Lid (seal)</button>
+              <label class="action-dock-field"><span>3 · Choose a vessel</span>
                 <select class="action-dock-select" id="bucket-vessel-select" aria-label="Vessel for store or pour"></select>
               </label>
-              <label class="action-dock-field"><span>Kya move karna hai</span>
+              <label class="action-dock-field"><span>What to move</span>
                 <select class="action-dock-select" id="bucket-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid</option><option value="solid">Solid</option></select>
               </label>
-              <label class="action-dock-field"><span>Amount (khali = sab)</span>
-                <input class="action-dock-select" id="bucket-amount-input" type="number" min="0" step="any" placeholder="e.g. 3 (kg) ya 2 (L)" aria-label="Amount, blank means all">
+              <label class="action-dock-field"><span>Amount (blank = all)</span>
+                <input class="action-dock-select" id="bucket-amount-input" type="number" min="0" step="any" placeholder="e.g. 3 (kg) or 2 (L)" aria-label="Amount, blank means all">
               </label>
               <label class="action-dock-field"><span>Unit</span>
                 <select class="action-dock-select" id="bucket-unit-select" aria-label="Amount unit">
@@ -1577,25 +1577,25 @@ export const legacyMarkup = `<main class="app-shell">
                   <option value="mL">mL</option><option value="L">L (litre)</option>
                 </select>
               </label>
-              <button class="dock-action-btn is-primary" id="bucket-store-btn" type="button">4 · STORE — vessel se is bartan mein</button>
-              <button class="dock-action-btn" id="bucket-pour-btn" type="button">POUR / SCOOP — is bartan se vessel mein</button>
-              <div class="dock-dropper-hint">Badi miqdar ke liye HDPE bucket, handle + lid + litre ke nishan. Spatula se solid scoop/drop, dropper se liquid. Drag: vessel → bucket = store · bucket → vessel = pour. Lid par click = open/close.</div>
+              <button class="dock-action-btn is-primary" id="bucket-store-btn" type="button">4 · STORE — from vessel into this vessel</button>
+              <button class="dock-action-btn" id="bucket-pour-btn" type="button">POUR / SCOOP — from this vessel into a vessel</button>
+              <div class="dock-dropper-hint">HDPE bucket for large amounts, with handle, lid and litre marks. Spatula for solid, dropper for liquid. Drag: vessel → bucket = store · bucket → vessel = pour. Click the lid to open/close.</div>
             </div>
           </div>
 
           <div id="carboy-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">CARBOY · 10 L LIQUID ONLY</span>
-              <p class="spatula-load-line" id="carboy-status-line">1 · Card drag / double-click karke bench par lao.</p>
+              <p class="spatula-load-line" id="carboy-status-line">1 · Drag the card or double-click to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="carboy-add-btn" type="button">1 · Add Carboy</button>
-              <button class="dock-action-btn" id="carboy-cap-btn" type="button">2 · Cap BAND karo (seal)</button>
-              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+              <button class="dock-action-btn" id="carboy-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
+              <label class="action-dock-field"><span>3 · Choose a vessel</span>
                 <select class="action-dock-select" id="carboy-vessel-select" aria-label="Vessel for store or pour"></select>
               </label>
-              <label class="action-dock-field"><span>Kya move karna hai</span>
-                <select class="action-dock-select" id="carboy-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid (solid nahi — munh chhota hai)</option><option value="solid">Solid (refuse hoga — Jar/Bucket use karo)</option></select>
+              <label class="action-dock-field"><span>What to move</span>
+                <select class="action-dock-select" id="carboy-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid (no solid — small mouth)</option><option value="solid">Solid (will be refused — use Jar/Bucket)</option></select>
               </label>
-              <label class="action-dock-field"><span>Amount (khali = sab)</span>
+              <label class="action-dock-field"><span>Amount (blank = all)</span>
                 <input class="action-dock-select" id="carboy-amount-input" type="number" min="0" step="any" placeholder="e.g. 5 (L)" aria-label="Amount, blank means all">
               </label>
               <label class="action-dock-field"><span>Unit</span>
@@ -1604,18 +1604,18 @@ export const legacyMarkup = `<main class="app-shell">
                   <option value="mL">mL</option><option value="L">L (litre)</option>
                 </select>
               </label>
-              <button class="dock-action-btn is-primary" id="carboy-store-btn" type="button">4 · STORE — vessel se is bartan mein</button>
-              <button class="dock-action-btn" id="carboy-pour-btn" type="button">POUR / SCOOP — is bartan se vessel mein</button>
-              <div class="dock-dropper-hint">Sirf liquid ke liye — munh chhota hai, solid refuse hoga (solid ke liye Jar/Bucket). Handle + cap + litre ke nishan. Drag: vessel → carboy = store · carboy → vessel = pour. Cap par click = open/close.</div>
+              <button class="dock-action-btn is-primary" id="carboy-store-btn" type="button">4 · STORE — from vessel into this vessel</button>
+              <button class="dock-action-btn" id="carboy-pour-btn" type="button">POUR / SCOOP — from this vessel into a vessel</button>
+              <div class="dock-dropper-hint">Liquid only — the mouth is small, so solid is refused (use Jar/Bucket for solid). Handle, cap and litre marks. Drag: vessel → carboy = store · carboy → vessel = pour. Click the cap to open/close.</div>
             </div>
           </div>
 
           <div id="cylinder-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">GAS CYLINDER · 1 L</span>
-              <p class="spatula-load-line" id="cylinder-status-line">1 · Gas Cylinder card drag / double-click karke bench par lao.</p>
+              <p class="spatula-load-line" id="cylinder-status-line">1 · Gas Cylinder card: drag it or double-click to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="cylinder-add-btn" type="button">1 · Add Gas Cylinder</button>
-              <label class="action-dock-field"><span>Gas choose karo (naya full cylinder)</span>
+              <label class="action-dock-field"><span>Choose a gas (new full cylinder)</span>
                 <select class="action-dock-select" id="cylinder-gas-select" aria-label="Cylinder gas">
                   <option value="gas:oxygen">O₂ · Oxygen</option>
                   <option value="gas:nitrogen">N₂ · Nitrogen</option>
@@ -1624,17 +1624,17 @@ export const legacyMarkup = `<main class="app-shell">
                   <option value="gas:chlorine">Cl₂ · Chlorine</option>
                 </select>
               </label>
-              <button class="dock-action-btn" id="cylinder-valve-btn" type="button">2 · Valve KHOLO</button>
-              <label class="action-dock-field"><span>3 · Gas Chamber choose karo</span>
+              <button class="dock-action-btn" id="cylinder-valve-btn" type="button">2 · OPEN Valve</button>
+              <label class="action-dock-field"><span>3 · Choose a Gas Chamber</span>
                 <select class="action-dock-select" id="cylinder-chamber-select" aria-label="Gas chamber to fill"></select>
               </label>
               <label class="action-dock-field"><span>Fill amount (mol)</span>
                 <input class="action-dock-select" id="cylinder-fill-input" type="number" min="0" step="any" value="0.010" aria-label="Fill amount in moles">
               </label>
               <button class="dock-action-btn is-primary" id="cylinder-fill-btn" type="button">4 · FILL CHAMBER</button>
-              <button class="dock-action-btn" id="cylinder-syringe-btn" type="button">Syringe mein draw karo</button>
-              <button class="dock-action-btn" id="cylinder-refill-btn" type="button">Refill (stock se full)</button>
-              <div class="dock-dropper-hint">Valve wheel par click = open/close. Cylinder ko chamber par drag karo = 0.010 mol fill. Gauge pressure dikhata hai — gas use hogi to gauge girega.</div>
+              <button class="dock-action-btn" id="cylinder-syringe-btn" type="button">Draw into the syringe</button>
+              <button class="dock-action-btn" id="cylinder-refill-btn" type="button">Refill (full from stock)</button>
+              <div class="dock-dropper-hint">Click the valve wheel to open/close. Drag the cylinder onto a chamber to fill 0.010 mol. The gauge shows pressure and falls as gas is used.</div>
             </div>
           </div>
         </div>
