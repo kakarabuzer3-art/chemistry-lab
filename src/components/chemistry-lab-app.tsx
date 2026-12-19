@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { legacyMarkup } from "@/lib/legacy-markup";
+import ElementImportPanel from "@/components/element-import-panel";
 
 export default function ChemistryLabApp() {
   const started = useRef(false);
@@ -22,6 +23,11 @@ export default function ChemistryLabApp() {
     });
   }, []);
 
-  return <div id="chemistry-lab-root" className="min-h-dvh w-full bg-[#090c0d]"
-    dangerouslySetInnerHTML={{ __html: legacyMarkup }} />;
+  return (
+    <>
+      <div id="chemistry-lab-root" className="min-h-dvh w-full bg-[#090c0d]"
+        dangerouslySetInnerHTML={{ __html: legacyMarkup }} />
+      <ElementImportPanel />
+    </>
+  );
 }

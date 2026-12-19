@@ -3,6 +3,7 @@
 An ultra-high-fidelity interactive 3D chemistry laboratory simulator built with Next.js 16, React 19, TypeScript, Tailwind CSS 4, and Three.js WebGL.
 
 ## Features
+- **Periodic Table Element Import (v2.31.0)**: Drag an element specimen from the Periodic Table Lab Measure into this lab (or paste its JSON/text payload). It lands as a labelled bench specimen with exact symbol, amount, phase, mass and temperature — not reacted, not placed inside equipment.
 - **Procedural Borosilicate 3.3 Glassware**:
   - **Griffin Beakers** (`0.5 mL` to `15 L`, DIN 12331 / ISO 3819) with integrated pour spouts.
   - **Conical Flasks** (`0.5 mL` to `15 L`, DIN 12380 / ISO 1773) Erlenmeyer narrow-neck geometry.
