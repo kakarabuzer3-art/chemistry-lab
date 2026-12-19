@@ -199,6 +199,18 @@ const VIAL_PRESETS = Object.freeze([
 const CYLINDER_PRESETS = Object.freeze([
   { type: "cylinder", capacityMl: 1000, label: "1 L", diameterMm: 76, heightMm: 215, graduationMl: 0, standard: "Steel gas cylinder · valve + pressure gauge" }
 ]);
+// v2.30.0 — mukhtalif qism ke storage bartan (Abuzer: liquid bottle ka
+// munh chhota hai, 1 kg solid us mein nahi jata — real lab/dukaan jaise
+// wide-mouth jar, bucket aur carboy rakho, display chhota na karo).
+const JAR_PRESETS = Object.freeze([
+  { type: "jar", capacityMl: 1000, label: "1 L / 1 kg", diameterMm: 105, heightMm: 145, neckDiameterMm: 92, graduationMl: 0, solidCapG: 1000, standard: "Wide-mouth glass jar · screw lid · solid-first" }
+]);
+const BUCKET_PRESETS = Object.freeze([
+  { type: "bucket", capacityMl: 5000, label: "5 L / 5 kg", diameterMm: 215, heightMm: 245, graduationMl: 1000, solidCapG: 5000, standard: "HDPE storage bucket · handle + snap lid · graduations" }
+]);
+const CARBOY_PRESETS = Object.freeze([
+  { type: "carboy", capacityMl: 10000, label: "10 L", diameterMm: 195, heightMm: 335, neckDiameterMm: 52, graduationMl: 1000, solidCapG: 0, liquidOnly: true, standard: "HDPE carboy · handle + screw cap · liquid only" }
+]);
 const FREEZER_MIN_C = -273.15; // absolute zero — hard physical limit
 const FREEZER_MAX_C = 10;
 const FREEZER_DEFAULT_C = -20;
@@ -253,6 +265,7 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
   dish:       { minC: -70, warnC: 700, burstC: 900, shockDeltaC: 200 },
   bottle:     { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 }, // glass + PP cap: never heat a sealed bottle
   vial:       { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
+  jar:        { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
 });
 
 // v2.16.1 — every equipment's REAL cold/hot break limits (Abuzer: har
@@ -289,6 +302,9 @@ const EQUIPMENT_TEMP_LIMITS = Object.freeze({
   bottle:     { material: "Borosilicate bottle + PP screw cap", coldC: -20, hotC: 135 },
   vial:       { material: "Glass vial + PP screw cap", coldC: -20, hotC: 135 },
   cylinder:   { material: "Steel pressure cylinder", coldC: -40, hotC: 65 },
+  jar:        { material: "Glass wide-mouth jar + PP lid", coldC: -20, hotC: 120 },
+  bucket:     { material: "HDPE bucket + lid", coldC: -20, hotC: 80 },
+  carboy:     { material: "HDPE carboy + PP cap", coldC: -20, hotC: 80 },
 });
 function equipmentLimitsText(type) {
   const lim = EQUIPMENT_TEMP_LIMITS[type];
@@ -498,7 +514,10 @@ let funnelSeq = 1; // v2.21.0 — FN### filter funnels
 let dishSeq = 1;
 let bottleSeq = 1; // v2.25.0 — RB### reagent bottles
 let vialSeq = 1; // v2.25.0 — SV### sample vials
-let cylinderSeq = 1; // v2.25.0 — CY### gas cylinders // v2.21.0 — ED### evaporating dishes // v2.16.0 — FZ### ids for lab freezers
+let cylinderSeq = 1;
+let jarSeq = 1; // v2.30.0 — WJ### wide-mouth jars
+let bucketSeq = 1; // v2.30.0 — BK### storage buckets
+let carboySeq = 1; // v2.30.0 — CB### carboys // v2.25.0 — CY### gas cylinders // v2.21.0 — ED### evaporating dishes // v2.16.0 — FZ### ids for lab freezers
 
 const defaultGasChamberSettings = {
   specId: "gas:nitrogen",
@@ -692,9 +711,14 @@ function isLiquidVesselType(type) {
 
 // v2.25.0 — storage equipment: bottle/vial seal liquid+solid behind a
 // screw cap; cylinder seals pressurised gas behind a valve.
-function isStorageType(type) { return type === "bottle" || type === "vial" || type === "cylinder"; }
+function isStorageType(type) { return type === "bottle" || type === "vial" || type === "cylinder" || type === "jar" || type === "bucket" || type === "carboy"; }
+function isCapStorageType(type) { return type === "bottle" || type === "vial" || type === "jar" || type === "bucket" || type === "carboy"; }
 function isSealedStorage(item) {
-  return !!item && (item.type === "bottle" || item.type === "vial") && !!item.storageState?.capClosed;
+  return !!item && isCapStorageType(item.type) && !!item.storageState?.capClosed;
+}
+function formatStorageVolume(ml) {
+  const v = Math.max(0, Number(ml) || 0);
+  return v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 2)} L` : `${Math.round(v * 10) / 10} mL`;
 }
 function storageContentsLabel(item) {
   if (!item) return "Empty";
@@ -705,7 +729,7 @@ function storageContentsLabel(item) {
   const vol = item.liquid?.volumeMl ?? 0;
   const pile = solidPileLabel(item);
   const parts = [];
-  if (vol > 0.005) parts.push(`${chemCompositionLabel(totalLiquidComposition(item), vol)} ${Math.round(vol * 10) / 10} mL`);
+  if (vol > 0.005) parts.push(`${chemCompositionLabel(totalLiquidComposition(item), vol)} ${formatStorageVolume(vol)}`);
   if (pile) parts.push(pile);
   return parts.length ? parts.join(" + ") : "Empty · Khali";
 }
@@ -1065,7 +1089,7 @@ function restorePlacedTools() {
 // localStorage. Boot defaults only when no valid save exists.
 let benchRestoreInProgress = false;
 const BENCH_SAVE_KEY = "lab_bench_apparatus_v1";
-const BENCH_TYPES = ["beaker","flask","roundflask","testtube","gaschamber","burner","scale","stirrer","freezer","funnel","dish","bottle","vial","cylinder"]; // v2.25.0 storage
+const BENCH_TYPES = ["beaker","flask","roundflask","testtube","gaschamber","burner","scale","stirrer","freezer","funnel","dish","bottle","vial","cylinder","jar","bucket","carboy"]; // v2.30.0 storage vessels
 
 function bumpSeqForId(type, id) {
   const n = parseInt(String(id).replace(/\D/g, ""), 10);
@@ -1084,6 +1108,9 @@ function bumpSeqForId(type, id) {
   else if (type === "bottle") bottleSeq = Math.max(bottleSeq, next);
   else if (type === "vial") vialSeq = Math.max(vialSeq, next);
   else if (type === "cylinder") cylinderSeq = Math.max(cylinderSeq, next);
+  else if (type === "jar") jarSeq = Math.max(jarSeq, next);
+  else if (type === "bucket") bucketSeq = Math.max(bucketSeq, next);
+  else if (type === "carboy") carboySeq = Math.max(carboySeq, next);
   else beakerSeq = Math.max(beakerSeq, next);
 }
 
@@ -1363,6 +1390,9 @@ function getApparatusDisplayName(item) {
   if (item.type === "bottle") return `${item.preset.label} Reagent Bottle`;
   if (item.type === "vial") return `${item.preset.label} Sample Vial`;
   if (item.type === "cylinder") return `${item.preset.label} Gas Cylinder (${getGasChamberSpecById(item.storageState?.specId).symbol})`;
+  if (item.type === "jar") return `${item.preset.label} Wide-Mouth Jar`;
+  if (item.type === "bucket") return `${item.preset.label} Storage Bucket`;
+  if (item.type === "carboy") return `${item.preset.label} Carboy`;
   const kind = item.type === "flask"
     ? "Flask"
     : (item.type === "roundflask"
@@ -1375,7 +1405,7 @@ function getPreset(type, capacity) {
   const lists = { flask: FLASK_PRESETS, roundflask: ROUNDFLASK_PRESETS, testtube: TESTTUBE_PRESETS,
     gaschamber: GASCHAMBER_PRESETS, scale: SCALE_PRESETS, stirrer: STIRRER_PRESETS,
     burner: BURNER_PRESETS, freezer: FREEZER_PRESETS, funnel: FUNNEL_PRESETS, dish: DISH_PRESETS,
-    bottle: BOTTLE_PRESETS, vial: VIAL_PRESETS, cylinder: CYLINDER_PRESETS };
+    bottle: BOTTLE_PRESETS, vial: VIAL_PRESETS, cylinder: CYLINDER_PRESETS, jar: JAR_PRESETS, bucket: BUCKET_PRESETS, carboy: CARBOY_PRESETS };
   const list = lists[type] || BEAKER_PRESETS;
   return list.find(p => p.capacityMl === Number(capacity)) || list[0];
 }
@@ -3064,6 +3094,23 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
       new THREE.Vector2(rTop, topY),
       new THREE.Vector2(rTop * 0.7, topY),
       new THREE.Vector2(0, topY)
+    ];
+    const geo = new THREE.LatheGeometry(liqPoints, 64);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, liquidMat);
+    mesh.renderOrder = 2.5;
+    liquidGroup.add(mesh);
+  } else if (preset.type === "bucket") {
+    // v2.30.0 tapered HDPE bucket: liquid follows the taper, never
+    // pokes through the narrower bottom wall.
+    const baseLiqY = h * 0.045;
+    const topY = baseLiqY + Math.max(0.002, (h * 0.86 - baseLiqY) * fillRatio);
+    const rAt = (y) => rBase * (0.82 + 0.15 * Math.max(0, Math.min(1, y / (h * 0.94))));
+    const rBot = rAt(baseLiqY), rTop = rAt(topY);
+    layerBaseY = topY; layerBaseR = rTop; surfH = topY - baseLiqY;
+    const liqPoints = [
+      new THREE.Vector2(0, baseLiqY), new THREE.Vector2(rBot, baseLiqY),
+      new THREE.Vector2(rTop, topY), new THREE.Vector2(rTop * 0.7, topY), new THREE.Vector2(0, topY)
     ];
     const geo = new THREE.LatheGeometry(liqPoints, 64);
     geo.computeVertexNormals();
@@ -6858,7 +6905,12 @@ function getLiquidSurfaceInfo(item) {
     const rTop = Math.max(0.01, rBottom * (1 - (curH / (h * 0.72)) * 0.62));
     return { surfaceY: baseLiqY + curH, surfaceR: rTop, mouthY: h, bottomY: baseLiqY };
   }
-  // Beaker (default)
+  if (p.type === "bucket") {
+    const baseLiqY = h * 0.045;
+    const topY = baseLiqY + Math.max(0.002, (h * 0.86 - baseLiqY) * fill);
+    return { surfaceY: topY, surfaceR: rBase * (0.82 + 0.15 * Math.min(1, topY / (h * 0.94))), mouthY: h, bottomY: baseLiqY };
+  }
+  // Beaker (default; jar/carboy share the straight-wall profile)
   const baseLiqY = h * 0.062;
   const fullLiqH = (h * 0.76) - baseLiqY;
   return { surfaceY: baseLiqY + Math.max(0.002, fullLiqH * fill), surfaceR: rBase * 0.94, mouthY: h, bottomY: baseLiqY };
@@ -9581,6 +9633,9 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
   if (preset.type === "cylinder") {
     return create3DCylinderGroup(preset, id);
   }
+  if (preset.type === "jar") return create3DJarGroup(preset, id);
+  if (preset.type === "bucket") return create3DBucketGroup(preset, id);
+  if (preset.type === "carboy") return create3DCarboyGroup(preset, id);
   const isFlask = preset.type === "flask";
   const isRoundFlask = preset.type === "roundflask";
   const isTestTube = preset.type === "testtube";
@@ -9934,23 +9989,29 @@ function drawStorageLabelCanvas(item) {
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = "#f8f4e8"; ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = "#334155"; ctx.lineWidth = 6; ctx.strokeRect(8, 8, W - 16, H - 16);
-  const kind = item.type === "bottle" ? "REAGENT BOTTLE" : item.type === "vial" ? "SAMPLE VIAL" : "GAS CYLINDER";
+  const kind = { bottle: "REAGENT BOTTLE", vial: "SAMPLE VIAL", cylinder: "GAS CYLINDER", jar: "WIDE-MOUTH JAR", bucket: "STORAGE BUCKET", carboy: "CARBOY · LIQUID" }[item.type] || "STORAGE";
   ctx.fillStyle = "#0f3b57"; ctx.fillRect(8, 8, W - 16, 58);
   ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = "800 29px Inter, sans-serif";
+  // v2.30.0 label safe zone: canvas wraps a cylinder, edges curve away
+  // from camera — keep ALL text inside central zone with padding so
+  // title/contents/state never look left-truncated at lineup angle.
+  const fitFont = (text, startPx, weight, maxW) => {
+    let f = startPx; ctx.font = `${weight} ${f}px Inter, sans-serif`;
+    while (ctx.measureText(text).width > maxW && f > 16) { f -= 1; ctx.font = `${weight} ${f}px Inter, sans-serif`; }
+    return f;
+  };
+  fitFont(`${kind} · ${item.id}`, 29, 800, W - 200);
   ctx.fillText(`${kind} · ${item.id}`, W / 2, 38);
   ctx.fillStyle = "#16202e";
   const lines = storageContentsLabel(item).split(" + ");
-  ctx.font = "900 52px Inter, sans-serif";
   lines.slice(0, 2).forEach((ln, i) => {
-    let f = 52; ctx.font = `900 ${f}px Inter, sans-serif`;
-    while (ctx.measureText(ln).width > W - 120 && f > 24) { f -= 2; ctx.font = `900 ${f}px Inter, sans-serif`; }
+    fitFont(ln, 58, 900, W - 170); // contents/amount BIG, inside padding
     ctx.fillText(ln, W / 2, 118 + i * 58);
   });
   const state = item.type === "cylinder"
     ? `${cylinderPressureAtm(item).toFixed(1)} atm · valve ${item.storageState?.valveOpen ? "OPEN" : "CLOSED"}`
     : (item.storageState?.capClosed ? "🔒 SEALED · cap band" : "OPEN · cap khula");
-  ctx.font = "800 31px Inter, sans-serif";
+  fitFont(state, 31, 800, W - 180);
   ctx.fillStyle = item.type !== "cylinder" && item.storageState?.capClosed ? "#b45309" : "#047857";
   ctx.fillText(state, W / 2, H - 44);
   if (refs.labelTex) refs.labelTex.needsUpdate = true;
@@ -9992,8 +10053,10 @@ function syncStorageVisuals(item) {
   const st = item.storageState || {};
   if (refs.cap) {
     const closed = !!st.capClosed;
-    refs.cap.position.set(closed ? 0 : refs.capOpenX, closed ? refs.capClosedY : refs.capOpenY, 0);
-    refs.cap.rotation.z = closed ? 0 : 0.5;
+    refs.cap.position.set(closed ? 0 : refs.capOpenX, closed ? refs.capClosedY : refs.capOpenY, closed ? 0 : (refs.capOpenZ ?? 0));
+    refs.cap.rotation.order = "YZX";
+    refs.cap.rotation.y = closed ? 0 : (refs.capOpenRotY ?? 0);
+    refs.cap.rotation.z = closed ? 0 : (refs.capOpenRot ?? 0.5); // v2.30.0 big lids lean beside own vessel
   }
   if (refs.wheel) refs.wheel.rotation.y = st.valveOpen ? 1.2 : 0;
   const sig = [storageContentsLabel(item), st.capClosed, st.valveOpen,
@@ -10011,16 +10074,18 @@ function syncStorageVisuals(item) {
     }
   }
 }
-function storageLabelMesh(item, r, y, h) {
+function storageLabelMesh(item, r, y, h, arc = 1.56) {
   const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 300;
   const tex = hdDisplayTexture(new THREE.CanvasTexture(canvas));
   const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide });
   const mk = (rotY) => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 32, 1, true, -0.78, 1.56), mat);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 40, 1, true, -arc / 2, arc), mat);
     m.position.y = y; m.rotation.y = rotY; m.renderOrder = 2.8;
     return m;
   };
-  return { canvas, tex, meshes: [mk(0), mk(Math.PI)] };
+  // Label centre faces home-camera diagonal (+x/+z) so title/contents
+  // sit centred on the visible face, not wrapping off the left edge.
+  return { canvas, tex, meshes: [mk(0.58), mk(Math.PI + 0.58)] };
 }
 function create3DBottleGroup(preset, id) {
   const isVial = preset.type === "vial";
@@ -10134,6 +10199,168 @@ function create3DCylinderGroup(preset, id) {
   sel.rotation.x = -Math.PI / 2; sel.scale.set(r * 1.3, r * 1.3, 1); sel.position.y = 0.006;
   sel.visible = false; sel.userData.isHighlightRing = true; group.add(sel);
   group.userData.storageRefs = { wheel, labelCanvas: label.canvas, labelTex: label.tex, gaugeCanvas, gaugeTex };
+  group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
+  return group;
+}
+
+// v2.30.0 — wide-mouth jar / HDPE bucket / carboy. Recognisable
+// silhouettes, real colours, LARGE printed labels (Abuzer: display
+// chhota na karo). Lid/cap click = seal/open like bottle cap.
+function storageGraduationStrip(r, y0, y1, maxL) {
+  const canvas = document.createElement("canvas"); canvas.width = 128; canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, 128, 512);
+  ctx.fillStyle = "rgba(248,250,252,0.92)"; ctx.strokeStyle = "rgba(248,250,252,0.92)";
+  ctx.font = "800 34px Inter, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  for (let L = 1; L <= maxL; L++) {
+    const y = 512 - (L / (maxL + 0.6)) * 512;
+    ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(6, y); ctx.lineTo(58, y); ctx.stroke();
+    ctx.fillText(`${L}L`, 64, y);
+  }
+  const tex = hdDisplayTexture(new THREE.CanvasTexture(canvas));
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, y1 - y0, 24, 1, true, -0.30, 0.60),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.FrontSide, depthWrite: false }));
+  m.position.y = (y0 + y1) / 2; m.rotation.y = 0.95; m.renderOrder = 2.9;
+  return m;
+}
+function storageLid(radius, height, colorHex, ribCount = 28) {
+  const lid = new THREE.Group(); lid.name = "StorageCap";
+  const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.48, metalness: 0.25 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.02, height, 48), mat);
+  body.castShadow = true; lid.add(body);
+  for (let i = 0; i < ribCount; i++) {
+    const a = (i / ribCount) * Math.PI * 2;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.02, height * 0.84, 0.02), mat);
+    rib.position.set(Math.cos(a) * radius, 0, Math.sin(a) * radius); lid.add(rib);
+  }
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.86, radius * 0.86, 0.018, 48),
+    new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.35, metalness: 0.85 }));
+  top.position.y = height / 2 + 0.008; lid.add(top);
+  lid.traverse(c => { c.userData.storageControl = "cap"; });
+  return lid;
+}
+function storageSelRing(r) {
+  const sel = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.05, 64),
+    new THREE.MeshBasicMaterial({ color: COLOR_MINT, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false }));
+  sel.rotation.x = -Math.PI / 2; sel.scale.set(r * 1.22, r * 1.22, 1); sel.position.y = 0.006;
+  sel.visible = false; sel.userData.isHighlightRing = true;
+  return sel;
+}
+// Open big lid LEANS against its own vessel wall (near-vertical disc):
+// footprint only ~0.4*lidR beyond the wall, so it never slides flat
+// under a neighbouring vessel in a lineup. Top edge touches wall,
+// bottom edge rests on ground close beside.
+function storageOpenLidPose(bodyR, lidR, lidH) {
+  const rot = -1.38; // lean toward vessel (top edge touches wall)
+  const phi = -0.75; // back-right side: label face stays fully visible
+  const dist = bodyR + lidR * Math.cos(-rot) + 0.03;
+  const extY = Math.hypot(lidR * Math.sin(-rot), (lidH / 2) * Math.cos(rot));
+  return { capOpenX: dist * Math.cos(phi), capOpenZ: dist * Math.sin(phi),
+    capOpenY: extY + 0.01, capOpenRot: rot, capOpenRotY: -phi };
+}
+function create3DJarGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Wide-Mouth Jar ${id} · ${preset.label}`;
+  group.userData.beakerId = id; group.userData.apparatusType = "jar"; group.userData.capacityMl = preset.capacityMl;
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const mouthR = (preset.neckDiameterMm / 2) * SCALE_FACTOR; // 92 mm mouth — 1 kg solid aaram se
+  const { glassMat: glass } = createBorosilicateGlassMaterials(r);
+  glass.color.setHex(0xcfe8dd); glass.opacity = 0.28;
+  const pts = [
+    new THREE.Vector2(0, 0.02), new THREE.Vector2(r * 0.9, 0.02), new THREE.Vector2(r, 0.07),
+    new THREE.Vector2(r, h * 0.86), new THREE.Vector2(mouthR * 1.04, h * 0.93),
+    new THREE.Vector2(mouthR, h * 0.96), new THREE.Vector2(mouthR, h),
+    new THREE.Vector2(mouthR * 0.94, h), new THREE.Vector2(mouthR * 0.94, h * 0.95),
+  ];
+  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), glass);
+  body.renderOrder = 3; body.castShadow = true; group.add(body);
+  const edge = new THREE.MeshBasicMaterial({ color: 0xa7e8d5, transparent: true, opacity: 0.65, depthWrite: false });
+  for (const [ry, rr] of [[0.035, r * 0.97], [h * 0.965, mouthR * 1.01], [h * 0.925, mouthR * 1.03]]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.014, 8, 64), edge);
+    ring.rotation.x = Math.PI / 2; ring.position.y = ry; ring.renderOrder = 3.2; group.add(ring);
+  }
+  const lidH = 0.22;
+  const cap = storageLid(mouthR * 1.10, lidH, 0x14532d, 32); // deep green screw lid
+  group.add(cap);
+  const label = storageLabelMesh({ id, type: "jar" }, r + 0.007, h * 0.42, h * 0.58, 1.95);
+  label.meshes.forEach(m => group.add(m));
+  group.add(storageSelRing(r));
+  group.userData.storageRefs = { cap, capClosedY: h + lidH / 2 - 0.03, ...storageOpenLidPose(r, mouthR * 1.10, lidH), labelCanvas: label.canvas, labelTex: label.tex };
+  group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
+  return group;
+}
+function create3DBucketGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Storage Bucket ${id} · ${preset.label}`;
+  group.userData.beakerId = id; group.userData.apparatusType = "bucket"; group.userData.capacityMl = preset.capacityMl;
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const hdpe = new THREE.MeshStandardMaterial({ color: 0x155e75, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide }); // deep teal HDPE, inner wall visible
+  const hdpeDark = new THREE.MeshStandardMaterial({ color: 0x0e4256, roughness: 0.6, metalness: 0.05 });
+  const pts = [
+    new THREE.Vector2(0, 0.02), new THREE.Vector2(r * 0.80, 0.02), new THREE.Vector2(r * 0.845, 0.08),
+    new THREE.Vector2(r * 0.985, h * 0.94), new THREE.Vector2(r, h * 0.97), new THREE.Vector2(r * 0.96, h * 0.97),
+    new THREE.Vector2(r * 0.94, h * 0.90),
+  ];
+  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), hdpe);
+  body.castShadow = true; body.receiveShadow = true; group.add(body);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.995, 0.035, 10, 64), hdpeDark);
+  rim.rotation.x = Math.PI / 2; rim.position.y = h * 0.965; rim.castShadow = true; group.add(rim);
+  const foot = new THREE.Mesh(new THREE.TorusGeometry(r * 0.83, 0.025, 8, 56), hdpeDark);
+  foot.rotation.x = Math.PI / 2; foot.position.y = 0.045; group.add(foot);
+  // Wire-style carry handle arched over the top, ends at rim lugs.
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(r * 0.98, 0.028, 10, 48, Math.PI),
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.9 }));
+  handle.position.y = h * 0.96; handle.rotation.z = 0; handle.castShadow = true; group.add(handle);
+  for (const sx of [-1, 1]) {
+    const lug = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, 0.12), hdpeDark);
+    lug.position.set(sx * r * 0.99, h * 0.94, 0); lug.castShadow = true; group.add(lug);
+  }
+  const lidH = 0.16;
+  const cap = storageLid(r * 1.03, lidH, 0x9a3412, 36); // burnt-orange snap lid, reads instantly
+  group.add(cap);
+  const labelR = r * 0.945;
+  const label = storageLabelMesh({ id, type: "bucket" }, labelR + 0.007, h * 0.44, h * 0.52, 1.75);
+  label.meshes.forEach(m => group.add(m));
+  group.add(storageGraduationStrip(r * 0.99, h * 0.10, h * 0.88, 5));
+  group.add(storageSelRing(r));
+  group.userData.storageRefs = { cap, capClosedY: h + lidH / 2 - 0.02, ...storageOpenLidPose(r, r * 1.03, lidH), labelCanvas: label.canvas, labelTex: label.tex };
+  group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
+  return group;
+}
+function create3DCarboyGroup(preset, id) {
+  const group = new THREE.Group();
+  group.name = `Carboy ${id} · ${preset.label}`;
+  group.userData.beakerId = id; group.userData.apparatusType = "carboy"; group.userData.capacityMl = preset.capacityMl;
+  const r = (preset.diameterMm / 2) * SCALE_FACTOR;
+  const h = preset.heightMm * SCALE_FACTOR;
+  const neckR = (preset.neckDiameterMm / 2) * SCALE_FACTOR;
+  const hdpe = new THREE.MeshPhysicalMaterial({ color: 0x6fa8c4, roughness: 0.38, metalness: 0.02, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide });
+  const pts = [
+    new THREE.Vector2(0, 0.02), new THREE.Vector2(r * 0.88, 0.02), new THREE.Vector2(r, 0.09),
+    new THREE.Vector2(r, h * 0.76), new THREE.Vector2(r * 0.88, h * 0.87),
+    new THREE.Vector2(neckR * 1.35, h * 0.94), new THREE.Vector2(neckR, h * 0.955),
+    new THREE.Vector2(neckR, h), new THREE.Vector2(neckR * 0.92, h),
+  ];
+  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), hdpe);
+  body.renderOrder = 3; body.castShadow = true; group.add(body);
+  const ribMat = new THREE.MeshStandardMaterial({ color: 0x2f6f8f, roughness: 0.45, metalness: 0.05 });
+  for (const fy of [0.18, 0.38, 0.58]) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(r * 1.005, 0.022, 8, 64), ribMat);
+    rib.rotation.x = Math.PI / 2; rib.position.y = h * fy; group.add(rib);
+  }
+  // Integrated carry handle: arch from shoulder to neck side.
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(r * 0.40, 0.055, 10, 40, Math.PI), ribMat);
+  handle.position.set(0, h * 0.90, 0); handle.castShadow = true; group.add(handle);
+  const lidH = 0.20;
+  const cap = storageLid(neckR * 1.30, lidH, 0x1d4ed8, 24); // blue screw cap
+  group.add(cap);
+  const label = storageLabelMesh({ id, type: "carboy" }, r + 0.007, h * 0.42, h * 0.46, 1.75);
+  label.meshes.forEach(m => group.add(m));
+  group.add(storageGraduationStrip(r + 0.004, h * 0.08, h * 0.74, 10));
+  group.add(storageSelRing(r));
+  group.userData.storageRefs = { cap, capClosedY: h + lidH / 2 - 0.02, ...storageOpenLidPose(r, neckR * 1.30, lidH), labelCanvas: label.canvas, labelTex: label.tex };
   group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
   return group;
 }
@@ -11062,6 +11289,9 @@ function generateNextId(type) {
   if (type === "bottle") { const id = `RB${String(bottleSeq).padStart(3, "0")}`; bottleSeq++; return id; }
   if (type === "vial") { const id = `SV${String(vialSeq).padStart(3, "0")}`; vialSeq++; return id; }
   if (type === "cylinder") { const id = `CY${String(cylinderSeq).padStart(3, "0")}`; cylinderSeq++; return id; }
+  if (type === "jar") { const id = `WJ${String(jarSeq).padStart(3, "0")}`; jarSeq++; return id; }
+  if (type === "bucket") { const id = `BK${String(bucketSeq).padStart(3, "0")}`; bucketSeq++; return id; }
+  if (type === "carboy") { const id = `CB${String(carboySeq).padStart(3, "0")}`; carboySeq++; return id; }
   const id = `B${String(beakerSeq).padStart(3, "0")}`;
   beakerSeq++;
   return id;
@@ -11606,7 +11836,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
       : null,
     storageState: preset.type === "cylinder"
       ? { specId: "gas:oxygen", moles: CYLINDER_FULL_MOLES, valveOpen: false } // v2.25.0 full 1 L @ 10 atm
-      : (preset.type === "bottle" || preset.type === "vial")
+      : isCapStorageType(preset.type)
         ? { capClosed: false } // born open, ready to store; user seals it
         : null
   };
@@ -12447,7 +12677,7 @@ function togglePipetteTool(forceState) {
 
 // Liquid Aspiration (Drawing exact requested mL from Beaker/Flask)
 function aspirateLiquidFromContainer(item, requestedAmount = null) {
-  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle cap kholo (cap par click ya Storage panel)`, 4600); return false; } // v2.25.0
+  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle lid/cap kholo (lid par click ya Storage panel)`, 4600); return false; } // v2.25.0
   // v2.14.13 — no silent returns on the Pick path: say why it cannot pick.
   if (!item || !item.liquid || item.type === "burner") {
     showToast("Cannot pick from that vessel");
@@ -12574,7 +12804,7 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
 
 // Liquid Dispense (Dropping exact mL into target Beaker/Conical Flask/etc.)
 function dispenseLiquidIntoContainer(item, requestedAmount = null) {
-  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle cap kholo (cap par click ya Storage panel)`, 4600); return false; } // v2.25.0
+  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle lid/cap kholo (lid par click ya Storage panel)`, 4600); return false; } // v2.25.0
   if (!item || !item.liquid || item.type === "burner") return false;
   if (pipetteVolumeMl <= 0) {
     showToast("Dropper is empty (0 mL) — Left-click source vessel to Pick");
@@ -13323,8 +13553,8 @@ function syncSolidPileVisual(item) {
       }
       return;
     }
-    const radius = Math.min(bottomR * 0.82, 0.10 + 0.17 * Math.cbrt(grams / 5));
-    const height = Math.max(0.03, radius * 0.55);
+    const radius = Math.min(bottomR * 0.86, 0.10 + 0.17 * Math.cbrt(grams / 5)); // v2.30.0 1-5 kg pile fills jar/bucket
+    const height = Math.max(0.03, radius * (grams >= 500 ? 1.35 : 0.55)); // big solid = tall mound, visible over rim label
     const mat = new THREE.MeshStandardMaterial({ color: solid.colorHex, roughness: 0.95, metalness: 0.0 });
     const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 36), mat);
     const off = entries.length > 1 ? bottomR * 0.35 : 0;
@@ -13479,7 +13709,7 @@ function loadSpatula(solidId, grams, sourceLabel) {
 }
 
 function scoopSolidFromVessel(item, solidIdWanted = null) {
-  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle cap kholo (cap par click ya Storage panel)`, 4600); return false; } // v2.25.0
+  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle lid/cap kholo (lid par click ya Storage panel)`, 4600); return false; } // v2.25.0
   const piles = ensureSolidPiles(item);
   const solidId = (solidIdWanted && piles[solidIdWanted] > 0.005) ? solidIdWanted : dominantSolidId(item);
   if (!solidId) {
@@ -13492,9 +13722,10 @@ function scoopSolidFromVessel(item, solidIdWanted = null) {
   if (piles[solidId] <= 0.005) delete piles[solidId];
   item._solidPileSig = null;
   syncSolidPileVisual(item);
+  if (isStorageType(item.type)) { item._storageVolSig = null; syncStorageVisuals(item); } // v2.30.0 label follows scoop
   syncVesselThermalBadge(item, true);
   selectApparatus(item.id, { focus: false });
-  updateUI();
+  updateUI(); saveBenchApparatus();
   return true;
 }
 
@@ -13538,7 +13769,8 @@ function executeSpatulaPick() {
 }
 
 function dropSolidIntoVessel(item) {
-  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle cap kholo (cap par click ya Storage panel)`, 4600); return false; } // v2.25.0
+  if (isSealedStorage(item)) { showToast(`${item.id} sealed hai — pehle lid/cap kholo (lid par click ya Storage panel)`, 4600); return false; } // v2.25.0
+  if (item?.preset?.liquidOnly) { showToast(`${item.id} Carboy sirf liquid ke liye hai — solid chhote munh se nahi jayega. Wide-Mouth Jar ya Storage Bucket mein dalo.`, 6200); return false; } // v2.30.0
   if (!item?.liquid) {
     showToast("Drop solid into a beaker, flask or test tube — or onto the balance pan");
     return false;
@@ -13558,8 +13790,13 @@ function dropSolidIntoVessel(item) {
     showToast("⚠ Ice into a very hot vessel flashes to steam — cool it below 150 °C first.", 4400);
     return false;
   }
+  const solidCapG = item.preset.solidCapG;
+  if (solidCapG != null && solidPileTotalG(item) + grams > solidCapG + 0.001) {
+    showToast(`${item.id} mein solid capacity ${formatGrams(solidCapG)} hai, andar pehle se ${formatGrams(solidPileTotalG(item))} — ${formatGrams(grams)} aur nahi jayega`, 5600);
+    return false;
+  }
   const bulkMl = grams / 1.2;
-  if ((item.liquid.volumeMl || 0) + bulkMl > item.capacityMl + 60) {
+  if (!isStorageType(item.type) && (item.liquid.volumeMl || 0) + bulkMl > item.capacityMl + 60) {
     showToast(`${getApparatusDisplayName(item)} (${item.id}) has no room for ${formatGrams(grams)} more solid`);
     return false;
   }
@@ -13570,6 +13807,7 @@ function dropSolidIntoVessel(item) {
   item._solidPileSig = null;
   item._satToastSolid = null;
   syncSolidPileVisual(item);
+  if (isStorageType(item.type)) { item._storageVolSig = null; syncStorageVisuals(item); } // v2.30.0
   syncVesselThermalBadge(item, true);
   const info = getLiquidSurfaceInfo(item);
   spawnSolidStream(
@@ -13756,6 +13994,7 @@ function tickDissolving(simDt) {
     syncLiquidChemistry(item);
     item._solidPileSig = null;
     syncSolidPileVisual(item);
+    if (isStorageType(item.type)) syncStorageVisuals(item); // v2.30.0 label honest while dissolving
     syncVesselThermalBadge(item);
     if (volumeChanged && Math.abs(liq.volumeMl - (item._solidVolAtBuild ?? -999)) > 0.4) {
       item._solidVolAtBuild = liq.volumeMl;
@@ -14415,9 +14654,13 @@ function moveStorageSolid(from, to, amountG = null) {
   const piles = ensureSolidPiles(from);
   const entries = Object.entries(piles).filter(([, g]) => g > 0.005);
   if (!entries.length) { showToast(`${from.id} mein solid nahi hai`); return 0; }
+  if (to.preset.liquidOnly) { // v2.30.0 carboy munh chhota — solid ke liye wide jar/bucket
+    showToast(`${to.id} Carboy sirf liquid ke liye hai — solid is ke chhote munh se nahi jayega. Solid Wide-Mouth Jar ya Storage Bucket mein rakho.`, 6200);
+    return 0;
+  }
   const capG = to.preset.solidCapG ?? Infinity;
   const roomG = capG - solidPileTotalG(to);
-  if (roomG <= 0.005) { showToast(`${to.id} solid se full hai (${capG} g)`, 4600); return 0; }
+  if (roomG <= 0.005) { showToast(`${to.id} solid se full hai (${formatGrams(capG)})`, 4600); return 0; }
   const totalG = entries.reduce((x, [, g]) => x + g, 0);
   if (amountG != null && (amountG > totalG + 0.001 || amountG > roomG + 0.001)) {
     showToast(`Itna solid nahi ja sakta: source mein ${formatGrams(totalG)}, ${to.id} mein jagah ${formatGrams(roomG)}`, 5200);
@@ -14439,7 +14682,7 @@ function moveStorageSolid(from, to, amountG = null) {
 function storeIntoStorage(storage, vessel, { amount = null, mode = "all" } = {}) {
   if (!storage || !vessel?.liquid || storage.id === vessel.id) return false;
   if (isSealedStorage(storage)) {
-    showToast(`${storage.id} sealed hai — pehle cap kholo, phir store karo`, 4800);
+    showToast(`${storage.id} sealed hai — pehle lid/cap kholo, phir store karo`, 4800);
     return false;
   }
   if (isLiquidFrozen(vessel)) { showToast(`${vessel.id} frozen hai — pehle melt karo`); return false; }
@@ -14450,21 +14693,23 @@ function storeIntoStorage(storage, vessel, { amount = null, mode = "all" } = {})
     if (mode === "liquid" && ml <= 0) return false;
   }
   if (mode === "solid" || mode === "all") {
-    if (solidPileTotalG(vessel) > 0.005) g = moveStorageSolid(vessel, storage, mode === "solid" ? amount : null);
+    if (storage.preset.liquidOnly && mode === "all" && solidPileTotalG(vessel) > 0.005) {
+      showToast(`Solid ${vessel.id} mein hi raha — Carboy sirf liquid leta hai, solid ke liye Wide-Mouth Jar / Bucket use karo`, 5600);
+    } else if (solidPileTotalG(vessel) > 0.005) g = moveStorageSolid(vessel, storage, mode === "solid" ? amount : null);
     else if (mode === "solid") { showToast(`${vessel.id} mein solid nahi hai`); return false; }
     if (mode === "solid" && g <= 0) return false;
   }
   if (ml <= 0 && g <= 0) { showToast(`${vessel.id} khali hai — store karne ko kuch nahi`); return false; }
   refreshAfterStorageTransfer(vessel, storage);
   playLabImpactSound("glass_metal");
-  showToast(`Stored ${[ml > 0 ? `${Math.round(ml * 10) / 10} mL` : "", g > 0 ? formatGrams(g) + " solid" : ""].filter(Boolean).join(" + ")} ${vessel.id} → ${storage.id} (${storageContentsLabel(storage)}). Cap band karke seal kar do.`, 6200);
+  showToast(`Stored ${[ml > 0 ? formatStorageVolume(ml) : "", g > 0 ? formatGrams(g) + " solid" : ""].filter(Boolean).join(" + ")} ${vessel.id} → ${storage.id} (${storageContentsLabel(storage)}). Lid/cap band karke seal kar do.`, 6200);
   return true;
 }
 // POUR bottle/vial -> vessel.
 function pourFromStorage(storage, vessel, { amount = null, mode = "all" } = {}) {
   if (!storage || !vessel?.liquid || storage.id === vessel.id) return false;
   if (isSealedStorage(storage)) {
-    showToast(`${storage.id} sealed hai — pehle cap kholo, phir pour karo`, 4800);
+    showToast(`${storage.id} sealed hai — pehle lid/cap kholo, phir pour karo`, 4800);
     return false;
   }
   if (isLiquidFrozen(storage)) { showToast(`${storage.id} frozen hai — pehle melt karo`); return false; }
@@ -14482,11 +14727,11 @@ function pourFromStorage(storage, vessel, { amount = null, mode = "all" } = {}) 
   if (ml <= 0 && g <= 0) { showToast(`${storage.id} khali hai — pour karne ko kuch nahi`); return false; }
   refreshAfterStorageTransfer(storage, vessel);
   playLabImpactSound("glass_metal");
-  showToast(`Poured ${[ml > 0 ? `${Math.round(ml * 10) / 10} mL` : "", g > 0 ? formatGrams(g) + " solid" : ""].filter(Boolean).join(" + ")} ${storage.id} → ${vessel.id} (${vessel.id} ab ${Math.round(vessel.liquid.volumeMl * 10) / 10} mL, pH ${vessel.liquid.pH.toFixed(2)})`, 6200);
+  showToast(`Poured ${[ml > 0 ? formatStorageVolume(ml) : "", g > 0 ? formatGrams(g) + " solid" : ""].filter(Boolean).join(" + ")} ${storage.id} → ${vessel.id} (${vessel.id} ab ${Math.round(vessel.liquid.volumeMl * 10) / 10} mL, pH ${vessel.liquid.pH.toFixed(2)})`, 6200);
   return true;
 }
 function toggleStorageCap(item) {
-  if (!item || (item.type !== "bottle" && item.type !== "vial")) return false;
+  if (!item || !isCapStorageType(item.type)) return false;
   item.storageState.capClosed = !item.storageState.capClosed;
   item._storageLabelSig = null; syncStorageVisuals(item);
   selectApparatus(item.id, { focus: false });
@@ -14571,7 +14816,7 @@ function aspirateGasFromCylinder(cylinder) {
 }
 // ── Storage panel sync (beginner steps + live contents) ──
 function showStorageDetails(kind) {
-  for (const k of ["bottle", "vial", "cylinder"]) {
+  for (const k of ["bottle", "vial", "cylinder", "jar", "bucket", "carboy"]) {
     const d = $(`#${k}-details`);
     if (d) d.hidden = k !== kind;
   }
@@ -14586,14 +14831,15 @@ function syncStoragePanel() {
     sel.innerHTML = vessels.map(v => `<option value="${v.id}">${v.id} · ${getApparatusDisplayName(v)} · ${Math.round(v.liquid.volumeMl)} mL${solidPileTotalG(v) > 0.005 ? " + " + solidPileLabel(v) : ""}</option>`).join("");
     if (vessels.some(v => v.id === cur)) sel.value = cur;
   };
-  for (const kind of ["bottle", "vial"]) {
+  const STORAGE_NAMES = { bottle: "Reagent Bottle", vial: "Sample Vial", jar: "Wide-Mouth Jar", bucket: "Storage Bucket", carboy: "Carboy" };
+  for (const kind of ["bottle", "vial", "jar", "bucket", "carboy"]) {
     const item = getSelectedStorage(kind);
     const line = $(`#${kind}-status-line`);
     if (line) line.textContent = !item
-      ? `1 · ${kind === "bottle" ? "Reagent Bottle" : "Sample Vial"} card drag / double-click karke bench par lao.`
-      : `${item.id} · ${storageContentsLabel(item)} · cap ${item.storageState.capClosed ? "BAND (sealed 🔒)" : "khula"} · capacity ${item.capacityMl} mL / ${item.preset.solidCapG} g solid. ${item.storageState.capClosed ? "Transfer ke liye pehle cap kholo." : "Vessel ko is par drag karo = store · isko vessel par drag karo = pour."}`;
+      ? `1 · ${STORAGE_NAMES[kind]} card drag / double-click karke bench par lao.`
+      : `${item.id} · ${storageContentsLabel(item)} · lid/cap ${item.storageState.capClosed ? "BAND (sealed 🔒)" : "khula"} · capacity ${formatStorageVolume(item.capacityMl)}${item.preset.liquidOnly ? " liquid only (solid nahi)" : ` / ${formatGrams(item.preset.solidCapG)} solid`}. ${item.storageState.capClosed ? "Transfer ke liye pehle lid/cap kholo." : "Vessel ko is par drag karo = store · isko vessel par drag karo = pour."}`;
     const capBtn = $(`#${kind}-cap-btn`);
-    if (capBtn) capBtn.textContent = item?.storageState.capClosed ? "2 · Cap KHOLO" : "2 · Cap BAND karo (seal)";
+    if (capBtn) capBtn.textContent = item?.storageState.capClosed ? "2 · Lid/Cap KHOLO" : "2 · Lid/Cap BAND karo (seal)";
     fillVesselSelect($(`#${kind}-vessel-select`));
   }
   const cyl = getSelectedStorage("cylinder");
@@ -16689,7 +16935,7 @@ function getCardCapacity(type) {
   const perType = { beaker: "#beaker-capacity-select", flask: "#flask-capacity-select",
     testtube: "#testtube-capacity-select", roundflask: "#roundflask-capacity-select",
     gaschamber: "#gaschamber-capacity-select" }[type];
-  const fallback = type === "testtube" ? 25 : type === "vial" ? 20 : type === "cylinder" ? 1000 : 250; // v2.25.0
+  const fallback = type === "testtube" ? 25 : type === "vial" ? 20 : type === "cylinder" || type === "jar" ? 1000 : type === "bucket" ? 5000 : type === "carboy" ? 10000 : 250; // v2.30.0
   return $(perType)?.value || fallback;
 }
 
@@ -17040,10 +17286,16 @@ function updateApparatusActionDock(type) {
       selectElem.value = "100";
     }
     syncDishPanel();
-  } else if (type === "bottle" || type === "vial" || type === "cylinder") { // v2.25.0
-    if (tagElem) tagElem.textContent = type === "bottle" ? "REAGENT BOTTLE · STORAGE" : type === "vial" ? "SAMPLE VIAL · STORAGE" : "GAS CYLINDER · STORAGE";
-    if (subElem) subElem.textContent = type === "cylinder" ? "Steel cylinder · valve + gauge" : "Glass · screw cap seal";
-    if (primaryLabel) primaryLabel.textContent = type === "bottle" ? "Add Reagent Bottle to Bench" : type === "vial" ? "Add Sample Vial to Bench" : "Add Gas Cylinder to Bench";
+  } else if (isStorageType(type)) { // v2.30.0
+    const ST = { bottle: ["REAGENT BOTTLE · STORAGE", "Glass · screw cap seal", "Add Reagent Bottle to Bench"],
+      vial: ["SAMPLE VIAL · STORAGE", "Glass · screw cap seal", "Add Sample Vial to Bench"],
+      cylinder: ["GAS CYLINDER · STORAGE", "Steel cylinder · valve + gauge", "Add Gas Cylinder to Bench"],
+      jar: ["WIDE-MOUTH JAR · STORAGE", "Chaura munh · 1 kg solid / 1 L · screw lid", "Add Wide-Mouth Jar to Bench"],
+      bucket: ["STORAGE BUCKET · STORAGE", "HDPE bucket · handle + lid · 5 kg / 5 L", "Add Storage Bucket to Bench"],
+      carboy: ["CARBOY · STORAGE", "HDPE carboy · 10 L liquid only · handle + cap", "Add Carboy to Bench"] }[type];
+    if (tagElem) tagElem.textContent = ST[0];
+    if (subElem) subElem.textContent = ST[1];
+    if (primaryLabel) primaryLabel.textContent = ST[2];
   } else if (type === "labspec") {
     if (tagElem) tagElem.textContent = "ISO & DIN CHEMICAL LAB STANDARDS";
     if (subElem) subElem.textContent = "Borosilicate 3.3 · DIN 12331 · ISO 1773";
@@ -17161,7 +17413,9 @@ function setApparatusType(type, resetCapacity = true) {
     else if (type === "dish") activeCap = 100;
     else if (type === "bottle") activeCap = 250; // v2.25.0
     else if (type === "vial") activeCap = 20;
-    else if (type === "cylinder") activeCap = 1000;
+    else if (type === "cylinder" || type === "jar") activeCap = 1000;
+    else if (type === "bucket") activeCap = 5000;
+    else if (type === "carboy") activeCap = 10000;
     else activeCap = ($("#beaker-capacity-select")?.value || 250);
 
     const capSelect = $("#capacity-select");
@@ -18609,8 +18863,8 @@ function updatePointerInteractions(evt) {
         if (item.liquid && getFunnelSeatedOn(it.id)) continue;
         // v2.25.0 — storage drags: vessel<->bottle/vial and cylinder->chamber
         // are transfer targets, not walls.
-        if (item.liquid && !isStorageType(item.type) && (it.type === "bottle" || it.type === "vial")) continue;
-        if ((item.type === "bottle" || item.type === "vial") && it.liquid && !isStorageType(it.type)) continue;
+        if (item.liquid && !isStorageType(item.type) && isCapStorageType(it.type)) continue;
+        if (isCapStorageType(item.type) && it.liquid && !isStorageType(it.type)) continue;
         if (item.type === "cylinder" && it.type === "gaschamber") continue;
         obstacles.push(it);
       }
@@ -18768,19 +19022,19 @@ function updatePointerInteractions(evt) {
         activeDragSession.storagePourId = null;
         activeDragSession.cylinderFillId = null;
         if (item.liquid && !isStorageType(item.type)) {
-          const st = findStorageAimCandidate(evt, it => it.type === "bottle" || it.type === "vial", item.id);
+          const st = findStorageAimCandidate(evt, it => isCapStorageType(it.type), item.id);
           if (st) {
             activeDragSession.storageStoreId = st.id;
             updateStorageHoverLine(isSealedStorage(st)
-              ? `${st.id} sealed hai — pehle cap kholo, phir store hoga`
+              ? `${st.id} sealed hai — pehle lid/cap kholo, phir store hoga`
               : `Store here: ${getApparatusDisplayName(st)} (${st.id}) — chhoro, ${item.id} ka liquid + solid band ho jayega`);
           } else updateStorageHoverLine(null);
-        } else if (item.type === "bottle" || item.type === "vial") {
+        } else if (isCapStorageType(item.type)) {
           const v = findStorageAimCandidate(evt, it => !!it.liquid && !isStorageType(it.type), item.id);
           if (v) {
             activeDragSession.storagePourId = v.id;
             updateStorageHoverLine(isSealedStorage(item)
-              ? `${item.id} sealed hai — pehle cap kholo, phir pour hoga`
+              ? `${item.id} sealed hai — pehle lid/cap kholo, phir pour hoga`
               : `Pour here: ${getApparatusDisplayName(v)} (${v.id}) — chhoro, ${item.id} se sab pour ho jayega`);
           } else updateStorageHoverLine(null);
         } else if (item.type === "cylinder") {
@@ -19923,7 +20177,7 @@ function bindEventListeners() {
   // v2.25.0 — Storage page: cards + beginner step panels.
   on($("#cat-card-storage"), "click", () => navigateToDockPage("storage"));
   on($("#storage-back-btn"), "click", () => navigateToDockPage("categories"));
-  for (const kind of ["bottle", "vial", "cylinder"]) {
+  for (const kind of ["bottle", "vial", "cylinder", "jar", "bucket", "carboy"]) {
     on($(`#card-${kind}`), "click", () => { showStorageDetails(kind); setApparatusType(kind); });
     on($(`#card-${kind}`), "dblclick", () => {
       const added = addApparatus(kind, getCardCapacity(kind));
@@ -19940,20 +20194,22 @@ function bindEventListeners() {
       syncStoragePanel();
     });
   }
-  for (const kind of ["bottle", "vial"]) {
+  for (const kind of ["bottle", "vial", "jar", "bucket", "carboy"]) {
     on($(`#${kind}-cap-btn`), "click", () => {
       const item = getSelectedStorage(kind);
-      if (!item) { showToast(`Pehle ${kind === "bottle" ? "Reagent Bottle" : "Sample Vial"} bench par lao`); return; }
+      if (!item) { showToast("Pehle ye storage bartan bench par lao (card drag / Add)"); return; }
       toggleStorageCap(item);
     });
     const panelTransfer = (direction) => () => {
       const item = getSelectedStorage(kind);
       const vessel = activeApparatusMap.get($(`#${kind}-vessel-select`)?.value);
-      if (!item) { showToast(`Pehle ${kind === "bottle" ? "Reagent Bottle" : "Sample Vial"} bench par lao`); return; }
+      if (!item) { showToast("Pehle ye storage bartan bench par lao (card drag / Add)"); return; }
       if (!vessel) { showToast("Pehle ek vessel (beaker/flask) bench par lao"); return; }
       const mode = $(`#${kind}-mode-select`)?.value || "liquid";
       const raw = parseFloat($(`#${kind}-amount-input`)?.value);
-      const amount = Number.isFinite(raw) && raw > 0 ? raw : null; // blank/0 = sab
+      const unit = $(`#${kind}-unit-select`)?.value || (mode === "solid" ? "g" : "mL");
+      const mult = unit === "kg" || unit === "L" ? 1000 : 1; // v2.30.0 exact kg/L
+      const amount = Number.isFinite(raw) && raw > 0 ? raw * mult : null; // blank/0 = sab
       if (direction === "store") storeIntoStorage(item, vessel, { amount, mode });
       else pourFromStorage(item, vessel, { amount, mode });
       syncStoragePanel();

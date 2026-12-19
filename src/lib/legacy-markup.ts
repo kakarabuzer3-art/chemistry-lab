@@ -223,7 +223,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.29.0 · 2026-12-19</span>
+              <span class="version-text">v2.30.0 · 2026-12-19</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -1422,7 +1422,7 @@ export const legacyMarkup = `<main class="app-shell">
             </div>
             <div class="subpage-header-right"></div>
           </div>
-          <div class="dock-dropper-hint">Liquid / solid ko bottle ya vial mein band karo, gas ko cylinder mein. Card drag karo ya double-click — bench par aa jayega.</div>
+          <div class="dock-dropper-hint">Har kaam ka alag bartan: solid ke liye chaure munh wala Jar (1 kg) aur Bucket (5 kg), liquid ke liye Bottle, Vial aur bada Carboy (10 L), gas ke liye Cylinder. Card drag karo ya double-click — bench par aa jayega.</div>
           <p class="spatula-hover-line" id="storage-hover-line" hidden></p>
           <div class="measuring-grid" role="region" aria-label="Storage equipment">
             <article class="measuring-card" id="card-bottle" data-type="bottle" tabindex="0" role="button" aria-label="Reagent Bottle 250 mL">
@@ -1452,6 +1452,35 @@ export const legacyMarkup = `<main class="app-shell">
                 </svg>
               </div></div>
               <div class="card-info"><strong class="card-title">Gas Cylinder</strong></div>
+            </article>
+
+            <article class="measuring-card" id="card-jar" data-type="jar" tabindex="0" role="button" aria-label="Wide-Mouth Jar 1 kg solid 1 L">
+              <div class="card-header-row"><div class="card-type-icon jar-accent">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                  <path d="M6 3.5h12M6.5 3.5v2L5.5 8v10a2.5 2.5 0 0 0 2.5 2.5h8A2.5 2.5 0 0 0 18.5 18V8l-1-2.5v-2" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M5.8 14h12.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                </svg>
+              </div></div>
+              <div class="card-info"><strong class="card-title">Wide-Mouth Jar</strong></div>
+            </article>
+            <article class="measuring-card" id="card-bucket" data-type="bucket" tabindex="0" role="button" aria-label="Storage Bucket 5 kg 5 L">
+              <div class="card-header-row"><div class="card-type-icon bucket-accent">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                  <path d="M5 8h14l-1.4 11a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5 8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M4.5 8h15M7 8c0-3 2.2-4.5 5-4.5S17 5 17 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  <path d="M8 13h8M8.5 16.5h7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                </svg>
+              </div></div>
+              <div class="card-info"><strong class="card-title">Storage Bucket</strong></div>
+            </article>
+            <article class="measuring-card" id="card-carboy" data-type="carboy" tabindex="0" role="button" aria-label="Carboy 10 L liquid only">
+              <div class="card-header-row"><div class="card-type-icon carboy-accent">
+                <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true">
+                  <path d="M10 3h4M10.5 3v2.5L7 9v9.5A2.5 2.5 0 0 0 9.5 21h5a2.5 2.5 0 0 0 2.5-2.5V9l-3.5-3.5V3" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M7 13h10M7 17h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                </svg>
+              </div></div>
+              <div class="card-info"><strong class="card-title">Carboy 10 L</strong></div>
             </article>
           </div>
 
@@ -1500,6 +1529,88 @@ export const legacyMarkup = `<main class="app-shell">
               <button class="dock-action-btn is-primary" id="vial-store-btn" type="button">4 · STORE — vessel se vial mein</button>
               <button class="dock-action-btn" id="vial-pour-btn" type="button">POUR — vial se vessel mein</button>
               <div class="dock-dropper-hint">Chhota sample / crystals rakhne ke liye. Drag: vessel → vial = store · vial → vessel = pour. Cap par click = open/close.</div>
+            </div>
+          </div>
+
+
+          <div id="jar-details" hidden>
+            <div class="transfer-dose-section">
+              <span class="transfer-dose-label">WIDE-MOUTH JAR · 1 kg SOLID / 1 L</span>
+              <p class="spatula-load-line" id="jar-status-line">1 · Card drag / double-click karke bench par lao.</p>
+              <button class="dock-action-btn is-primary" id="jar-add-btn" type="button">1 · Add Wide-Mouth Jar</button>
+              <button class="dock-action-btn" id="jar-cap-btn" type="button">2 · Lid BAND karo (seal)</button>
+              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+                <select class="action-dock-select" id="jar-vessel-select" aria-label="Vessel for store or pour"></select>
+              </label>
+              <label class="action-dock-field"><span>Kya move karna hai</span>
+                <select class="action-dock-select" id="jar-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid</option><option value="solid">Solid</option></select>
+              </label>
+              <label class="action-dock-field"><span>Amount (khali = sab)</span>
+                <input class="action-dock-select" id="jar-amount-input" type="number" min="0" step="any" placeholder="e.g. 1 (kg) ya 1000 (g)" aria-label="Amount, blank means all">
+              </label>
+              <label class="action-dock-field"><span>Unit</span>
+                <select class="action-dock-select" id="jar-unit-select" aria-label="Amount unit">
+                  <option value="g">g (gram)</option><option value="kg">kg (kilogram)</option>
+                  <option value="mL">mL</option><option value="L">L (litre)</option>
+                </select>
+              </label>
+              <button class="dock-action-btn is-primary" id="jar-store-btn" type="button">4 · STORE — vessel se is bartan mein</button>
+              <button class="dock-action-btn" id="jar-pour-btn" type="button">POUR / SCOOP — is bartan se vessel mein</button>
+              <div class="dock-dropper-hint">Chaura munh — 1 kg solid aaram se jata hai, spatula se scoop/drop bhi. Drag: vessel → jar = store · jar → vessel = pour. Lid par click = open/close. Label bada hai: andar kya hai, kitna hai, OPEN/SEALED.</div>
+            </div>
+          </div>
+
+          <div id="bucket-details" hidden>
+            <div class="transfer-dose-section">
+              <span class="transfer-dose-label">STORAGE BUCKET · 5 kg SOLID / 5 L</span>
+              <p class="spatula-load-line" id="bucket-status-line">1 · Card drag / double-click karke bench par lao.</p>
+              <button class="dock-action-btn is-primary" id="bucket-add-btn" type="button">1 · Add Storage Bucket</button>
+              <button class="dock-action-btn" id="bucket-cap-btn" type="button">2 · Lid BAND karo (seal)</button>
+              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+                <select class="action-dock-select" id="bucket-vessel-select" aria-label="Vessel for store or pour"></select>
+              </label>
+              <label class="action-dock-field"><span>Kya move karna hai</span>
+                <select class="action-dock-select" id="bucket-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid</option><option value="solid">Solid</option></select>
+              </label>
+              <label class="action-dock-field"><span>Amount (khali = sab)</span>
+                <input class="action-dock-select" id="bucket-amount-input" type="number" min="0" step="any" placeholder="e.g. 3 (kg) ya 2 (L)" aria-label="Amount, blank means all">
+              </label>
+              <label class="action-dock-field"><span>Unit</span>
+                <select class="action-dock-select" id="bucket-unit-select" aria-label="Amount unit">
+                  <option value="g">g (gram)</option><option value="kg">kg (kilogram)</option>
+                  <option value="mL">mL</option><option value="L">L (litre)</option>
+                </select>
+              </label>
+              <button class="dock-action-btn is-primary" id="bucket-store-btn" type="button">4 · STORE — vessel se is bartan mein</button>
+              <button class="dock-action-btn" id="bucket-pour-btn" type="button">POUR / SCOOP — is bartan se vessel mein</button>
+              <div class="dock-dropper-hint">Badi miqdar ke liye HDPE bucket, handle + lid + litre ke nishan. Spatula se solid scoop/drop, dropper se liquid. Drag: vessel → bucket = store · bucket → vessel = pour. Lid par click = open/close.</div>
+            </div>
+          </div>
+
+          <div id="carboy-details" hidden>
+            <div class="transfer-dose-section">
+              <span class="transfer-dose-label">CARBOY · 10 L LIQUID ONLY</span>
+              <p class="spatula-load-line" id="carboy-status-line">1 · Card drag / double-click karke bench par lao.</p>
+              <button class="dock-action-btn is-primary" id="carboy-add-btn" type="button">1 · Add Carboy</button>
+              <button class="dock-action-btn" id="carboy-cap-btn" type="button">2 · Cap BAND karo (seal)</button>
+              <label class="action-dock-field"><span>3 · Vessel choose karo</span>
+                <select class="action-dock-select" id="carboy-vessel-select" aria-label="Vessel for store or pour"></select>
+              </label>
+              <label class="action-dock-field"><span>Kya move karna hai</span>
+                <select class="action-dock-select" id="carboy-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid (solid nahi — munh chhota hai)</option><option value="solid">Solid (refuse hoga — Jar/Bucket use karo)</option></select>
+              </label>
+              <label class="action-dock-field"><span>Amount (khali = sab)</span>
+                <input class="action-dock-select" id="carboy-amount-input" type="number" min="0" step="any" placeholder="e.g. 5 (L)" aria-label="Amount, blank means all">
+              </label>
+              <label class="action-dock-field"><span>Unit</span>
+                <select class="action-dock-select" id="carboy-unit-select" aria-label="Amount unit">
+                  <option value="g">g (gram)</option><option value="kg">kg (kilogram)</option>
+                  <option value="mL">mL</option><option value="L">L (litre)</option>
+                </select>
+              </label>
+              <button class="dock-action-btn is-primary" id="carboy-store-btn" type="button">4 · STORE — vessel se is bartan mein</button>
+              <button class="dock-action-btn" id="carboy-pour-btn" type="button">POUR / SCOOP — is bartan se vessel mein</button>
+              <div class="dock-dropper-hint">Sirf liquid ke liye — munh chhota hai, solid refuse hoga (solid ke liye Jar/Bucket). Handle + cap + litre ke nishan. Drag: vessel → carboy = store · carboy → vessel = pour. Cap par click = open/close.</div>
             </div>
           </div>
 
