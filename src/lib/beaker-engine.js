@@ -12046,18 +12046,7 @@ let activeCameraAnimId = 0;
 const BOOT_CAMERA_POS = { x: 7.8, y: 6.2, z: 9.7 };
 const BOOT_CAMERA_TARGET = { x: 0, y: 0.48, z: 0 };
 const BOOT_CAMERA_FOV = 38;
-// v2.25.1 — HOME view is FIXED (default-bench framing measured live:
-// pos [5.41,4.52,6.86] target [0.05,0.47,0]), never the captured boot
-// autoFrame. With a crowded saved bench (14 items) boot capture was
-// pos [14.0,11.3,17.7] — reset "worked" but landed zoomed far out, so
-// it read as not restoring (live FAIL 2026-12-17). Reset always lands
-// on this exact home view whatever is on the bench.
-const HOME_CAMERA_POS = { x: 5.4099, y: 4.5227, z: 6.8628 };
-const HOME_CAMERA_TARGET = { x: 0.0504, y: 0.4704, z: 0 };
 let bootCameraState = null; // boot autoFrame capture (load framing only)
-let cameraResetGen = 0; // bumped by user orbit start; guards re-snap
-let cameraResetHoldUntil = 0; // v2.27.2 reset wins over residuals for 600ms
-let cameraResetHoldGen = 0;
 
 function cancelCameraAnimation() {
   if (activeCameraAnimId) {
@@ -12074,43 +12063,6 @@ function clearControlsDampingResiduals() {
   controls._panOffset?.set(0, 0, 0);
   if ("_scale" in controls) controls._scale = 1;
   if ("_performCursorZoom" in controls) controls._performCursorZoom = false;
-}
-
-// One click restores the exact home position/target/FOV — SYNCHRONOUSLY
-// in the click handler (v2.25.1). The old 450 ms rAF lerp was frame-
-// starved on a crowded bench at low FPS: reproduced locally, 700 ms
-// after the click the camera was still gliding ([-61,12,27]) and only
-// landed ~2.7 s later, so two live clicks read as "reset does nothing".
-// A snap cannot be starved, fought by damping, or left half-way.
-function snapCameraHome() {
-  clearControlsDampingResiduals();
-  camera.position.set(HOME_CAMERA_POS.x, HOME_CAMERA_POS.y, HOME_CAMERA_POS.z);
-  controls.target.set(HOME_CAMERA_TARGET.x, HOME_CAMERA_TARGET.y, HOME_CAMERA_TARGET.z);
-  camera.fov = BOOT_CAMERA_FOV;
-  camera.updateProjectionMatrix();
-  camera.lookAt(controls.target);
-  controls.update();
-  clearControlsDampingResiduals();
-}
-
-// v2.27.2 — live FAIL 3x from moderate zoom-in (one small wheel step
-// from home, dock open/closed/header icon, frame identical) while
-// extremes reset fine. Local exact sequence passes, so the failure is
-// a residual/queued update landing AFTER the click on the live GPU:
-// the old re-assert covered only the next 2 frames (~33ms at 60fps).
-// Now reset is UNCONDITIONAL (no near-home early return, ever) and
-// the render loop re-asserts home every frame for 600ms, clearing
-// damping/zoom residuals each time. Deliberate orbit/pan
-// (controls "start") cancels the hold instantly and wins; wheel is
-// swallowed during the hold (queued/momentum residual, see below).
-// v2.29.0 — zoom-out is open (maxDistance 250, no border to fit).
-
-function resetCameraToBoot() {
-  if (!camera || !controls) return;
-  cancelCameraAnimation();
-  cameraResetHoldGen = ++cameraResetGen;
-  cameraResetHoldUntil = performance.now() + 600;
-  snapCameraHome();
 }
 
 function syncOrbitInteractionLock() {
@@ -17894,7 +17846,7 @@ function onPointerDown(evt) {
   if (!renderer) return;
 
   // Ignore 3D clicks if pointer is over any UI controls / dock / HUD
-  if (evt.target?.closest && evt.target.closest("#control-panel, .floating-hud, .pipette-floating-hud, .thermometer-floating-hud, .ph-floating-hud, #recycle-drawer, .lab-recycle-hub, .lab-recycle-drawer, .apparatus-action-dock, #top-bar, .reset-view-float")) {
+  if (evt.target?.closest && evt.target.closest("#control-panel, .floating-hud, .pipette-floating-hud, .thermometer-floating-hud, .ph-floating-hud, #recycle-drawer, .lab-recycle-hub, .lab-recycle-drawer, .apparatus-action-dock, #top-bar")) {
     return;
   }
 
@@ -17908,6 +17860,10 @@ function onPointerDown(evt) {
 
   // --- A. RIGHT-CLICK ACTIONS (evt.button === 2) ---
   if (evt.button === 2) {
+    // v2.31.1 — no tool active: let OrbitControls right-drag PAN the camera
+    // (guide promises it; unconditional stopImmediatePropagation killed it).
+    const anyToolActive = isLitmusToolActive || isSpatulaToolActive || isPhMeterToolActive || isThermometerToolActive || isPipetteToolActive || isGasSyringeToolActive;
+    if (!anyToolActive) return;
     evt.preventDefault();
     evt.stopImmediatePropagation();
 
@@ -18770,7 +18726,7 @@ const _dragObstacles = [];
 
 function updatePointerInteractions(evt) {
   // If pointer is interacting with UI panels/HUD, do not alter 3D tool tracking
-  if (evt?.target?.closest && evt.target.closest("#control-panel, .floating-hud, #recycle-drawer, .apparatus-action-dock, #top-bar, .reset-view-float")) {
+  if (evt?.target?.closest && evt.target.closest("#control-panel, .floating-hud, #recycle-drawer, .apparatus-action-dock, #top-bar")) {
     return;
   }
 
@@ -21339,8 +21295,7 @@ function bindEventListeners() {
     pos: camera ? camera.position.toArray().map(v => +v.toFixed(4)) : null,
     target: controls ? controls.target.toArray().map(v => +v.toFixed(4)) : null,
     fov: camera ? +camera.fov.toFixed(3) : null,
-    // v2.25.1 — boot = fixed HOME view reset lands on (not crowded capture)
-    boot: { pos: [HOME_CAMERA_POS.x, HOME_CAMERA_POS.y, HOME_CAMERA_POS.z], target: [HOME_CAMERA_TARGET.x, HOME_CAMERA_TARGET.y, HOME_CAMERA_TARGET.z], fov: BOOT_CAMERA_FOV },
+    boot: { pos: [BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z], target: [BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z], fov: BOOT_CAMERA_FOV },
     bootCapture: bootCameraState
       ? { pos: bootCameraState.pos.toArray().map(v => +v.toFixed(4)), target: bootCameraState.target.toArray().map(v => +v.toFixed(4)) }
       : null,
@@ -21846,33 +21801,6 @@ function bindEventListeners() {
     handleResize(); // v2.27.1 scene width changed — renderer/aspect now
   });
 
-  // v2.21.3 — Reset view: one click restores the exact home camera.
-  // v2.27.1 — live FAIL twice from zoomed-in: the only reset lived in the
-  // dock header. Dock collapsed = inside the hidden panel (pointer-events
-  // none, canvas ate the click); dock just reopened = panel slide
-  // transition moves the button 24px between pointerdown and pointerup,
-  // so the click fires on the header ancestor, never the button.
-  // Fix: always-visible floating reset (#reset-view-float, fixed beside
-  // Lab Guide) + act on pointerdown for both buttons (a moving target
-  // cannot steal pointerdown); keyboard Enter/Space still arrives as a
-  // detail=0 click and is honoured.
-  // v2.27.2 ROOT CAUSE of moderate-zoom live FAIL: #reset-view-float
-  // lives INSIDE #scene, whose capture-phase pointerdown handler did
-  // not exclude it. When apparatus sat under the button (zoomed-in
-  // states), the scene handler hit stopImmediatePropagation() in the
-  // capture phase and the button's own pointerdown never fired —
-  // frame identical, 3x live. Reproduced locally at extreme zoom
-  // (pointerdown target=button, pointerup/click target=CANVAS after
-  // canvas setPointerCapture). Fix: .reset-view-float excluded in
-  // onPointerDown + updatePointerInteractions guards above.
-  const bindResetView = (el) => {
-    if (!el) return;
-    on(el, "pointerdown", (evt) => { evt.preventDefault(); evt.stopPropagation(); resetCameraToBoot(); });
-    on(el, "click", (evt) => { if (evt.detail === 0) resetCameraToBoot(); });
-  };
-  bindResetView($("#reset-view-btn"));
-  bindResetView($("#reset-view-float"));
-
   // v2.11 — Lab sound mute (mandatory with the louder shatter): persists in
   // localStorage "lab_sound_on" ("0" = muted). Gates both sound functions.
   syncLabSoundUI();
@@ -22170,16 +22098,7 @@ function initCameraAndControls(container) {
   controls.update();
 
   // Immediately yield any automatic focus/auto-frame animation when the user zooms or orbits
-  controls.addEventListener("start", () => { cameraResetGen++; cameraResetHoldUntil = 0; cancelCameraAnimation(); }); // v2.25.1/v2.27.2 user orbit/pan beats reset hold
-  // v2.27.2 — queued/momentum wheel events can land AFTER the reset
-  // click (reproduced locally: 20-notch zoom-in, reset, camera back
-  // at dist ~1.4). Those are residuals, not new intent: swallow wheel
-  // for the 600ms hold (capture on the container, before OrbitControls
-  // on the canvas sees it). Deliberate orbit/pan still cancels above;
-  // wheel works again the moment the hold ends.
-  container.addEventListener("wheel", (evt) => {
-    if (performance.now() < cameraResetHoldUntil) { evt.preventDefault(); evt.stopPropagation(); }
-  }, { capture: true, passive: false });
+  controls.addEventListener("start", () => { cancelCameraAnimation(); });
 }
 
 function handleResize() {
@@ -22441,9 +22360,6 @@ function renderLoop() {
   const simDt = dt * timeScale;
   simTimeSec += simDt;
 
-  if (controls && camera && cameraResetHoldGen === cameraResetGen && nowMs < cameraResetHoldUntil) {
-    snapCameraHome(); // v2.27.2 reset hold: residuals cannot pull it back
-  }
   if (controls) { // v2.29.0 target anywhere; only +-500 float-safety
     controls.target.x = clampGroundX(controls.target.x);
     controls.target.z = clampGroundZ(controls.target.z);
@@ -23235,6 +23151,7 @@ function initLabStage() {
       });
     }
 
+    try { localStorage.removeItem("chemistry-lab-element-samples-v1"); } catch { /* stale saved samples ignored */ }
     restorePlacedTools(); // v2.20.0 tools left in lab come back resting/dipped
     isSceneBooted = true;
     autoFrameScene({ animate: !prefersReducedMotion, captureBoot: true }); // v2.21.3
