@@ -914,7 +914,7 @@ let spatulaFirstUseToastShown = false;
 let spatulaBenchPos = new THREE.Vector3(2.6, 0.06, 2.2);
 let spatulaBenchRotZ = 0.02; // v2.19.1 flat on bench (model built flat along X)
 let selectedSolidId = "nacl";        // Solid select stock source
-let spatulaDoseG = 5;                // exact scoop/drop dose in grams (0.1–100)
+let spatulaDoseG = 5;                // exact scoop/drop dose in grams (0.1–1000, v2.30.1)
 let spatulaLoad = { solidId: null, grams: 0 }; // what the spoon carries now
 let spatula3DGroup = null;
 let spatulaGrainMesh = null;         // grain mound on the spoon
@@ -11903,7 +11903,7 @@ function refreshSelectionRings() {
   }
 }
 
-function selectApparatus(id, { focus = true, render = true } = {}) {
+function selectApparatus(id, { focus = true, render = true, dockSync = true } = {}) {
   stopShaking(true); // a shake belongs to the previously selected vessel
   const syncToolRings = (selId) => {
     if (pipette3DGroup) {
@@ -12006,14 +12006,18 @@ function selectApparatus(id, { focus = true, render = true } = {}) {
   syncToolRings(null);
 
   const selectedItem = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
-  if (selectedItem && isStorageType(selectedItem.type) && !benchRestoreInProgress) {
+  // v2.30.1 — dockSync:false for spatula scoop/drop: selecting the jar/
+  // vessel as target must not navigate to Storage or park the held
+  // spatula (setApparatusType storage branch), or the next click/D does
+  // nothing and accumulation appears broken.
+  if (dockSync && selectedItem && isStorageType(selectedItem.type) && !benchRestoreInProgress) {
     navigateToDockPage("storage"); // v2.25.0 panel lives on Storage page
     showStorageDetails(selectedItem.type);
   }
 
   // Keep the dock in step with the 3D selection: clicking a gas chamber in the scene
   // must reveal its gas controls, just like clicking its card does.
-  if (selectedItem && selectedItem.type) {
+  if (dockSync && selectedItem && selectedItem.type) {
     setApparatusType(selectedItem.type, false);
   }
 
@@ -13310,7 +13314,7 @@ function sanitizePanSolid(scaleItem) {
 }
 
 function setSpatulaDose(grams, announce = false) {
-  const v = Math.max(0.1, Math.min(100, Number(grams) || 5));
+  const v = Math.max(0.1, Math.min(1000, Number(grams) || 5)); // v2.30.1 dose up to 1 kg
   spatulaDoseG = Math.round(v * 100) / 100;
   syncSpatulaPanel();
   if (announce) {
@@ -13501,7 +13505,7 @@ function initSpatula3DModel() {
 function updateSpatulaVisuals() {
   const loaded = spatulaLoad.grams > 0.001 && spatulaLoad.solidId;
   const solid = loaded ? SOLID_STOCK[spatulaLoad.solidId] : null;
-  const scale = loaded ? Math.max(0.4, Math.min(1.5, Math.cbrt(spatulaLoad.grams / 5))) : 1; // v2.19.1 fits small bowl
+  const scale = loaded ? Math.max(0.4, Math.min(2.0, Math.cbrt(spatulaLoad.grams / 5))) : 1; // v2.19.1 fits small bowl; v2.30.1 kg mound reads bigger
   if (spatulaGrainMesh) {
     spatulaGrainMesh.visible = !!loaded && spatulaLoad.solidId !== "ice";
     if (solid && spatulaGrainMesh.userData.material) {
@@ -13669,13 +13673,13 @@ function updateSpatulaHoverHint(targetItem) {
   if (targetItem) {
     const name = targetItem.type === "scale" ? `balance pan ${targetItem.id}` : `${getApparatusDisplayName(targetItem)} (${targetItem.id})`;
     if (spatulaLoad.grams > 0.001) {
-      text = `Drop here: ${name} — press D or right-click`;
+      text = `Drop here: ${name} — click, D or right-click`;
     } else {
       const pileId = targetItem.type === "scale"
         ? (sanitizePanSolid(targetItem)?.grams > 0.005 ? targetItem.scaleState.panSolid.solidId : null)
         : dominantSolidId(targetItem);
       text = pileId
-        ? `Pick from here: ${name} has ${SOLID_STOCK[pileId].formula} solid — click or press P`
+        ? `Pick from here: ${name} has ${SOLID_STOCK[pileId].formula} solid — click pile to scoop (PICK/P = stock se)`
         : `${name}: no solid pile here — PICK (P) scoops ${SOLID_STOCK[selectedSolidId].formula} from stock`;
     }
   }
@@ -13724,7 +13728,7 @@ function scoopSolidFromVessel(item, solidIdWanted = null) {
   syncSolidPileVisual(item);
   if (isStorageType(item.type)) { item._storageVolSig = null; syncStorageVisuals(item); } // v2.30.0 label follows scoop
   syncVesselThermalBadge(item, true);
-  selectApparatus(item.id, { focus: false });
+  selectApparatus(item.id, { focus: false, dockSync: false }); // v2.30.1 keep spatula held
   updateUI(); saveBenchApparatus();
   return true;
 }
@@ -13739,32 +13743,19 @@ function scoopSolidFromPan(scaleItem) {
   scaleItem._panSolidSig = null;
   syncPanSolidVisual(scaleItem);
   syncScale3DVisuals(scaleItem, true);
+  selectApparatus(scaleItem.id, { focus: false, dockSync: false }); // v2.30.1
   updateUI();
   return true;
 }
 
-// P / Pick button: scoop from the selected vessel/pan pile when it holds
-// the chosen solid, otherwise scoop exact grams from stock.
+// P / Pick button: ALWAYS scoop exact grams from stock (v2.30.1).
+// Bug fixed: Pick used to scoop back out of the hovered/selected vessel
+// pile, so repeated PICK→DROP cycled the same 100 g and the pile never
+// accumulated (live: stayed 100 g "into empty B009"). Picking from a
+// vessel/jar/pan pile is the explicit click on that pile (empty spatula),
+// exactly as the panel title says.
 function executeSpatulaPick() {
   if (!isSpatulaToolActive) toggleSpatulaTool(true);
-  // v2.23.0 — hovered pile wins ("Pick from here"), like Drop.
-  const hoveredPick = spatulaTargetApparatus && !spatulaTargetApparatus.deleted ? spatulaTargetApparatus : null;
-  if (hoveredPick?.type === "scale" && hoveredPick.scaleState?.panSolid?.grams > 0.005) {
-    scoopSolidFromPan(hoveredPick); return;
-  }
-  if (hoveredPick?.liquid && dominantSolidId(hoveredPick)) {
-    scoopSolidFromVessel(hoveredPick); return;
-  }
-  const selectedItem = activeApparatusMap.get(selectedApparatusId);
-  if (selectedItem?.type === "scale" && selectedItem.scaleState?.panSolid?.solidId === selectedSolidId) {
-    scoopSolidFromPan(selectedItem);
-    return;
-  }
-  const { target } = resolveSpatulaVesselTarget();
-  if (target && ensureSolidPiles(target)[selectedSolidId] > 0.005) {
-    scoopSolidFromVessel(target, selectedSolidId);
-    return;
-  }
   loadSpatula(selectedSolidId, spatulaDoseG, "from stock");
 }
 
@@ -13795,9 +13786,12 @@ function dropSolidIntoVessel(item) {
     showToast(`${item.id} mein solid capacity ${formatGrams(solidCapG)} hai, andar pehle se ${formatGrams(solidPileTotalG(item))} — ${formatGrams(grams)} aur nahi jayega`, 5600);
     return false;
   }
-  const bulkMl = grams / 1.2;
-  if (!isStorageType(item.type) && (item.liquid.volumeMl || 0) + bulkMl > item.capacityMl + 60) {
-    showToast(`${getApparatusDisplayName(item)} (${item.id}) has no room for ${formatGrams(grams)} more solid`);
+  // v2.30.1 — room check counts the pile already inside, not just this
+  // drop, so a small vessel honestly refuses once full (use a bigger
+  // vessel / Wide-Mouth Jar / Bucket for kg amounts).
+  const pileBeforeG = solidPileTotalG(item);
+  if (!isStorageType(item.type) && (item.liquid.volumeMl || 0) + (pileBeforeG + grams) / 1.2 > item.capacityMl + 60) {
+    showToast(`${getApparatusDisplayName(item)} (${item.id}) mein jagah nahi — andar pehle se ${formatGrams(pileBeforeG)} solid hai, ${formatGrams(grams)} aur nahi jayega. Bada vessel ya Wide-Mouth Jar / Bucket use karo.`, 5600);
     return false;
   }
   const piles = ensureSolidPiles(item);
@@ -13816,7 +13810,7 @@ function dropSolidIntoVessel(item) {
   );
   updateSpatulaVisuals();
   syncSpatulaPanel();
-  selectApparatus(item.id, { focus: false });
+  selectApparatus(item.id, { focus: false, dockSync: false }); // v2.30.1 keep spatula held
   updateUI();
   const frozen = isLiquidFrozen(item);
   const hasLiquid = (item.liquid.volumeMl || 0) > 0.005;
@@ -13824,7 +13818,9 @@ function dropSolidIntoVessel(item) {
     ? `Dropped ${formatGrams(grams)} ${solid.formula} onto frozen ${item.id} — it will dissolve only after melting`
     : hasLiquid
       ? `Dropped ${formatGrams(grams)} ${solid.formula} into ${getApparatusDisplayName(item)} (${item.id}) — dissolving. Stir, shake or heat to speed it.`
-      : `Dropped ${formatGrams(grams)} ${solid.formula} into empty ${item.id} — add liquid with the dropper and it will dissolve`);
+      : pileBeforeG > 0.005
+        ? `Dropped ${formatGrams(grams)} ${solid.formula} into ${item.id} — total pile ab ${formatGrams(solidPileTotalG(item))}.${isStorageType(item.type) ? "" : " Add liquid and it will dissolve."}`
+        : `Dropped ${formatGrams(grams)} ${solid.formula} into empty ${item.id} — add liquid with the dropper and it will dissolve`);
   playLabImpactSound("glass_metal");
   return true;
 }
@@ -13852,7 +13848,7 @@ function dropSolidOnPan(scaleItem) {
   spawnSolidStream(new THREE.Vector3(pan.x, (scaleItem.scaleState.panWorldY ?? 0.52) + 0.05, pan.z), solid.colorHex, grams);
   updateSpatulaVisuals();
   syncSpatulaPanel();
-  selectApparatus(scaleItem.id, { focus: false });
+  selectApparatus(scaleItem.id, { focus: false, dockSync: false }); // v2.30.1 keep spatula held
   updateUI();
   const tel = getActiveScaleTelemetry(scaleItem).tel;
   showToast(`Dropped ${formatGrams(grams)} ${solid.formula} on balance pan ${scaleItem.id} — balance reads ${tel.netMassG.toFixed(2)} g net`);
@@ -18367,22 +18363,27 @@ function onPointerDown(evt) {
     }
   }
 
-  // 3a. Spatula in hand (v2.17.0): left-click vessel/pan scoops its solid
-  // pile; bench click places the spatula. Stock scoop stays on P / Pick.
+  // 3a. Spatula in hand (v2.17.0, v2.30.1): loaded left-click vessel/pan
+  // DROPS into it; empty left-click scoops its solid pile. (Before, a
+  // loaded click scooped back out — same accumulation bug as Pick.)
+  // Stock scoop stays on P / Pick button.
   if (isSpatulaToolActive && isSpatulaHeld && !activeDragSession) {
     const hit = findApparatusUnderPointer(evt);
+    const loaded = spatulaLoad.grams > 0.001 && spatulaLoad.solidId;
     if (hit?.record?.type === "scale") {
       evt.preventDefault();
       evt.stopImmediatePropagation();
-      if (hit.record.scaleState?.panSolid?.grams > 0.005) scoopSolidFromPan(hit.record);
-      else { selectApparatus(hit.record.id, { focus: false }); showToast(`Balance ${hit.record.id} selected — tare, then D drops solid on the pan`); }
+      if (loaded) dropSolidOnPan(hit.record);
+      else if (hit.record.scaleState?.panSolid?.grams > 0.005) scoopSolidFromPan(hit.record);
+      else { selectApparatus(hit.record.id, { focus: false, dockSync: false }); showToast(`Balance ${hit.record.id} selected — tare, then D drops solid on the pan`); }
       return;
     }
     if (hit?.record?.liquid) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
-      if (solidPileTotalG(hit.record) > 0.005) scoopSolidFromVessel(hit.record);
-      else { selectApparatus(hit.record.id, { focus: false }); showToast(`${getApparatusDisplayName(hit.record)} (${hit.record.id}) selected — P scoops from stock, D drops solid in`); }
+      if (loaded) dropSolidIntoVessel(hit.record);
+      else if (solidPileTotalG(hit.record) > 0.005) scoopSolidFromVessel(hit.record);
+      else { selectApparatus(hit.record.id, { focus: false, dockSync: false }); showToast(`${getApparatusDisplayName(hit.record)} (${hit.record.id}) selected — P scoops from stock, D drops solid in`); }
       return;
     }
     if (hit) {
@@ -19584,7 +19585,12 @@ function onPointerUp(evt) {
   if (activeDragSession.toolType === "spatula") {
     if (activeDragSession.moved) {
       const hit = isCancelOrBlur ? null : findApparatusUnderPointer(evt);
-      if (hit?.record?.liquid && solidPileTotalG(hit.record) > 0.005) {
+      const loaded = spatulaLoad.grams > 0.001 && spatulaLoad.solidId; // v2.30.1 loaded drag = drop, empty = scoop
+      if (loaded && hit?.record?.liquid) {
+        dropSolidIntoVessel(hit.record);
+      } else if (loaded && hit?.record?.type === "scale") {
+        dropSolidOnPan(hit.record);
+      } else if (hit?.record?.liquid && solidPileTotalG(hit.record) > 0.005) {
         scoopSolidFromVessel(hit.record);
       } else if (hit?.record?.type === "scale" && hit.record.scaleState?.panSolid?.grams > 0.005) {
         scoopSolidFromPan(hit.record);
