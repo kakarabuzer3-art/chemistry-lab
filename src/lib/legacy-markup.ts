@@ -223,7 +223,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.30.0 · 2026-12-19</span>
+              <span class="version-text">v2.30.1 · 2026-12-19</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -560,11 +560,14 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="solid-dose-pill" data-dose="25" type="button">25 g</button>
                   <button class="solid-dose-pill" data-dose="50" type="button">50 g</button>
                   <button class="solid-dose-pill" data-dose="100" type="button">100 g</button>
+                  <button class="solid-dose-pill" data-dose="250" type="button">250 g</button>
+                  <button class="solid-dose-pill" data-dose="500" type="button">500 g</button>
+                  <button class="solid-dose-pill" data-dose="1000" type="button">1 kg</button>
                 </div>
-                <input class="spatula-dose-slider" id="spatula-dose-slider" type="range" min="0.1" max="100" step="0.1" value="5" aria-label="Spatula dose in grams"/>
+                <input class="spatula-dose-slider" id="spatula-dose-slider" type="range" min="0.1" max="1000" step="0.1" value="5" aria-label="Spatula dose in grams"/>
                 <div class="custom-dose-row">
                   <span class="custom-dose-prefix">Exact:</span>
-                  <input class="custom-dose-input" id="spatula-dose-input" type="number" min="0.1" max="100" step="any" value="5" placeholder="e.g. 0.5, 5, 25" aria-label="Custom exact mass in grams"/>
+                  <input class="custom-dose-input" id="spatula-dose-input" type="number" min="0.1" max="1000" step="any" value="5" placeholder="e.g. 0.5, 5, 1000" aria-label="Custom exact mass in grams"/>
                   <span class="custom-dose-unit">g</span>
                   <button class="custom-dose-apply" id="spatula-dose-apply" type="button">Set</button>
                 </div>
