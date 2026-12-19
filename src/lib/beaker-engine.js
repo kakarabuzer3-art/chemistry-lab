@@ -32,6 +32,9 @@ import {
 let toastTimeoutId = null;
 let loadingTimeoutId = null;
 let sceneResizeObserver = null;
+let benchMeshRef = null; // v2.29.0 ground plane follows camera target
+let skyDomeRef = null;
+let keyLightRef = null; // shadow frustum follows focus
 let labAbortController = null;
 export function showToast(msg, durationMs = 2600) {
   if (typeof document === "undefined") return;
@@ -223,13 +226,16 @@ const BURNER_THERMAL_MODEL = Object.freeze({
 
 const SCALE_FACTOR = 0.012; // 1 mm = 0.012 Three.js units
 const CLEARANCE_PAD = 0.44;
-// v2.28.0 — the WHOLE ground is usable (Abuzer: full zoom out, every
-// equipment to every part of the ground). Marked ground rectangle;
-// placement, drag, tools and camera target all share these bounds.
-const GROUND_HALF_X = 16;
-const GROUND_HALF_Z = 11;
-const clampGroundX = (x) => Math.max(-GROUND_HALF_X, Math.min(GROUND_HALF_X, x));
-const clampGroundZ = (z) => Math.max(-GROUND_HALF_Z, Math.min(GROUND_HALF_Z, z));
+// v2.29.0 — NO LIMITS (Abuzer circled the border: limits khattam,
+// future mein aur cheezein add hongi). No marked rectangle, no
+// placement wall: equipment, tools and camera go anywhere on an
+// effectively infinite ground. The only bound is an invisible
+// float-safety clamp at +-500 units (about 30x the old ground) so
+// coordinates never lose precision — a user will not reach it in
+// normal work, and nothing is drawn there.
+const WORLD_SAFETY_LIMIT = 500;
+const clampGroundX = (x) => Math.max(-WORLD_SAFETY_LIMIT, Math.min(WORLD_SAFETY_LIMIT, x));
+const clampGroundZ = (z) => Math.max(-WORLD_SAFETY_LIMIT, Math.min(WORLD_SAFETY_LIMIT, z));
 
 // ── Real Borosilicate 3.3 Thermal Limits (ISO 3819 / ISO 1773 / ISO 4142) ──
 // Source: Schott Borosilicate 3.3 technical datasheet + DIN 12331 / ASTM E438
@@ -11863,46 +11869,7 @@ function snapCameraHome() {
 // damping/zoom residuals each time. Deliberate orbit/pan
 // (controls "start") cancels the hold instantly and wins; wheel is
 // swallowed during the hold (queued/momentum residual, see below).
-// v2.28.1 — FULL zoom-out must show the WHOLE marked ground border
-// with margin at ANY viewport (live 1920x959 FAIL: bottom border
-// offscreen, sides beyond, far edge foggy; local 1280 barely fit).
-// At fixed maxDistance 42 the near border projected to NDC y=-0.94
-// even centred, so any target offset clipped it. Now maxDistance is
-// FIT-COMPUTED: smallest distance (current direction + target +
-// aspect) at which all 4 ground corners (+0.7 margin) project
-// inside NDC +-0.90. Landscape ~44-50, portrait ~96, offset target
-// farther — plateau always frames the complete border.
-function fitGroundMaxDistance() {
-  if (!camera || !controls) return 55;
-  const dir = camera.position.clone().sub(controls.target);
-  if (dir.lengthSq() < 0.01) dir.set(0.56, 0.42, 0.71);
-  dir.normalize();
-  const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const aspect = Math.max(0.3, camera.aspect || 1.6);
-  const corners = [];
-  for (const cx of [-GROUND_HALF_X - 0.7, GROUND_HALF_X + 0.7])
-    for (const cz of [-GROUND_HALF_Z - 0.7, GROUND_HALF_Z + 0.7])
-      corners.push(new THREE.Vector3(cx, 0, cz));
-  const fits = (dist) => {
-    const camPos = controls.target.clone().addScaledVector(dir, dist);
-    const fwd = dir.clone().negate();
-    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0));
-    if (right.lengthSq() < 1e-6) right.set(1, 0, 0); else right.normalize();
-    const up = new THREE.Vector3().crossVectors(right, fwd);
-    for (const c of corners) {
-      const v = c.clone().sub(camPos);
-      const z = v.dot(fwd);
-      if (z <= 0.1) return false;
-      if (Math.abs(v.dot(right)) > 0.90 * z * tanHalf * aspect) return false;
-      if (Math.abs(v.dot(up)) > 0.90 * z * tanHalf) return false;
-    }
-    return true;
-  };
-  let lo = 20, hi = 210;
-  if (fits(lo)) return Math.max(42, lo);
-  for (let i = 0; i < 26; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
-  return Math.min(210, Math.max(42, hi));
-}
+// v2.29.0 — zoom-out is open (maxDistance 250, no border to fit).
 
 function resetCameraToBoot() {
   if (!camera || !controls) return;
@@ -21095,6 +21062,7 @@ function bindEventListeners() {
         pos: i.group ? i.group.position.toArray().map(v => +v.toFixed(3)) : null,
         screen: scr(i.group, 0.5),
         volumeMl: i.liquid?.volumeMl ?? null, pH: i.liquid?.pH ?? null, tempC: i.liquid?.temperatureC ?? null,
+        rotY: i.group ? +i.group.rotation.y.toFixed(4) : null, // v2.29.0 probe
       })),
       selected: selectedApparatusId,
       phHudHidden: document.querySelector("#ph-hud")?.hidden ?? null,
@@ -21748,12 +21716,17 @@ function initRenderer(container) {
   container.prepend(renderer.domElement);
 }
 
-function createStudioSkyDome(horizonHex = "#124a66", midHex = "#0a1f30", zenithHex = "#04060c") {
-  const geo = new THREE.SphereGeometry(340, 48, 32); // v2.28.1 portrait full-out camera ~175 stays inside dome
+function createStudioSkyDome(horizonHex = "#596273", midHex = "#0a1f30", zenithHex = "#04060c") {
+  const geo = new THREE.SphereGeometry(900, 48, 32); // v2.28.1 portrait full-out camera ~175 stays inside dome
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
+    // v2.29.0 — no ACES on the dome: the horizon colour must land on
+    // screen EXACTLY as authored so it can match the far-ground fade
+    // colour (#596273 sampled) and the plane edge vanishes at max
+    // zoom-out instead of showing a dark-blue band/arc.
+    toneMapped: false,
     uniforms: {
       uHorizonColor: { value: new THREE.Color(horizonHex) },
       uMidColor: { value: new THREE.Color(midHex) },
@@ -21773,13 +21746,26 @@ function createStudioSkyDome(horizonHex = "#124a66", midHex = "#0a1f30", zenithH
       uniform vec3 uZenithColor;
       varying vec3 vWorldPos;
       void main() {
-        float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+        // v2.29.0 — gradient by VIEW-RAY elevation, not world position
+        // (the dome follows the camera, so normalize(vWorldPos) bent
+        // the horizon into an arc). Below the horizon the dome is the
+        // far-ground fade colour, lightening to a haze peak AT the
+        // horizon (grazing-angle ground renders ~12% lighter there,
+        // sampled #646c7c vs #596273) — so wherever the ground plane
+        // ends, max zoom-out 250 at any angle, floor and background
+        // are one seamless colour with no band or edge.
+        float hs = normalize(vWorldPos - cameraPosition).y;
+        float h = clamp(hs, 0.0, 1.0);
         float curve = pow(h, 0.58);
-        // Three-stop gradient: teal horizon -> deep indigo mid -> near-black zenith.
+        vec3 haze = uHorizonColor * vec3(1.28, 1.23, 1.19); // linear-space lift to sampled grazing ground
+        // Below horizon: ground colour -> haze as the ray nears level.
+        // Above: haze -> deep indigo mid -> near-black zenith. Both
+        // smoothstepped through h=0, so no step anywhere.
         // NOTE: no warm glow is added here — in linear space even a small amber
         // addition overpowers the teal and the horizon renders dusty-rose
         // (verified in node: amber x0.18 turns #0f3a52 into sRGB 0.33,0.27,0.32).
-        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.38, curve));
+        vec3 col = mix(uHorizonColor, haze, smoothstep(-0.16, 0.0, hs));
+        col = mix(col, uMidColor, smoothstep(0.0, 0.38, curve));
         col = mix(col, uZenithColor, smoothstep(0.32, 0.78, curve));
         // Subtle 4K filmic dither to prevent 8-bit gradient banding
         float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
@@ -21795,13 +21781,14 @@ function createStudioSkyDome(horizonHex = "#124a66", midHex = "#0a1f30", zenithH
 }
 
 function initScene() {
-  const horizonHex = "#124a66";
+  const horizonHex = "#596273"; // v2.29.0 = far-ground fade colour, seamless at max zoom-out
   scene = new THREE.Scene();
   scene.background = new THREE.Color(horizonHex);
   // Zero scene fog so 3D Burner OLED & Vessel badges have 0% blurriness from any distance
   scene.fog = null;
 
-  scene.add(createStudioSkyDome(horizonHex, "#0a1f30", "#04060c"));
+  skyDomeRef = createStudioSkyDome(horizonHex, "#0a1f30", "#04060c");
+  scene.add(skyDomeRef);
 
   const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0a0e16, 1.32);
   scene.add(hemi);
@@ -21816,7 +21803,9 @@ function initScene() {
   keyLight.shadow.camera.bottom = -28;
   keyLight.shadow.bias = -0.0001;
   keyLight.shadow.radius = 2.0;
+  keyLightRef = keyLight;
   scene.add(keyLight);
+  scene.add(keyLight.target); // v2.29.0 target moves with focus
 
   // Optical Borosilicate Rim Light (Right-Back, calibrated for glassware highlights without redundant per-pixel lights)
   const rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.55);
@@ -21824,7 +21813,7 @@ function initScene() {
   scene.add(rimLight);
 
   // Pure opaque matte cast-iron bench with embedded shader anti-aliased grid (ZERO separate transparent plane sorting conflicts!)
-  const benchGeo = new THREE.PlaneGeometry(720, 720); // v2.28.1 no plane edge at portrait full-out
+  const benchGeo = new THREE.PlaneGeometry(1800, 1800); // v2.29.0 follows camera target, edge never reached
   const benchMat = new THREE.MeshStandardMaterial({
     color: 0x1c2330,
     roughness: 0.88,
@@ -21845,63 +21834,31 @@ float benchGridMask(vec2 coord, float scale, float widthPx) {
   return 1.0 - min(line / widthPx, 1.0);
 }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
-float bDist = length(vBenchWorldPos.xz);
-// v2.28.0 — grid FULLY sharp across the whole marked ground
-// (+-16 x +-11), bright border at its edge, fade only outside it.
-float bBox = max(abs(vBenchWorldPos.x) - 16.0, abs(vBenchWorldPos.z) - 11.0);
-float bFade = 1.0 - smoothstep(0.0, 38.0, bBox); // v2.28.1 far edge not foggy at full out
-float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.25) * 0.24 * bFade;
-float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.55) * 0.46 * bFade;
+// v2.29.0 — infinite ground: grid sharp near the camera, graceful
+// fade with CAMERA distance (not world position), so wherever the
+// user works the floor under them is crisp and there is no edge,
+// border or island at any zoom/pan. The plane itself follows the
+// camera target (snapped), the grid uses world coords so it never
+// swims.
+float bCamDist = length(vBenchWorldPos.xz - cameraPosition.xz);
+float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.25) * 0.24 * (1.0 - smoothstep(55.0, 150.0, bCamDist));
+float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.55) * 0.46 * (1.0 - smoothstep(110.0, 320.0, bCamDist));
 vec3 gCol = mix(vec3(0.26, 0.48, 0.57), vec3(0.38, 0.66, 0.73), step(gMinor, gMajor));
 diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
-// v2.11 — a distance fade from r=26 to r=115, so the 240×240 plane has no
-// hard straight edge at ±120 when zoomed out. The grid already faded by
-// r=26; the base colour never did, which left the visible seam.
-// v2.14.4 — fade target is the bench base colour 0x1c2330 (linear
-// vec3(0.0116, 0.0168, 0.0296)), so the whole ground reads as the bench
-// instead of dissolving to near-black. (v2.11.1 had darkened it to
-// vec3(0.002, 0.022, 0.036) to match the unlit dome; that is what made
-// the ground dissolve.) Tradeoff: the plane edge at ±120 may show at max
-// zoom-out — verify live.
-float bEdge = smoothstep(18.0, 120.0, bBox); // v2.28.1 pushed out
+// v2.29.0 — far floor melts into the bench base colour by camera
+// distance; the following plane means its geometric edge is never
+// reached, so no seam can appear.
+float bEdge = smoothstep(120.0, 340.0, bCamDist);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);
-// v2.28.2 — screen-space border width: the old fixed 0.18 world-unit
-// gradient rendered thick on the 2 near sides but sub-pixel on the
-// far/north sides at full zoom-out, so they vanished into the grid
-// and appeared to terminate mid-grid. fwidth keeps ~3px everywhere.
-float bBorderPx = abs(bBox) / max(fwidth(bBox), 0.0001);
-float bBorder = (1.0 - smoothstep(1.4, 2.6, bBorderPx)) * 0.9;
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.85, 0.90), bBorder);`);
+`);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
   benchMesh.rotation.x = -Math.PI / 2;
   benchMesh.position.y = 0.0;
   benchMesh.renderOrder = -2;
   benchMesh.receiveShadow = true;
+  benchMeshRef = benchMesh;
   scene.add(benchMesh);
-
-  // v2.28.2 — REAL geometry border: 4 bright strips exactly on the
-  // marked ground (+-16 x +-11), corners overlapped/joined. Unlit
-  // (MeshBasicMaterial, toneMapped off, fog off) so no lighting/fog
-  // can eat the far/north sides; 0.3 wide stays several px at the
-  // full-out plateau on every viewport, incl. portrait fit ~150.
-  const borderMat = new THREE.MeshBasicMaterial({ color: 0xa5ecf5, toneMapped: false, fog: false, depthWrite: false });
-  const borderW = 0.3;
-  const borderGroup = new THREE.Group();
-  borderGroup.name = "GroundBorder";
-  const mkStrip = (len, x, z, rotY) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(len, borderW), borderMat);
-    m.rotation.x = -Math.PI / 2;
-    m.rotation.z = rotY;
-    m.position.set(x, 0.015, z);
-    m.renderOrder = 1;
-    borderGroup.add(m);
-  };
-  mkStrip(GROUND_HALF_X * 2 + borderW, 0, -GROUND_HALF_Z, 0);            // north (far)
-  mkStrip(GROUND_HALF_X * 2 + borderW, 0, GROUND_HALF_Z, 0);             // south (near)
-  mkStrip(GROUND_HALF_Z * 2 + borderW, -GROUND_HALF_X, 0, Math.PI / 2);  // west (far)
-  mkStrip(GROUND_HALF_Z * 2 + borderW, GROUND_HALF_X, 0, Math.PI / 2);   // east (near)
-  scene.add(borderGroup);
 
   try {
     const pmremGen = new THREE.PMREMGenerator(renderer);
@@ -21928,14 +21885,14 @@ function initCameraAndControls(container) {
     38,
     container.clientWidth / Math.max(1, container.clientHeight),
     0.025, // High depth-buffer precision across foreground and horizon
-    900 // v2.28.1 dome r=340 + portrait fit ~175
+    2400 // v2.29.0 dome r=900 follows camera, maxDistance 250
   );
   camera.position.set(BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z); // v2.21.3
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.045; // v2.15.6 — longer silky glide, no jumpy stops
-  controls.zoomSpeed = 2.9; // v2.28.1 fit distance farther on portrait/offset, keep full-out ~13-17 notches       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
+  controls.zoomSpeed = 3.6; // v2.29.0 home->250 in ~22 notches // v2.28.1 fit distance farther on portrait/offset, keep full-out ~13-17 notches       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
   controls.rotateSpeed = 0.75;    // buttery turntable orbit
   controls.panSpeed = 0.8;        // smooth panning
   controls.enablePan = true;
@@ -21944,7 +21901,7 @@ function initCameraAndControls(container) {
   controls.enableZoom = true;
   controls.zoomToCursor = true;   // Cursor-aimed zoom
   controls.minDistance = 0.8;     // v2.27.0 close readable, still outside glass
-  controls.maxDistance = 55;      // v2.28.1 initial; render loop fit-computes exact whole-border distance per viewport/direction/target
+  controls.maxDistance = 250;     // v2.29.0 open zoom-out, no border to fit
   controls.minPolarAngle = 0.06;
   controls.maxPolarAngle = Math.PI * 0.445;
   controls.target.set(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z); // v2.21.3
@@ -22225,14 +22182,21 @@ function renderLoop() {
   if (controls && camera && cameraResetHoldGen === cameraResetGen && nowMs < cameraResetHoldUntil) {
     snapCameraHome(); // v2.27.2 reset hold: residuals cannot pull it back
   }
-  if (controls) { // v2.26.0 pan/orbit target stays on bench, never lost in empty space
-    // v2.26.2 tight clamp: zoom-out with pointer near horizon dragged target to z=8, lab shrank into a corner
-    controls.target.x = clampGroundX(controls.target.x); // v2.28.0 focus anywhere on the ground
+  if (controls) { // v2.29.0 target anywhere; only +-500 float-safety
+    controls.target.x = clampGroundX(controls.target.x);
     controls.target.z = clampGroundZ(controls.target.z);
     controls.target.y = Math.max(0, Math.min(2.5, controls.target.y));
-    controls.maxDistance = fitGroundMaxDistance(); // v2.28.1 whole border at full out, any viewport
   }
   controls?.update();
+  // v2.29.0 — infinite ground: plane + dome + shadow light follow
+  // the focus (plane snapped to the 5-unit major grid; shader grid
+  // is world-space so it never swims). Shadows work far from home.
+  if (controls) {
+    const tx = controls.target.x, tz = controls.target.z;
+    if (benchMeshRef) { benchMeshRef.position.x = Math.round(tx / 5) * 5; benchMeshRef.position.z = Math.round(tz / 5) * 5; }
+    if (skyDomeRef && camera) { skyDomeRef.position.set(camera.position.x, 0, camera.position.z); }
+    if (keyLightRef) { keyLightRef.position.set(tx - 5, 11, tz + 7); keyLightRef.target.position.set(tx, 0, tz); }
+  }
 
   // Smooth Ground Clearance Guard (never call lookAt here so OrbitControls zoom/orbit never jams!)
   if (controls && camera) {
