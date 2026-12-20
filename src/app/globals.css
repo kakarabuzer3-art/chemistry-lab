@@ -4207,3 +4207,27 @@ body.is-resizing-panel * {
 }
 .tm-clock > span { white-space: nowrap; }
 .tm-clock .tm-dot { display: none; }
+
+/* v2.32.1 — SMALL Timer (Abuzer: chota option, lab jagah na pakre).
+   Chip 42px/198px -> 30px/~130px; open panel 220px -> 172px with a
+   smaller dial/presets; choosing a preset auto-collapses to the chip. */
+.time-machine { width: 172px; padding: 7px 8px 8px; border-radius: 11px; bottom: 14px; }
+.tm-chip {
+  height: 30px; padding: 0 10px; border-radius: 9px;
+  border-width: 1.5px; font-size: 12px;
+}
+.tm-head { margin-bottom: 3px; }
+.tm-eyebrow { font-size: 9px; }
+.tm-collapse { width: 18px; height: 18px; font-size: 12px; }
+.time-machine .tm-dial { width: 64px; height: 64px; margin: 0 auto 3px; }
+.time-machine .tm-tick { width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; transform: rotate(var(--a)) translateY(-27px); }
+.time-machine .tm-needle { height: 24px; }
+.time-machine .tm-centre { width: 36px; height: 36px; margin: -18px 0 0 -18px; }
+.time-machine .tm-speed { font-size: 12px; }
+.tm-centre-sub { font-size: 6px; }
+.tm-clock { font-size: 10.5px; margin-bottom: 4px; }
+.tm-presets { gap: 3px; margin-bottom: 4px; }
+.tm-preset { min-width: 26px; height: 20px; padding: 0 4px; font-size: 10px; }
+.tm-controls { gap: 4px; margin-bottom: 0; }
+.tm-start, .tm-reset { height: 24px; font-size: 11px; }
+.tm-hint { display: none; }
