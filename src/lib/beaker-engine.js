@@ -4436,6 +4436,7 @@ function getMountedThermometerY(item) {
   if (item.type === "burner") {
     return (item.burnerState?.crownWorldY ?? 1.48) + 0.12;
   }
+  if (item.type === "freezer") return (item.freezerState?.plateTopY ?? 0.58) + 0.35; // v2.32.2 bulb in cold air
   const hW = item.preset.heightMm * SCALE_FACTOR;
   if (item.type === "gaschamber") {
     return getVesselBaseY(item) + hW * 0.56;
@@ -9387,7 +9388,7 @@ function stopFreezerHum(fz) {
 function stopAllFreezerHums() {
   for (const fz of getActiveFreezers()) stopFreezerHum(fz);
 }
-function setFreezerSetpoint(fz, setpointC, { announce = false } = {}) {
+function setFreezerSetpoint(fz, setpointC, { announce = false, startCooling = false } = {}) {
   if (!fz?.freezerState) return null;
   if (fz.freezerState.locked) { showToast("🔒 Freezer controls are locked — tap Lock to unlock"); return fz.freezerState.setpointC; }
   const raw = Number(setpointC);
@@ -9397,9 +9398,19 @@ function setFreezerSetpoint(fz, setpointC, { announce = false } = {}) {
     showToast("⚠️ Absolute zero is −273.15 °C (0 K) — nothing can be colder. Setpoint held at −273.15 °C.", 4200);
   }
   fz.freezerState.setpointC = clamped;
+  // v2.32.2 — Abuzer: preset dabate hi cooling shuru honi chahiye.
+  // Pehle preset sirf setpoint badalta tha, freezer OFF rehta tha aur
+  // temperature 21.5 par atka rehta tha. Choosing a temperature now
+  // turns cooling ON (STOP COOLING still turns it off explicitly).
+  const turnedOn = (announce || startCooling) && !fz.freezerState.on;
+  if (announce || startCooling) {
+    fz.freezerState.on = true;
+    startFreezerHum(fz);
+  }
   syncFreezer3DVisuals(fz);
   syncFreezerControlRoomUI();
-  if (announce && raw >= FREEZER_MIN_C) showToast(`Freezer setpoint ${formatBurnerTemp(clamped, burnerTempUnit, 1)} (${freezerZoneLabel(clamped)})`);
+  if (announce && raw >= FREEZER_MIN_C) showToast(`❄ Lab Freezer ${fz.id} COOLING ON → ${formatBurnerTemp(clamped, burnerTempUnit, 1)} (${freezerZoneLabel(clamped)}) — watch Actual temperature fall`, 4200);
+  else if (turnedOn) showToast(`❄ Lab Freezer ${fz.id} COOLING ON → ${formatBurnerTemp(clamped, burnerTempUnit, 1)}`, 3200);
   return clamped;
 }
 function syncFreezerControlRoomUI() {
@@ -9425,8 +9436,8 @@ function syncFreezerControlRoomUI() {
   const st = fz.freezerState;
   const vessel = getVesselMountedOnFreezer(fz.id);
   if (statusEl) statusEl.textContent = st.on
-    ? `${freezerZoneLabel(st.setpointC)} · ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)}`
-    : "STANDBY";
+    ? `● COOLING · Actual ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)}`
+    : "○ OFF · press START COOLING"; // v2.32.2 beginner-clear
   if (unitEl) unitEl.textContent = `Freezer ${fz.id}`;
   if (powerLabel) powerLabel.textContent = st.on ? "STOP COOLING" : "START COOLING";
   if (powerBtn) powerBtn.setAttribute("aria-pressed", String(st.on));
@@ -16151,6 +16162,11 @@ function vesselOnBurner(burnerId) {
 function resolveThermometerProbe() {
   const mounted = thermometerMountedContainerId ? activeApparatusMap.get(thermometerMountedContainerId) : null;
   const target = thermometerTargetApparatus && !thermometerTargetApparatus.deleted ? thermometerTargetApparatus : null;
+  // v2.32.2 — thermometer dropped directly into the freezer reads
+  // freezer AIR (was: freezer has no liquid, so it fell back to room
+  // temperature and never went minus).
+  if (mounted && !mounted.deleted && mounted.type === "freezer") return { item: mounted, kind: "freezer" };
+  if (target && target.type === "freezer") return { item: target, kind: "freezer" };
   if (mounted && !mounted.deleted && mounted.type !== "burner") return { item: mounted, kind: "vessel" };
   if (target && target.type !== "burner") return { item: target, kind: "vessel" };
   const burner = (mounted && mounted.type === "burner") ? mounted : (target && target.type === "burner" ? target : null);
@@ -16246,7 +16262,9 @@ function updateThermometerHud(force = false) {
     const zoneInfo = getThermalZoneInfo(cVal, !noLiquid);
     // v2.15.10 — empty vessel says NO LIQUID in EVERY state (room temp,
     // heating, extreme); open flame says FLAME TEMP, never a vessel zone.
-    zoneLabel.textContent = probe.kind === "flame"
+    zoneLabel.textContent = probe.kind === "freezer"
+      ? `FREEZER AIR · ${probeVessel.freezerState?.on ? "COOLING" : "OFF"}`
+      : probe.kind === "flame"
       ? `FLAME TEMP · OPEN FLAME`
       : noLiquid
         ? `NO LIQUID · GLASS/AIR TEMP`
@@ -16255,7 +16273,8 @@ function updateThermometerHud(force = false) {
     // so two displays side by side are never confused.
     const vesselLabel = $("#thermometer-vessel-label");
     if (vesselLabel) {
-      const txt = probe.kind === "flame" ? "THERMOMETER · OPEN FLAME"
+      const txt = probe.kind === "freezer" ? `THERMOMETER · FREEZER AIR (${probeVessel.id})`
+        : probe.kind === "flame" ? "THERMOMETER · OPEN FLAME"
         : probeVessel ? `THERMOMETER · ${getApparatusDisplayName(probeVessel)} (${probeVessel.id})`
         : "THERMOMETER · PROBE IN HAND";
       if (vesselLabel.textContent !== txt) vesselLabel.textContent = txt;
@@ -16380,7 +16399,9 @@ function updateThermometerHud(force = false) {
   const targetBadge = $("#thermometer-target-badge");
   if (targetBadge) {
     if (target) {
-      if (target.type === "burner") {
+      if (target.type === "freezer") {
+        targetBadge.textContent = `Freezer air · Set ${formatBurnerTemp(target.freezerState.setpointC, burnerTempUnit, 1)}`;
+      } else if (target.type === "burner") {
         const w = Math.round(computeBurnerPowerW(target));
         const st = w > 0 ? `FLAME ${w} W` : "STANDBY";
         targetBadge.textContent = `Open Flame · ${st}`;
@@ -19915,7 +19936,9 @@ function onPointerUp(evt) {
         draggedItem.group.position.set(targetFreezer.position.x, baseY, targetFreezer.position.z);
         syncFreezerControlRoomUI();
         if (activeDragSession.moved) {
-          showToast(`${getApparatusDisplayName(draggedItem)} set in Lab Freezer ${targetFreezer.id}`);
+          showToast(targetFreezer.freezerState?.on
+            ? `${getApparatusDisplayName(draggedItem)} set in Lab Freezer ${targetFreezer.id} — cooling`
+            : `${getApparatusDisplayName(draggedItem)} set in Lab Freezer ${targetFreezer.id} — freezer is OFF, press START COOLING or choose the -20 preset`, 4600); // v2.32.2
         }
       }
     }
@@ -21079,7 +21102,7 @@ function bindEventListeners() {
   });
   on($("#freezer-temp-slider"), "input", evt => {
     const fz = ensureFreezer();
-    if (fz) setFreezerSetpoint(fz, Number(evt.target.value));
+    if (fz) setFreezerSetpoint(fz, Number(evt.target.value), { startCooling: true }); // v2.32.2
   });
   document.querySelectorAll("[data-freezer-preset]").forEach(btn => {
     on(btn, "click", () => {
@@ -22774,6 +22797,13 @@ function renderLoop() {
     } else {
       currentMeasuredTempC = flameTargetC;
     }
+  } else if (probeResolution.kind === "freezer" && probeTarget?.freezerState) {
+    isManualTempSet = false;
+    const airC = probeTarget.freezerState.actualC;
+    if (currentMeasuredTempC !== airC) {
+      currentMeasuredTempC = airC;
+      autoSwitchModuleForTemp(currentMeasuredTempC);
+    }
   } else if (probeTarget && (probeTarget.liquid || probeTarget.gasState)) {
     // v2.15.9 — single source of truth: the probe reads the vessel's own
     // temperature exactly (no lag chase), so HUD, badge and panel agree.
@@ -22797,7 +22827,10 @@ function renderLoop() {
   }
 
   // Smooth physical liquid expansion / contraction in thermometer stem & live HUD sync (°C / °F / Kelvin)
-  if (isThermometerToolActive || selectedApparatusId === "thermometer") {
+  // v2.32.2 — dipped thermometer HUD must keep falling to minus even
+  // when the freezer panel is selected (was: hero froze at 0.00 while
+  // the vessel/freezer displays showed -19.8).
+  if (isThermometerToolActive || selectedApparatusId === "thermometer" || thermometerMountedContainerId) {
     // v2.15.9 — display = measured exactly (the old smoothing was the
     // second lag that made HUD/badge/panel disagree at 50x).
     if (displayTempC !== currentMeasuredTempC) {
