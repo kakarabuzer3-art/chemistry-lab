@@ -4231,3 +4231,37 @@ body.is-resizing-panel * {
 .tm-controls { gap: 4px; margin-bottom: 0; }
 .tm-start, .tm-reset { height: 24px; font-size: 11px; }
 .tm-hint { display: none; }
+
+/* ── v2.33.0 — mobile responsive + touch drag (Abuzer: mobile par drag-drop
+   nahi ho raha tha). Root cause proven locally: equipment cards had
+   touch-action:auto inside the scrolling panel, so the browser took the
+   finger gesture for panel scroll and fired pointercancel — the dock drag
+   died after one move. Cards now own their touch gesture (drag works);
+   panel still scrolls from header/gaps/details. Tap a card also adds it
+   (engine), so drag is never the only way on a phone. */
+.app-shell { height: 100dvh; }
+@media (width <= 760px) {
+  body { touch-action: manipulation; }
+  .measuring-card { touch-action: none; -webkit-tap-highlight-color: transparent; }
+  .control-panel.is-compact { max-height: min(56dvh, 520px); }
+  .panel-content { touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  /* Chips move out of the bottom panel's way (they painted over it). */
+  .lab-recycle-hub { top: 56px; bottom: auto; left: max(12px, env(safe-area-inset-left)); min-height: 40px; }
+  .time-machine { top: max(12px, env(safe-area-inset-top)); bottom: auto; left: auto; right: max(12px, env(safe-area-inset-right)); }
+  .time-machine:not(.is-collapsed) { top: 56px; bottom: auto; left: auto; right: max(12px, env(safe-area-inset-right)); }
+  .tm-chip { min-height: 40px; }
+  .panel-reopen { top: 56px; min-height: 40px; }
+  .lab-guide-trigger { min-height: 40px; }
+  .toast { top: 104px; bottom: auto; }
+  .lab-recycle-drawer { top: 104px; bottom: auto; }
+  /* Finger-size tap targets + no iOS focus zoom (16px inputs). */
+  .control-panel button, .control-panel select, .control-panel input { min-height: 40px; }
+  .control-panel select, .control-panel input { font-size: 16px; }
+  #panel-collapse, #lab-sound-toggle { width: 40px; height: 40px; min-width: 40px; }
+  .tm-preset { min-height: 32px; min-width: 34px; }
+  .tm-collapse { width: 32px; height: 32px; }
+  /* HUDs compact: never the full phone width. */
+  .thermometer-telemetry-chassis.thermometer-floating-hud { width: min(300px, calc(100vw - 24px)); max-width: calc(100vw - 24px); top: 104px; }
+  .ph-floating-hud { width: min(260px, calc(100vw - 24px)); max-width: calc(100vw - 24px); top: 104px; }
+  .pipette-floating-hud { max-width: calc(100vw - 24px); }
+}
