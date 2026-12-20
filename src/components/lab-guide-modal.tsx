@@ -94,6 +94,9 @@ export default function LabGuideModal() {
                   <li>
                     <strong>Orbit &amp; Zoom — no limits:</strong> Drag the dark bench background to orbit around the pointed area; scroll zooms to your cursor anywhere — the ground has no border and no edge, equipment and tools can be placed and used as far out as you like, for everything we add in future too. Zoom out goes very far (about 22 wheel notches from home to the widest view), right-drag pans anywhere, double-click equipment or empty ground to set the focus point there. <strong>Timer:</strong> the small <strong>⏱ Timer</strong> chip at the bottom-left shows lab speed and the lab clock — click it to open the dial and presets (pause to 50×), Start/Stop and Reset clock; choosing a speed closes it back to the small chip. Thermometer and pH displays close with their ✕ button or Escape and stay closed until you pick the tool again. Heating, cooling, freezing, boiling and reactions run at Timer speed; the camera stays real-time.</li>
                   <li>
+                    <strong>On a phone:</strong> tap an equipment card to add it to the bench (or drag the card up onto the bench), drag equipment with one finger to move it, drag the empty bench to orbit, and pinch with two fingers to zoom. The Timer chip sits at the top-right and the Recycle Bin under the Lab Guide on small screens.
+                  </li>
+                  <li>
                     <strong>Move Apparatus:</strong> Drag any beaker, flask, test tube, or burner across the bench (with live collision avoidance).
                   </li>
                   <li>
