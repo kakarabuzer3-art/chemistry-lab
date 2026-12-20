@@ -11206,6 +11206,10 @@ let reticleDiscMesh = null;
 let isCurrentDropValid = true;
 let collidingTargetId = null;
 let dockDragSession = null;
+let lastDockDragEndAt = 0; // v2.33.0
+let lastPointerType = "mouse"; // v2.33.0 tap-to-add on touch
+let lastTapAddAt = 0; // v2.33.0
+let syntheticTapAdd = false; // v2.33.0
 
 const $ = sel => document.querySelector(sel);
 
@@ -11357,6 +11361,7 @@ function startDockDrag(evt, type = activeApparatusType, capacity = $("#capacity-
   const rEff = preset ? getApparatusWorldRadius(preset) : 0.42;
 
   dockDragSession = {
+    pointerId: evt.pointerId, // v2.33.0 touch drag owner
     startX: evt.clientX,
     startY: evt.clientY,
     hasMoved: false,
@@ -11376,6 +11381,7 @@ function isPointerOverRightControlDock(evt) {
 
 function handleDockDragMove(evt) {
   if (!dockDragSession) return;
+  if (evt?.pointerId != null && dockDragSession.pointerId != null && evt.pointerId !== dockDragSession.pointerId) return; // v2.33.0
   const dx = evt.clientX - dockDragSession.startX;
   const dy = evt.clientY - dockDragSession.startY;
 
@@ -11511,6 +11517,8 @@ function handleDockDragMove(evt) {
 
 function handleDockDragEnd(evt) {
   if (!dockDragSession) return;
+  if (evt?.pointerId != null && dockDragSession.pointerId != null && evt.pointerId !== dockDragSession.pointerId) return; // v2.33.0 other finger lifting ends nothing
+  if (dockDragSession.hasMoved) lastDockDragEndAt = performance.now(); // v2.33.0 suppress tap-add after a real drag
   const ghost = $("#drag-ghost");
   if (ghost) {
     ghost.hidden = true;
@@ -12058,7 +12066,7 @@ function focusCameraOnApparatus(record) {
   const targetPt = new THREE.Vector3(record.position.x, baseY + hW * 0.45, record.position.z);
 
   // Proportional focus distance for micro vs macro glassware (Ultra Close-up view)
-  const targetDist = Math.max(0.65, rW * 4.2 + hW * 2.2);
+  const targetDist = Math.max(0.65, (rW * 4.2 + hW * 2.2) * ((camera.aspect || 1) < 1 ? 1.45 : 1)); // v2.33.0 portrait focus fits width
   if (offset.length() < 0.1) {
     offset.set(targetDist * 0.8, targetDist * 0.6, targetDist * 0.9);
   } else {
@@ -12123,7 +12131,21 @@ function autoFrameScene({ animate = true, captureBoot = false } = {}) {
 
   const center = new THREE.Vector3((minX + maxX) / 2, Math.max(0.35, maxH * 0.28), (minZ + maxZ) / 2);
   const span = Math.max(maxX - minX, maxZ - minZ);
-  const distance = Math.min(14, Math.max(6.5, span * 1.25 + maxH * 0.5 + 2.6)); // v2.27.0 boot leaves zoom-out headroom to maxDistance 20 (was ~18.7, clamped dead)
+  let distance = Math.min(14, Math.max(6.5, span * 1.25 + maxH * 0.5 + 2.6)); // v2.27.0 boot leaves zoom-out headroom to maxDistance 20 (was ~18.7, clamped dead)
+  // v2.33.0 — portrait phones: horizontal FOV shrinks with aspect, so the
+  // same distance cut the bench at both screen edges (beaker/flask half
+  // off-screen, drag targets under the finger at the edge). Pull back
+  // until the apparatus span fits the width with margin.
+  const aspect = camera.aspect || 1;
+  if (aspect < 1.1) {
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov || 38) * 0.5);
+    const fitWidth = (span * 0.34 + 0.4) / Math.max(0.05, halfTan * aspect); // projected span, tuned on 414x896 probe
+    distance = Math.min(24, Math.max(distance, fitWidth));
+  }
+  // v2.33.0 — portrait: bottom panel covers the lower screen, so aim the
+  // camera a little below the bench; equipment then sits in the open
+  // upper area instead of behind the panel.
+  if ((camera.aspect || 1) < 1) center.y -= 1.0;
   const dir = new THREE.Vector3(0.82, 0.62, 1.05).normalize();
   const endPos = center.clone().addScaledVector(dir, distance);
   if (captureBoot) bootCameraState = { pos: endPos.clone(), target: center.clone() }; // v2.21.3
@@ -17812,6 +17834,9 @@ function resolveDragTargetXZ(evt, session, fallbackX, fallbackZ) {
 
 function onPointerDown(evt) {
   if (!renderer) return;
+  // v2.33.0 — a second finger mid-drag must not start a new session/orbit
+  // and teleport the equipment (pinch from empty bench still works).
+  if (activeDragSession && evt.pointerId !== activeDragSession.pointerId) return;
 
   // Ignore 3D clicks if pointer is over any UI controls / dock / HUD
   if (evt.target?.closest && evt.target.closest("#control-panel, .floating-hud, .pipette-floating-hud, .thermometer-floating-hud, .ph-floating-hud, #recycle-drawer, .lab-recycle-hub, .lab-recycle-drawer, .apparatus-action-dock, #top-bar")) {
@@ -18695,6 +18720,8 @@ function onPointerMove(evt) {
 const _dragObstacles = [];
 
 function updatePointerInteractions(evt) {
+  // v2.33.0 — only the finger that started the drag moves the equipment.
+  if (activeDragSession && evt?.pointerId != null && evt.pointerId !== activeDragSession.pointerId) return;
   // If pointer is interacting with UI panels/HUD, do not alter 3D tool tracking
   if (evt?.target?.closest && evt.target.closest("#control-panel, .floating-hud, #recycle-drawer, .apparatus-action-dock, #top-bar")) {
     return;
@@ -20291,6 +20318,30 @@ function bindEventListeners() {
         card.click();
       }
     });
+  });
+
+  // v2.33.0 — mobile tap-to-add: double-click and card-drag are hard on a
+  // phone, so a touch tap on an equipment card adds/activates it (same
+  // code path as double-click). Desktop mouse behaviour is unchanged.
+  on(window, "pointerdown", evt => { lastPointerType = evt.pointerType || "mouse"; }, true);
+  on(document, "dblclick", evt => {
+    // A real double-tap also fires dblclick after our tap-add: swallow it
+    // so one double-tap never adds twice. Our synthetic dispatch passes.
+    if (!syntheticTapAdd && lastPointerType === "touch" && performance.now() - lastTapAddAt < 800
+        && evt.target?.closest?.(".measuring-card")) {
+      evt.stopPropagation(); evt.preventDefault();
+    }
+  }, true);
+  on(document, "click", evt => {
+    if (lastPointerType !== "touch" || window.innerWidth > 820) return;
+    if (performance.now() - lastDockDragEndAt < 500) return; // was a drag, not a tap
+    if (evt.target?.closest?.("select, button, input, a")) return; // card controls keep their job
+    const card = evt.target?.closest?.(".measuring-card");
+    if (!card) return;
+    lastTapAddAt = performance.now();
+    syntheticTapAdd = true;
+    try { card.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })); }
+    finally { syntheticTapAdd = false; }
   });
 
   // 2. Measuring Equipment Cards: Beaker (Click, DblClick, Drag, and Specs)
@@ -23116,6 +23167,10 @@ function initLabStage() {
     sceneResizeObserver = new ResizeObserver(handleResize);
     sceneResizeObserver.observe(container);
     window.addEventListener("resize", () => { handleResize(); layoutMeterHuds(); }, { passive: true, signal: labAbortController?.signal }); // v2.23.0 HUDs re-layout
+    // v2.33.0 — rotating the phone reframes the bench for the new shape.
+    window.addEventListener("orientationchange", () => {
+      setTimeout(() => { handleResize(); if (window.innerWidth <= 900) autoFrameScene({ animate: !prefersReducedMotion }); }, 350);
+    }, { passive: true, signal: labAbortController?.signal });
     window.addEventListener("beforeunload", disposeLabStage, { signal: labAbortController?.signal });
 
     renderLoop();
