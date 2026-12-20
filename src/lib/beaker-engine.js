@@ -903,6 +903,25 @@ let phMeterTargetApparatus = null;
 let currentMeasuredPh = null;
 let phStableLastPh = null; let phStableSinceMs = 0; // v2.15.11
 let phProbeDamaged = false; // v2.16.1 — pH glass bulb cracked below −5 °C (real: DO NOT FREEZE, storage 0…50 °C)
+// v2.32.1 — display dismissed by ✕/Escape stays closed. Root cause of
+// Abuzer's "close nahi hote": ✕ only parked the tool, but a dipped probe
+// keeps mountedContainerId and the per-frame HUD update re-showed the
+// display because mounted counted as visible. Dismissed is separate
+// state, cleared only by explicit re-pick (card/resting click) or re-dip.
+let thermometerHudDismissed = false;
+let phHudDismissed = false;
+function closeThermometerDisplay() {
+  thermometerHudDismissed = true;
+  const hud = document.querySelector("#thermometer-hud");
+  if (hud) hud.hidden = true;
+  layoutMeterHuds();
+}
+function closePhDisplay() {
+  phHudDismissed = true;
+  const hud = document.querySelector("#ph-hud");
+  if (hud) hud.hidden = true;
+  layoutMeterHuds();
+}
 
 // --- SPATULA & SOLID STATE (v2.17.0) ---
 let isSpatulaToolActive = false;
@@ -14862,6 +14881,7 @@ function toggleThermometerTool(forceState) {
   isThermometerToolActive = typeof forceState === "boolean" ? forceState : !isThermometerToolActive;
 
   if (isThermometerToolActive) {
+    thermometerHudDismissed = false; // v2.32.1 explicit re-pick reopens
     toolPlaced.thermometer = true; savePlacedTools(); // v2.20.0
     if (isPlacementActive) togglePlacementMode(false);
     // v2.14.6 — one tool in hand: activating the thermometer parks the syringe.
@@ -14895,9 +14915,9 @@ function toggleThermometerTool(forceState) {
 
   sceneElem?.classList.toggle("is-thermometer", isThermometerToolActive);
   if (hud) {
-    const isThermometerInUse = (isThermometerToolActive && isThermometerHeld) ||
+    const isThermometerInUse = !thermometerHudDismissed && ((isThermometerToolActive && isThermometerHeld) ||
       Boolean(thermometerMountedContainerId) || // v2.20.0 dipped stays + reads
-      (activeDragSession && activeDragSession.toolType === "thermometer");
+      (activeDragSession && activeDragSession.toolType === "thermometer"));
     hud.hidden = !isThermometerInUse;
   }
 
@@ -15689,7 +15709,7 @@ function updatePhHud() {
   // hand (prompt state); hidden only when parked on bench, closed with
   // ✕/Escape, or another tool takes over.
   const dipped = Boolean(phMeterMountedContainerId); // v2.20.0 dipped probe stays + reads
-  hud.hidden = !(dipped || (isPhMeterToolActive && isPhMeterHeld));
+  hud.hidden = phHudDismissed || !(dipped || (isPhMeterToolActive && isPhMeterHeld)); // v2.32.1
   if (!dipped) {
     renderPhSmartCard(null);
     drawPhScreen(null, "#d8b978");
@@ -15835,6 +15855,7 @@ function mountPhProbe(item, { announce = true } = {}) {
     return false;
   }
   ensureLiquidChemistry(item);
+  phHudDismissed = false; // v2.32.1 explicit re-dip reopens
   isPhMeterHeld = false;
   phMeterMountedContainerId = item.id;
   phMeterTargetApparatus = item;
@@ -15891,6 +15912,7 @@ function findAutoPhTarget() {
 function togglePhMeterTool(forceState) {
   const nextActive = typeof forceState === "boolean" ? forceState : !isPhMeterToolActive;
   if (nextActive && isPhMeterToolActive && phMeterMountedContainerId) {
+    phHudDismissed = false; // v2.32.1 explicit re-pick reopens
     // Card click while already dipped: keep the reading, do not ornk it out.
     if (phMeter3DGroup) phMeter3DGroup.visible = true;
     updatePhHud();
@@ -15898,6 +15920,7 @@ function togglePhMeterTool(forceState) {
   }
   isPhMeterToolActive = nextActive;
   if (isPhMeterToolActive) {
+    phHudDismissed = false; // v2.32.1 explicit re-pick reopens
     toolPlaced.phmeter = true; savePlacedTools(); // v2.20.0
     // v2.16.1 — reselecting after freeze damage fits a fresh probe.
     if (phProbeDamaged) {
@@ -16378,10 +16401,11 @@ function updateThermometerHud(force = false) {
   // 5. Intelligent Display Visibility & Psychological Glow Classes
   const hud = $("#thermometer-hud");
   if (hud) {
-    const isThermometerInUse = (isThermometerToolActive && isThermometerHeld) ||
+    const isThermometerInUse = !thermometerHudDismissed && ((isThermometerToolActive && isThermometerHeld) ||
       Boolean(thermometerMountedContainerId) || // v2.20.0 dipped stays + reads
-      (activeDragSession && activeDragSession.toolType === "thermometer");
+      (activeDragSession && activeDragSession.toolType === "thermometer"));
     hud.hidden = !isThermometerInUse;
+    layoutMeterHuds(); // v2.32.1 pH slides back when thermometer closes
 
     const nextGlowClass = cVal <= 0
       ? "glow-cryo"
@@ -18102,6 +18126,7 @@ function onPointerDown(evt) {
   if (!anyToolHeld && toolPlaced.phmeter && !isPhMeterHeld && phMeter3DGroup && phMeter3DGroup.visible) {
     const phHits = toolHit(phMeter3DGroup);
     if (phHits) {
+      phHudDismissed = false; // v2.32.1 explicit re-pick reopens
       if (!isPhMeterToolActive) togglePhMeterTool(true); // v2.20.0
       evt.preventDefault();
       evt.stopImmediatePropagation();
@@ -18133,6 +18158,7 @@ function onPointerDown(evt) {
   if (!anyToolHeld && toolPlaced.thermometer && !isThermometerHeld && thermometer3DGroup && thermometer3DGroup.visible) {
     const thermHits = toolHit(thermometer3DGroup);
     if (thermHits) {
+      thermometerHudDismissed = false; // v2.32.1 explicit re-pick reopens
       if (!isThermometerToolActive) toggleThermometerTool(true); // v2.20.0
       evt.preventDefault();
       evt.stopImmediatePropagation();
@@ -20888,7 +20914,7 @@ function bindEventListeners() {
   });
   on($("#thermal-boil-btn"), "click", () => setApparatusTemperature(null, 100));
   on($("#thermal-ice-btn"), "click", () => setApparatusTemperature(null, 0));
-  on($("#thermometer-exit-btn"), "click", () => toggleThermometerTool(false));
+  on($("#thermometer-exit-btn"), "click", () => closeThermometerDisplay()); // v2.32.1
 
   // Thermometer Studio & Navigation Handlers
   on($("#thermometer-back-btn"), "click", () => {
@@ -21336,7 +21362,7 @@ function bindEventListeners() {
     cylinderText: document.querySelector("#cylinder-status-line")?.textContent ?? null,
     toast: document.querySelector("#toast")?.textContent ?? "",
   });
-  on($("#ph-exit-btn"), "click", () => togglePhMeterTool(false));
+  on($("#ph-exit-btn"), "click", () => closePhDisplay()); // v2.32.1
   initPhExplorer(); // v2.15.5 — 118-element pH explorer (control display)
 
   // Dose Presets Pills (1 mL .. 1000 mL, 5 L, All)
@@ -21613,6 +21639,10 @@ function bindEventListeners() {
     }
 
     if (evt.key === "Escape") {
+      // v2.32.1 — Escape closes meter displays and they stay closed,
+      // even when both probes are parked dipped (neither tool active).
+      if (!$("#thermometer-hud")?.hidden) closeThermometerDisplay();
+      if (!$("#ph-hud")?.hidden) closePhDisplay();
       if (isPipetteToolActive) {
         evt.preventDefault();
         togglePipetteTool(false);
@@ -22177,7 +22207,7 @@ function initTimeMachineUI() {
       </div>
       <p class="tm-hint">Heating · cooling · freezing · boiling · reactions — everything in the lab runs at this speed. Camera and rotation stay real-time.</p>
     </div>
-    <button type="button" class="tm-chip" id="tm-chip" hidden title="Open the Timer — lab speed and clock" aria-label="Open the Timer">⏱ Timer · <span id="tm-chip-speed">1×</span> · Lab <span id="tm-chip-clock">00:00</span></button>`;
+    <button type="button" class="tm-chip" id="tm-chip" hidden title="Open the Timer — lab speed and clock" aria-label="Open the Timer">⏱ Timer <span id="tm-chip-speed">1×</span> <span id="tm-chip-clock">00:00</span></button>`;
   document.body.appendChild(el);
   timeMachineEl = el;
   timeMachineNeedleEl = el.querySelector("#tm-needle");
@@ -22187,7 +22217,16 @@ function initTimeMachineUI() {
   timeMachineChipEl = el.querySelector("#tm-chip");
 
   el.querySelectorAll(".tm-preset").forEach(btn => {
-    btn.addEventListener("click", () => setTimeScale(Number(btn.dataset.scale)));
+    btn.addEventListener("click", () => {
+      setTimeScale(Number(btn.dataset.scale));
+      // v2.32.1 — small Timer: choosing a speed collapses back to the
+      // chip so the panel never keeps lab space.
+      setTimeout(() => {
+        el.classList.add("is-collapsed");
+        timeMachineChipEl.hidden = false;
+        try { localStorage.setItem("lab_tm_open", "0"); } catch {}
+      }, 350);
+    });
   });
   timeMachineStartBtnEl = el.querySelector("#tm-start");
   el.querySelector("#tm-start").addEventListener("click", () => toggleTimeMachineRunning());
