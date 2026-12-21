@@ -1,4 +1,5 @@
 import ChemistryLabApp from "@/components/chemistry-lab-app";
+import { legacyMarkup } from "@/lib/legacy-markup";
 import dynamic from "next/dynamic";
 // v2.34.0 lazy: guide modal out of first load
 const LabGuideModal = dynamic(() => import("@/components/lab-guide-modal"));
@@ -18,6 +19,8 @@ export default function HomePage() {
           thermal shock physics.
         </p>
       </header>
+      <div id="chemistry-lab-root" className="min-h-dvh w-full bg-[#090c0d]"
+        dangerouslySetInnerHTML={{ __html: legacyMarkup }} />
       <ChemistryLabApp />
       <LabGuideModal />
     </>
