@@ -22181,7 +22181,7 @@ function initCameraAndControls(container) {
   controls.minDistance = 0.8;     // v2.27.0 close readable, still outside glass
   controls.maxDistance = 250;     // v2.29.0 open zoom-out, no border to fit
   controls.minPolarAngle = 0.06;
-  controls.maxPolarAngle = Math.PI * 0.445;
+  controls.maxPolarAngle = Math.PI * 0.498; // v2.34.1 full low side view to ground level, no stuck point (was 0.445 = 80deg)
   controls.target.set(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z); // v2.21.3
   controls.update();
 
