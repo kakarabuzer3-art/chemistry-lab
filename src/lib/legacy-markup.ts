@@ -216,7 +216,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.33.0 · 2026-12-20</span>
+              <span class="version-text">v2.33.1 · 2026-12-21</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -1663,4 +1663,7 @@ export const legacyMarkup = `<main class="app-shell">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       <span>Dock</span>
     </button>
+
+    <!-- v2.33.1 — empty bench must never read as a broken empty grid -->
+    <div class="empty-bench-hint" id="empty-bench-hint" hidden>Bench is empty — tap equipment in the Dock to add it.</div>
   </main>`;

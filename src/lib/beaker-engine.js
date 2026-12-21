@@ -12110,10 +12110,12 @@ function autoFrameScene({ animate = true, captureBoot = false } = {}) {
       pos: new THREE.Vector3(BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z),
       target: new THREE.Vector3(BOOT_CAMERA_TARGET.x, BOOT_CAMERA_TARGET.y, BOOT_CAMERA_TARGET.z),
     };
-    if (!animate || prefersReducedMotion) {
-      controls.target.set(0, 0.35, 0);
-      controls.update();
-    }
+    // v2.33.1 — empty bench: frame the bench centre itself, never
+    // wherever the camera happened to be pointing.
+    controls.target.set(0, 0.35, 0);
+    camera.position.set(BOOT_CAMERA_POS.x, BOOT_CAMERA_POS.y, BOOT_CAMERA_POS.z);
+    camera.lookAt(controls.target);
+    controls.update();
     return;
   }
 
@@ -12140,12 +12142,12 @@ function autoFrameScene({ animate = true, captureBoot = false } = {}) {
   if (aspect < 1.1) {
     const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov || 38) * 0.5);
     const fitWidth = (span * 0.34 + 0.4) / Math.max(0.05, halfTan * aspect); // projected span, tuned on 414x896 probe
-    distance = Math.min(24, Math.max(distance, fitWidth));
+    distance = Math.min(90, Math.max(distance, fitWidth)); // v2.33.1 cap 24 left far-spread benches off-screen on phones
   }
   // v2.33.0 — portrait: bottom panel covers the lower screen, so aim the
   // camera a little below the bench; equipment then sits in the open
   // upper area instead of behind the panel.
-  if ((camera.aspect || 1) < 1) center.y -= 1.0;
+  if ((camera.aspect || 1) < 1) center.y -= 1.35; // v2.33.1 sheet is 42% — keep equipment bases above it
   const dir = new THREE.Vector3(0.82, 0.62, 1.05).normalize();
   const endPos = center.clone().addScaledVector(dir, distance);
   if (captureBoot) bootCameraState = { pos: endPos.clone(), target: center.clone() }; // v2.21.3
@@ -17502,7 +17504,23 @@ function renderRecycleList() {
   `).join("");
 }
 
+// v2.33.1 — Abuzer iPhone screenshot: empty bench + collapsed dock read
+// as a broken empty grid. Show a plain beginner hint while bench empty.
+function syncEmptyBenchHint() {
+  const hint = $("#empty-bench-hint");
+  if (!hint) return;
+  const empty = getAllActiveApparatus().length === 0;
+  hint.hidden = !empty;
+  if (empty) {
+    const panelHidden = $("#control-panel")?.classList.contains("is-hidden");
+    hint.textContent = panelHidden
+      ? "Bench is empty — tap Dock, then tap equipment to add it."
+      : "Bench is empty — tap equipment in the Dock to add it.";
+  }
+}
+
 function updateUI() {
+  syncEmptyBenchHint(); // v2.33.1
   syncPipetteCardStatus(); // v2.14.11 — card pill follows HELD vs PARKED, not only ACTIVE
   renderInventoryList();
   renderRecycleList();
@@ -21825,6 +21843,7 @@ function bindEventListeners() {
     panel?.classList.add("is-hidden");
     document.body.classList.add("lab-panel-hidden"); // v2.27.0 scene reclaims dock width
     if (reopenBtn) reopenBtn.hidden = false;
+    syncEmptyBenchHint(); // v2.33.1 hint wording follows dock state
     handleResize(); // v2.27.1 scene width changed — renderer/aspect now
   });
 
@@ -21841,6 +21860,7 @@ function bindEventListeners() {
     panel?.classList.remove("is-hidden");
     document.body.classList.remove("lab-panel-hidden");
     if (reopenBtn) reopenBtn.hidden = true;
+    syncEmptyBenchHint(); // v2.33.1
     handleResize(); // v2.27.1 scene width changed back
   });
 
