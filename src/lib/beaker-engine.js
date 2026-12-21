@@ -314,7 +314,29 @@ function equipmentLimitsText(type) {
 
 /** Glass shard meshes on the bench — live 10 s after a shatter, then fade out (v2.11). */
 const activeShards = [];
-const MAX_DEVICE_PIXEL_RATIO = 2; // v2.15.6 HD/ultra-sharp zoom (Abuzer: displays blurred on zoom)
+// v2.34.0 performance (Abuzer: hang on rotate, slow loading): cap
+// pixel ratio 1.5 desktop / 1.25 touch, then adapt down to 1.0 if
+// frame time stays slow and back up when fast (hysteresis 2 s).
+const IS_COARSE_POINTER = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+const MAX_DEVICE_PIXEL_RATIO = IS_COARSE_POINTER ? 1.25 : 1.5;
+let adaptivePixelRatio = null;
+let frameTimeEmaMs = 16;
+let lastAdaptiveCheckMs = 0;
+function currentPixelRatio() {
+  const cap = Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO);
+  return adaptivePixelRatio == null ? cap : Math.min(cap, adaptivePixelRatio);
+}
+function adaptPixelRatio(nowMs, frameMs) {
+  frameTimeEmaMs = frameTimeEmaMs * 0.92 + Math.min(frameMs, 100) * 0.08;
+  if (nowMs - lastAdaptiveCheckMs < 2000 || !renderer) return;
+  lastAdaptiveCheckMs = nowMs;
+  const cap = Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO);
+  const cur = currentPixelRatio();
+  let next = cur;
+  if (frameTimeEmaMs > 26 && cur > 1) next = Math.max(1, cur - 0.25);
+  else if (frameTimeEmaMs < 13 && cur < cap) next = Math.min(cap, cur + 0.25);
+  if (next !== cur) { adaptivePixelRatio = next; handleResize(); }
+}
 let lastLiveTexUploadMs = 0;
 
 function markShadowMapDirty() {
@@ -21341,6 +21363,17 @@ function bindEventListeners() {
       ? { pos: bootCameraState.pos.toArray().map(v => +v.toFixed(4)), target: bootCameraState.target.toArray().map(v => +v.toFixed(4)) }
       : null,
   });
+  // v2.34.0 perf probe (read-only)
+  window.__labPerf = () => ({
+    pixelRatio: renderer ? renderer.getPixelRatio() : null,
+    canvas: renderer ? [renderer.domElement.width, renderer.domElement.height] : null,
+    drawCalls: renderer ? renderer.info.render.calls : null,
+    triangles: renderer ? renderer.info.render.triangles : null,
+    frameTimeEmaMs: +frameTimeEmaMs.toFixed(1),
+    dampingFactor: controls ? controls.dampingFactor : null,
+    zoomSpeed: controls ? controls.zoomSpeed : null,
+    bench: activeApparatusMap.size,
+  });
   // v2.17.0 probe hook (read-only): spatula + solid piles + balance mass.
   window.__labSolid = () => ({
     timeScale, docHidden: document.hidden,
@@ -21934,10 +21967,10 @@ function initRenderer(container) {
   renderer = new THREE.WebGLRenderer({
     antialias: true,
     alpha: false,
-    powerPreference: "high-performance",
-    precision: "highp"
+    stencil: false,
+    powerPreference: "high-performance"
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO));
+  renderer.setPixelRatio(currentPixelRatio());
   renderer.setSize(container.clientWidth, container.clientHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -22038,10 +22071,10 @@ function initScene() {
   keyLight.position.set(-5, 11, 7);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.left = -28; // v2.11 — was ±14; shadows ended mid-bench
-  keyLight.shadow.camera.right = 28;
-  keyLight.shadow.camera.top = 28;
-  keyLight.shadow.camera.bottom = -28;
+  keyLight.shadow.camera.left = -14; // v2.34.0 tight around focus (light follows target) = sharper + cheaper
+  keyLight.shadow.camera.right = 14;
+  keyLight.shadow.camera.top = 14;
+  keyLight.shadow.camera.bottom = -14;
   keyLight.shadow.bias = -0.0001;
   keyLight.shadow.radius = 1.0; // v2.33.2 sharper contact shadows, less ground blur
   keyLightRef = keyLight;
@@ -22136,8 +22169,8 @@ function initCameraAndControls(container) {
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.045; // v2.15.6 — longer silky glide, no jumpy stops
-  controls.zoomSpeed = 3.6; // v2.29.0 home->250 in ~22 notches // v2.28.1 fit distance farther on portrait/offset, keep full-out ~13-17 notches       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
+  controls.dampingFactor = 0.18; // v2.34.0 responsive: rotation stops <300ms after release, no long glide (Abuzer hang complaint)
+  controls.zoomSpeed = 2.0; // v2.34.0 calmer zoom, no sideways drift feel // v2.29.0 home->250 in ~22 notches // v2.28.1 fit distance farther on portrait/offset, keep full-out ~13-17 notches       // v2.26.1 one wheel notch (deltaY 100) = ~10% distance: home->max-out ~6 notches, home->close-up ~16 (was 0.9, live read as endless scrolling)
   controls.rotateSpeed = 0.75;    // buttery turntable orbit
   controls.panSpeed = 0.8;        // smooth panning
   controls.enablePan = true;
@@ -22166,7 +22199,7 @@ function handleResize() {
   const h = Math.max(1, container.clientHeight);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO));
+  renderer.setPixelRatio(currentPixelRatio());
   renderer.setSize(w, h, false);
 }
 
@@ -22924,8 +22957,9 @@ function renderLoop() {
 
   syncPhMeterPose();
 
-  // Keep each vessel's compact thermal display cleanly oriented along the glass wall facing camera
-  orientVesselBadgesToCamera();
+  // v2.34.0 badge orient 12 Hz (was every frame over all vessels)
+  if (nowMs - (renderLoop._badgeMs || 0) > 80) { renderLoop._badgeMs = nowMs; orientVesselBadgesToCamera(); }
+  adaptPixelRatio(nowMs, rawDt * 1000);
 
   // Instant-Stop Smooth Turntable Rotation (stops immediately when [R] or Rotate button is released!)
   const isRotating = (isRKeyDown || isMouseRotatingId) && (selectedApparatusId || isMouseRotatingId || isPipetteToolActive || isThermometerToolActive || isPhMeterToolActive || isSpatulaToolActive);
