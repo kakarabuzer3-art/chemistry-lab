@@ -1,5 +1,7 @@
 import ChemistryLabApp from "@/components/chemistry-lab-app";
-import LabGuideModal from "@/components/lab-guide-modal";
+import dynamic from "next/dynamic";
+// v2.34.0 lazy: guide modal out of first load
+const LabGuideModal = dynamic(() => import("@/components/lab-guide-modal"));
 
 export default function HomePage() {
   return (
