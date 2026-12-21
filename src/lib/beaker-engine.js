@@ -314,54 +314,28 @@ function equipmentLimitsText(type) {
 
 /** Glass shard meshes on the bench — live 10 s after a shatter, then fade out (v2.11). */
 const activeShards = [];
-// v2.34.3 sharpness (Abuzer iPhone screenshot: "Blurness ko khattam
-// karo"). v2.34.0 capped touch pixel ratio at 1.25 and adapted down
-// to 1.0 — on a DPR-3 phone the canvas buffer was ~414px wide for a
-// 1242px-native screen, a ~3x upscale, so the whole 3D scene was
-// soft while HTML chips stayed sharp. Now sharpness at rest wins:
-// rest cap 2.5 touch / 2 desktop (floor 2 on DPR>=2 screens).
-// Adaptive lowering happens ONLY during active camera motion when
-// frames stay slow, never below 1.5, and full sharpness restores
-// ~250 ms after motion ends regardless of frame EMA.
+// v2.34.3 blur fix (synced from main): rest DPR 2.5 touch / 2 desktop
+// so the scene is sharp; adaptive drop only while frames stay slow,
+// floor 1.5, and it climbs back to full sharpness when fast.
 const IS_COARSE_POINTER = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
-const REST_PIXEL_RATIO_CAP = IS_COARSE_POINTER ? 2.5 : 2;
-const MOTION_PIXEL_RATIO_FLOOR = 1.5;
+const MAX_DEVICE_PIXEL_RATIO = IS_COARSE_POINTER ? 2.5 : 2;
 let adaptivePixelRatio = null;
 let frameTimeEmaMs = 16;
 let lastAdaptiveCheckMs = 0;
-let cameraMotionActive = false;
-let sharpnessRestoreAtMs = 0;
-function restPixelRatio() {
-  return Math.min(window.devicePixelRatio || 1, REST_PIXEL_RATIO_CAP);
-}
 function currentPixelRatio() {
-  const cap = restPixelRatio();
+  const cap = Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO);
   return adaptivePixelRatio == null ? cap : Math.min(cap, adaptivePixelRatio);
-}
-function markCameraMotionStart() {
-  cameraMotionActive = true;
-  sharpnessRestoreAtMs = 0;
-}
-function markCameraMotionEnd() {
-  cameraMotionActive = false;
-  sharpnessRestoreAtMs = performance.now() + 250;
 }
 function adaptPixelRatio(nowMs, frameMs) {
   frameTimeEmaMs = frameTimeEmaMs * 0.92 + Math.min(frameMs, 100) * 0.08;
-  if (!renderer) return;
-  // Motion over: restore full rest sharpness promptly, in one resize.
-  if (!cameraMotionActive && adaptivePixelRatio != null && nowMs >= sharpnessRestoreAtMs) {
-    adaptivePixelRatio = null;
-    handleResize();
-    return;
-  }
-  if (!cameraMotionActive || nowMs - lastAdaptiveCheckMs < 500) return;
+  if (nowMs - lastAdaptiveCheckMs < 250 || !renderer) return; // v2.34.3 restore sharpness ~250ms after motion stops
   lastAdaptiveCheckMs = nowMs;
+  const cap = Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO);
   const cur = currentPixelRatio();
-  if (frameTimeEmaMs > 26 && cur > MOTION_PIXEL_RATIO_FLOOR) {
-    adaptivePixelRatio = Math.max(MOTION_PIXEL_RATIO_FLOOR, cur - 0.25);
-    handleResize();
-  }
+  let next = cur;
+  if (frameTimeEmaMs > 26 && cur > 1.5) next = Math.max(1.5, cur - 0.25);
+  else if (frameTimeEmaMs < 13 && cur < cap) next = Math.min(cap, cur + 0.25);
+  if (next !== cur) { adaptivePixelRatio = next; handleResize(); }
 }
 let lastLiveTexUploadMs = 0;
 
@@ -1008,10 +982,15 @@ const activeSolidStreams = [];       // falling grain-stream visuals
 // on the bench (or stays dipped/mounted in its vessel); only Backspace
 // (return to storage) removes a tool. Clicking a resting tool picks it up.
 const toolPlaced = { dropper: false, spatula: false, thermometer: false, phmeter: false, gassyringe: false, litmus: false };
+// v2.34.4 — ?fresh=1 = completely empty fresh experiment. It never reads
+// or writes the saved bench/tools keys, so the normal link always brings
+// the saved lab back untouched. Fresh work saves only to fresh keys.
+const IS_FRESH_EXPERIMENT = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fresh") === "1";
+const TOOLS_SAVE_KEY = IS_FRESH_EXPERIMENT ? "lab_tools_fresh_v1" : "lab_tools_placed_v1";
 
 function savePlacedTools() {
   try {
-    localStorage.setItem("lab_tools_placed_v1", JSON.stringify({
+    localStorage.setItem(TOOLS_SAVE_KEY, JSON.stringify({
       placed: toolPlaced,
       bench: {
         dropper: [pipetteBenchPos.x, pipetteBenchPos.z],
@@ -1100,7 +1079,7 @@ function removeToolFromLab(name) {
 // dipped/mounted in their vessel. None is active/in-hand after reload.
 function restorePlacedTools() {
   let saved = null;
-  try { saved = JSON.parse(localStorage.getItem("lab_tools_placed_v1") || "null"); } catch {}
+  try { saved = JSON.parse(localStorage.getItem(TOOLS_SAVE_KEY) || "null"); } catch {}
   if (!saved?.placed) return;
   const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos, litmus: litmusBenchPos };
   for (const name of Object.keys(toolPlaced)) {
@@ -1152,7 +1131,7 @@ function restorePlacedTools() {
 // relationships, same ids so dipped tools re-attach) persists in
 // localStorage. Boot defaults only when no valid save exists.
 let benchRestoreInProgress = false;
-const BENCH_SAVE_KEY = "lab_bench_apparatus_v1";
+const BENCH_SAVE_KEY = IS_FRESH_EXPERIMENT ? "lab_bench_fresh_v1" : "lab_bench_apparatus_v1";
 const BENCH_TYPES = ["beaker","flask","roundflask","testtube","gaschamber","burner","scale","stirrer","freezer","funnel","dish","bottle","vial","cylinder","jar","bucket","carboy"]; // v2.30.0 storage vessels
 
 function bumpSeqForId(type, id) {
@@ -12318,9 +12297,8 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
   }
 
   updateUI();
-  if (!skipAutoFrame) {
-    autoFrameScene({ animate: !prefersReducedMotion });
-  }
+  // v2.34.4 — delete NEVER moves camera/target/zoom (Abuzer bug: lab
+  // jumped to another place). Selection already cleared above.
   markShadowMapDirty();
 
   const hub = $("#recycle-trigger");
@@ -12418,8 +12396,7 @@ function returnApparatusToStorage(id) {
   }
 
   updateUI();
-  autoFrameScene({ animate: !prefersReducedMotion });
-  markShadowMapDirty();
+  markShadowMapDirty(); // v2.34.4 camera stays exactly where user left it
   showToast(`${getApparatusDisplayName(item)} returned to storage dock`);
 }
 
@@ -12469,8 +12446,7 @@ function restoreFromRecycleBin(id) {
   syncVesselThermalBadge(item, true);
   selectApparatus(id, { focus: false, render: false });
   updateUI();
-  autoFrameScene({ animate: !prefersReducedMotion });
-  markShadowMapDirty();
+  markShadowMapDirty(); // v2.34.4 restore also never moves camera
 }
 
 function disposeItemCustomGpuResources(item) {
@@ -21334,10 +21310,11 @@ function bindEventListeners() {
       phValue: document.querySelector("#ph-value-display")?.textContent ?? null,
       thermoHudHidden: document.querySelector("#thermometer-hud")?.hidden ?? null,
       toast: document.querySelector("#toast")?.textContent ?? "",
-      savedTools: (() => { try { return JSON.parse(localStorage.getItem("lab_tools_placed_v1") || "null"); } catch { return null; } })(),
+      savedTools: (() => { try { return JSON.parse(localStorage.getItem(TOOLS_SAVE_KEY) || "null"); } catch { return null; } })(),
     };
   };
   // v2.21.3 probe hook (read-only): exact camera state vs boot.
+  window.__labFresh = () => ({ fresh: IS_FRESH_EXPERIMENT, benchKey: BENCH_SAVE_KEY, toolsKey: TOOLS_SAVE_KEY, items: activeApparatusMap.size, toolsPlaced: { ...toolPlaced }, banner: !!document.querySelector("#fresh-experiment-banner") });
   window.__labCamera = () => ({
     pos: camera ? camera.position.toArray().map(v => +v.toFixed(4)) : null,
     target: controls ? controls.target.toArray().map(v => +v.toFixed(4)) : null,
@@ -21350,8 +21327,6 @@ function bindEventListeners() {
   // v2.34.0 perf probe (read-only)
   window.__labPerf = () => ({
     pixelRatio: renderer ? renderer.getPixelRatio() : null,
-    restPixelRatio: +restPixelRatio().toFixed(2), devicePixelRatio: window.devicePixelRatio || 1,
-    cameraMotionActive,
     canvas: renderer ? [renderer.domElement.width, renderer.domElement.height] : null,
     drawCalls: renderer ? renderer.info.render.calls : null,
     triangles: renderer ? renderer.info.render.triangles : null,
@@ -22171,8 +22146,7 @@ function initCameraAndControls(container) {
   controls.update();
 
   // Immediately yield any automatic focus/auto-frame animation when the user zooms or orbits
-  controls.addEventListener("start", () => { cancelCameraAnimation(); markCameraMotionStart(); });
-  controls.addEventListener("end", () => { markCameraMotionEnd(); }); // v2.34.3 restore sharpness after motion
+  controls.addEventListener("start", () => { cancelCameraAnimation(); });
 }
 
 function handleResize() {
@@ -22295,7 +22269,7 @@ function initTimeMachineUI() {
   if (timeMachineEl || typeof document === "undefined") return;
   // Restore the saved speed (the lab remembers how fast you like time).
   try {
-    const saved = parseFloat(localStorage.getItem("lab_time_scale") || "");
+    const saved = IS_FRESH_EXPERIMENT ? 1 : parseFloat(localStorage.getItem("lab_time_scale") || "");
     // v2.15.11 — never silently restore a frozen (0x) or racing (10-50x)
     // lab; gentle speeds restore, extremes reset to 1x with a toast below.
     if (TIME_SCALE_PRESETS.includes(saved) && saved >= 0.25 && saved <= 5) timeScale = saved;
@@ -23233,7 +23207,17 @@ function initLabStage() {
     // 2. 250 mL Conical Flask initialized Clean & Empty (0 mL) for precise liquid transfer testing
     // v2.20.1 — bench apparatus persists: restore saved bench exactly;
     // boot defaults only when no valid save exists.
-    if (!restoreBenchApparatus()) {
+    if (IS_FRESH_EXPERIMENT) {
+      // Fresh experiment: empty bench, no saved tools, saved lab untouched.
+      try { localStorage.removeItem(BENCH_SAVE_KEY); localStorage.removeItem(TOOLS_SAVE_KEY); } catch {}
+      const banner = document.createElement("div");
+      banner.id = "fresh-experiment-banner";
+      banner.setAttribute("role", "status");
+      banner.style.cssText = "position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:60;display:flex;gap:10px;align-items:center;padding:8px 14px;border-radius:999px;background:rgba(6,35,31,.92);color:#d7f5e8;border:1px solid rgba(125,211,192,.55);font:600 13px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.35)";
+      banner.innerHTML = '<span>Fresh experiment — empty lab</span><a href="/" style="color:#7dd3c0;text-decoration:underline">Open saved lab</a>';
+      document.body.appendChild(banner);
+      updateUI();
+    } else if (!restoreBenchApparatus()) {
       addApparatus("beaker", 250, {
         position: { x: -1.3, z: 0 },
         frame: false,
@@ -23250,7 +23234,7 @@ function initLabStage() {
     }
 
     try { localStorage.removeItem("chemistry-lab-element-samples-v1"); } catch { /* stale saved samples ignored */ }
-    restorePlacedTools(); // v2.20.0 tools left in lab come back resting/dipped
+    if (!IS_FRESH_EXPERIMENT) restorePlacedTools(); // v2.20.0; fresh = no tools
     isSceneBooted = true;
     autoFrameScene({ animate: !prefersReducedMotion, captureBoot: true }); // v2.21.3
 
