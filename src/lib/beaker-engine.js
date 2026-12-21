@@ -22053,46 +22053,14 @@ function initScene() {
   rimLight.position.set(8, 6, -7);
   scene.add(rimLight);
 
-  // Pure opaque matte cast-iron bench with embedded shader anti-aliased grid (ZERO separate transparent plane sorting conflicts!)
+  // v2.33.3 — solid deep teal ground only, NO grid lines at any zoom (Abuzer).
   const benchGeo = new THREE.PlaneGeometry(1800, 1800); // v2.29.0 follows camera target, edge never reached
   const benchMat = new THREE.MeshStandardMaterial({
-    color: 0x06231f, // v2.33.2 deep calm teal ground — equipment highlights against it
+    color: 0x06231f, // deep calm teal ground — equipment highlights against it
     roughness: 0.92,
     metalness: 0.05,
     envMapIntensity: 0.05
   });
-  benchMat.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vBenchWorldPos;")
-      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvBenchWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>
-varying vec3 vBenchWorldPos;
-float benchGridMask(vec2 coord, float scale, float widthPx) {
-  vec2 p = coord / scale;
-  vec2 g = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(0.0001));
-  float line = min(g.x, g.y);
-  return 1.0 - min(line / widthPx, 1.0);
-}`)
-      .replace("#include <color_fragment>", `#include <color_fragment>
-// v2.33.2 — ZERO ground blur: no distance fade, no far melt, no haze.
-// Grid lines stay crisp at every distance; the only gate is screen
-// resolution (fwidth): when a scale's lines would fall under ~2px
-// apart it hands over to the next coarser scale (1 -> 5 -> 25 units),
-// so full zoom-out shows sharp major lines instead of moire shimmer
-// or a milky dissolve. Far ground = base colour, horizon seamless.
-// v2.33.2 far-grid calm: LOD hands over EARLY (1u gone by fwidth
-// 0.08, 5u gone by 0.38) so full zoom-out keeps only sparse 25u
-// lines; line colour is a dim teal, never a bright white net.
-float gRes1 = 1.0 - smoothstep(0.035, 0.08, max(fwidth(vBenchWorldPos.x), fwidth(vBenchWorldPos.z)));
-float gRes5 = 1.0 - smoothstep(0.16, 0.38, max(fwidth(vBenchWorldPos.x), fwidth(vBenchWorldPos.z)));
-float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.3) * 0.11 * gRes1;
-float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.4) * 0.10 * gRes5;
-float gMega = benchGridMask(vBenchWorldPos.xz, 25.0, 1.7) * 0.11;
-vec3 gCol = mix(vec3(0.07, 0.27, 0.23), vec3(0.10, 0.34, 0.29), step(gMinor, max(gMajor, gMega)));
-diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, max(gMajor, gMega)));
-`);
-  };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
   benchMesh.rotation.x = -Math.PI / 2;
   benchMesh.position.y = 0.0;
