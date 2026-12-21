@@ -4265,3 +4265,50 @@ body.is-resizing-panel * {
   .ph-floating-hud { width: min(260px, calc(100vw - 24px)); max-width: calc(100vw - 24px); top: 104px; }
   .pipette-floating-hud { max-width: calc(100vw - 24px); }
 }
+
+/* ── v2.33.1 — Abuzer iPhone screenshot: collapsed Dock was a full-height
+   black bar (70x828 measured at 414x896). Root cause: the old mobile
+   rule set bottom:12px and v2.33.0 added top:56px without clearing
+   bottom, so the chip stretched top-to-bottom. Also Abuzer: open dock
+   too big (measuring page 56% of viewport height) — compact bottom
+   sheet, scene is the hero. */
+.panel-reopen { bottom: auto; height: 40px; }
+.empty-bench-hint {
+  position: absolute; z-index: 8; pointer-events: none;
+  left: 50%; top: 36%; transform: translate(-50%, -50%);
+  max-width: min(320px, calc(100vw - 32px)); text-align: center;
+  background: rgba(13, 14, 19, 0.88); color: #e8edf4;
+  border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 12px;
+  padding: 10px 14px; font-size: 13px; line-height: 1.45;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
+}
+@media (width <= 760px) {
+  .panel-reopen { top: 56px; bottom: auto; height: 40px; min-height: 40px; padding: 0 12px; font-size: 12px; }
+  /* Compact bottom sheet: at most ~42% of the phone height. */
+  .control-panel.is-compact { max-height: min(42dvh, 420px); border-radius: 16px; }
+  .panel-header { padding: 5px 8px; min-height: 44px; }
+  .panel-kicker { display: none; }
+  .panel-heading h2 { font-size: 13px; margin: 0; }
+  .bench-status { font-size: 9.5px; }
+  .control-panel .panel-content { padding: 6px; }
+  .category-list-header { margin-bottom: 4px; }
+  /* Categories: one compact row of 3, not three tall rows. */
+  .category-cards-stack { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 4px; }
+  .control-panel .category-nav-card {
+    flex-direction: column; justify-content: center; gap: 4px;
+    padding: 8px 4px; min-height: 62px; text-align: center;
+  }
+  .cat-card-left { flex-direction: column; gap: 4px; }
+  .cat-card-icon { width: 26px; height: 26px; }
+  .cat-card-title { font-size: 10.5px; line-height: 1.2; }
+  .cat-card-arrow { display: none; }
+  /* Equipment cards: 3 per row, smaller, labels still legible. */
+  .control-panel .measuring-grid { grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 6px; }
+  .control-panel .measuring-card { min-height: 56px; padding: 6px; gap: 3px; border-radius: 10px; }
+  .card-type-icon { width: 22px; height: 22px; border-radius: 6px; }
+  .card-title { font-size: 10.5px; line-height: 1.15; }
+  .card-badges { display: none; }
+  .subpage-nav-bar { margin-bottom: 4px; }
+  .subpage-header { margin-bottom: 4px; padding: 4px 6px; }
+  .empty-bench-hint { top: 30%; font-size: 12.5px; }
+}
