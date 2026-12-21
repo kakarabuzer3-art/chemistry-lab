@@ -12605,7 +12605,7 @@ function togglePipetteTool(forceState) {
     // v2.12 — first-use hint (floating bar removed; dose + buttons live in the dock)
     if (!previousActive && !pipetteFirstUseToastShown) {
       pipetteFirstUseToastShown = true;
-      showToast("Dropper: Left-click vessel = Pick · Right-click = Drop · P/D keys · Click bench to place it — it stays there", 4600);
+      showToast("Dropper: hover a vessel, press P to Pick · D to Drop · drag dropper to bench/vessel to place it", 4600); // v2.34.2 clicks removed
     }
   } else {
     // v2.20.0 — park resting (bench or still in vessel), never despawn.
@@ -12668,7 +12668,7 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
   }
   const maxAllowed = roundVolumeMl(pipetteMaxCapacityMl - pipetteVolumeMl);
   if (maxAllowed <= 0) {
-    showToast(`Dropper full (${formatVolume(pipetteVolumeMl, false)}) — Right-click destination vessel to Drop`);
+    showToast(`Dropper full (${formatVolume(pipetteVolumeMl, false)}) — hover destination vessel and press D to Drop`);
     return false;
   }
 
@@ -12780,7 +12780,7 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
   if (isSealedStorage(item)) { showToast(`${item.id} is sealed — open the lid/cap first (click the lid or use the Storage panel)`, 4600); return false; } // v2.25.0
   if (!item || !item.liquid || item.type === "burner") return false;
   if (pipetteVolumeMl <= 0) {
-    showToast("Dropper is empty (0 mL) — Left-click source vessel to Pick");
+    showToast("Dropper is empty (0 mL) — hover source vessel and press P to Pick");
     return false;
   }
   const pendingMl = item.liquid.pendingIncomingMl || 0;
@@ -12917,7 +12917,7 @@ function executeDirectPick() {
   // v2.15.11 — a parked dropper must not transfer to vessel B while
   // visibly resting in vessel A (same rule right-click already used).
   if (pipetteMountedContainerId) {
-    showToast(`Dropper is parked in ${pipetteMountedContainerId} — click it to pick it up first`);
+    showToast(`Dropper is parked in ${pipetteMountedContainerId} — click it to hold it, then P = Pick, D = Drop`);
     return;
   }
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
@@ -12933,9 +12933,9 @@ function executeDirectPick() {
   const selected = (selectedId && activeApparatusMap.get(selectedId)?.liquid)
     ? activeApparatusMap.get(selectedId)
     : null;
-  // v2.14.12 — selected-first, mirroring Drop (v2.14.9): the hovered vessel
-  // is stale after a mount/drop, so it must never beat an explicit selection.
-  const target = selected || hovered || vessels.find(v => v.liquid.volumeMl > 0) || vessels[0];
+  // v2.34.2 — hovered-first: the vessel under the dropper is the user's
+  // aim; a stale selection must never steal P (clicks no longer pick).
+  const target = (isPipetteHeld && hovered) || selected || hovered || vessels.find(v => v.liquid.volumeMl > 0) || vessels[0];
 
   // v2.14.13 — instrument the Pick path so a silent Pick can never happen
   // again without a console trace (settles the v2.14.12 dock-Pick paradox).
@@ -12966,7 +12966,7 @@ function executeDirectDrop() {
   // v2.15.11 — a parked dropper must not transfer to vessel B while
   // visibly resting in vessel A (same rule right-click already used).
   if (pipetteMountedContainerId) {
-    showToast(`Dropper is parked in ${pipetteMountedContainerId} — click it to pick it up first`);
+    showToast(`Dropper is parked in ${pipetteMountedContainerId} — click it to hold it, then P = Pick, D = Drop`);
     return;
   }
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
@@ -12989,7 +12989,9 @@ function executeDirectDrop() {
   // a no-aim Drop still prefers a different vessel. This reverses the
   // v2.14.9 regression test #129 for the AIMED case (see build notes).
   let target = null;
-  if (selected) {
+  if (isPipetteHeld && hovered) { // v2.34.2 hovered aim wins for D too
+    target = hovered;
+  } else if (selected) {
     target = selected;
   } else if (hovered) {
     target = hovered;
@@ -14837,7 +14839,7 @@ function updateStorageHoverLine(text) {
 function findStorageAimCandidate(evt, predicate, exceptId = null) {
   if (!camera || !renderer) return null;
   const rect = renderer.domElement.getBoundingClientRect();
-  let best = null, bestPx = 130;
+  let best = null, bestPx = 72; // v2.34.2 was 130px: crowded bench storage hijacked burner drags
   for (const it of activeApparatusMap.values()) {
     if (it.deleted || it.id === exceptId || !predicate(it)) continue;
     const topY = (it.baseY || 0) + it.preset.heightMm * SCALE_FACTOR;
@@ -18018,58 +18020,18 @@ function onPointerDown(evt) {
       return;
     }
 
-    // 2. Pipette / Dropper Right-Click:
+    // 2. Dropper Right-Click (v2.34.2): clicks NEVER pick/drop liquid.
+    // P = Pick, D = Drop. Right-click only aims + teaches.
     if (isPipetteToolActive && isPipetteHeld) {
       const hit = findApparatusUnderPointer(evt);
-      if (hit) {
-        const targetItem = hit.record;
-        if (evt.shiftKey) {
-          // Mount inside container on Shift + Right-Click
-          isPipetteHeld = false;
-          pipetteMountedContainerId = targetItem.id;
-          pipetteTargetApparatus = targetItem;
-
-          if (pipette3DGroup) {
-            pipette3DGroup.position.set(targetItem.position.x, getMountedPipetteY(targetItem), targetItem.position.z);
-            pipette3DGroup.rotation.z = 0.08;
-            pipette3DGroup.visible = true;
-          }
-
-          showToast(`Dropper placed in ${getApparatusDisplayName(targetItem)} (Left-click to pick up)`);
-          syncPipetteCardStatus(); // v2.14.11 — pill flips to PARKED at the moment it parks
-          syncOrbitInteractionLock();
-        } else {
-          // v2.12 — Standard Right-click = Dispense liquid (swapped: Left = Pick, Right = Drop)
-          dispenseLiquidIntoContainer(targetItem);
-          if (pipetteVolumeMl === 0) lastAspiratedFromId = null;
-        }
-        return;
+      if (hit?.record?.liquid) {
+        pipetteTargetApparatus = hit.record;
+        selectApparatus(hit.record.id, { focus: false });
+        showToast(`Target: ${getApparatusDisplayName(hit.record)} (${hit.record.id}) — press P to Pick, D to Drop`);
       } else {
-        // Drop on bench ground plane
-        const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-        const hitPt = raycastPlaneIntersection(evt, floorPlane);
-        if (hitPt) {
-          const curScale = pipette3DGroup ? (pipette3DGroup.scale.y || 0.6) : 0.6;
-          const tipLength = 0.38 * curScale;
-
-          isPipetteHeld = false;
-          pipetteMountedContainerId = null;
-          pipetteTargetApparatus = null;
-
-          if (pipette3DGroup) {
-            pipette3DGroup.position.set(hitPt.x, 0.04 + tipLength * 0.5, hitPt.z);
-            pipette3DGroup.rotation.z = 0.25;
-            pipetteBenchPos.copy(pipette3DGroup.position);
-            pipetteBenchRotZ = 0.25;
-            pipette3DGroup.visible = true;
-          }
-
-          showToast("Dropper placed on lab bench (Left-click to pick up)");
-          syncPipetteCardStatus(); // v2.14.11 — pill flips to ON BENCH at the moment it parks
-          syncOrbitInteractionLock();
-        }
-        return;
+        showToast("Dropper: hover a vessel, press P to Pick · D to Drop · drag dropper to bench to place it");
       }
+      return;
     }
 
     // v2.14.11 — active but parked: a right-click must not die silently.
@@ -18078,7 +18040,7 @@ function onPointerDown(evt) {
     if (isPipetteToolActive && !isPipetteHeld) {
       const hit = findApparatusUnderPointer(evt);
       if (hit) {
-        showToast("Dropper is parked — left-click it to pick it up first");
+        showToast("Dropper is parked — click it to hold it, then P = Pick, D = Drop");
       }
       return;
     }
@@ -18292,7 +18254,7 @@ function onPointerDown(evt) {
       pipetteMountedContainerId = null;
       // v2.14.11 — a silent pickup reads as "I clicked and nothing
       // happened": say the tool is in hand and what to do next.
-      showToast("Dropper in hand — left-click a vessel to Pick, right-click to Drop");
+      showToast("Dropper in hand — hover a vessel, P = Pick, D = Drop"); // v2.34.2
       syncOrbitInteractionLock();
       selectApparatus("dropper", { focus: false });
       const dragCap = createDragPlaneCapture(
@@ -18478,7 +18440,7 @@ function onPointerDown(evt) {
   if (isPipetteToolActive && !isPipetteHeld) {
     const parkedHit = findApparatusUnderPointer(evt);
     if (parkedHit) {
-      showToast("Dropper is parked — left-click it to pick it up first");
+      showToast("Dropper is parked — click it to hold it, then P = Pick, D = Drop");
       return;
     }
     // No hit: fall through to branch 5 / deselect — clicking empty bench
@@ -18486,40 +18448,17 @@ function onPointerDown(evt) {
   }
 
   if (isPipetteToolActive && isPipetteHeld && !activeDragSession) {
+    // v2.34.2 — clicks NEVER pick/drop liquid (Abuzer directed).
+    // Click = aim/select only. P = Pick, D = Drop, buttons same.
     const hit = findApparatusUnderPointer(evt);
-    if (hit) {
-      evt.preventDefault();
-      evt.stopImmediatePropagation();
-      // v2.12 — Standard Left-click = Aspirate liquid (swapped: Left = Pick, Right = Drop)
-      if (aspirateLiquidFromContainer(hit.record)) {
-        lastAspiratedFromId = hit.record.id;
-        // v2.14.15 — a pick IS a selection of the source vessel (same as
-        // executeDirectPick above): re-aim so the next dock Drop / Delete /
-        // shake target reads the vessel just picked from.
-        selectApparatus(hit.record.id, { focus: false });
-      }
-      return;
-    }
-
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const hitPt = raycastPlaneIntersection(evt, plane);
-    if (hitPt) {
-      evt.preventDefault();
-      evt.stopImmediatePropagation();
-      isPipetteHeld = false;
-      pipetteMountedContainerId = null;
-      pipetteTargetApparatus = null;
-      const curScale = pipette3DGroup ? (pipette3DGroup.scale.y || 0.6) : 0.6;
-      const tipLength = 0.38 * curScale;
-      if (pipette3DGroup) {
-        pipette3DGroup.position.set(hitPt.x, 0.04 + tipLength * 0.5, hitPt.z);
-        pipette3DGroup.rotation.z = 0.25;
-        pipetteBenchPos.copy(pipette3DGroup.position);
-        pipetteBenchRotZ = 0.25;
-      }
-      showToast("Dropper placed on lab bench");
-      syncOrbitInteractionLock();
-      return;
+    evt.preventDefault();
+    evt.stopImmediatePropagation();
+    if (hit?.record?.liquid) {
+      pipetteTargetApparatus = hit.record;
+      selectApparatus(hit.record.id, { focus: false });
+      showToast(`Target: ${getApparatusDisplayName(hit.record)} (${hit.record.id}) — press P to Pick, D to Drop`);
+    } else {
+      showToast("Dropper: hover a vessel, press P to Pick · D to Drop · drag dropper to bench to place it");
     }
     return;
   }
@@ -18964,6 +18903,9 @@ function updatePointerInteractions(evt) {
             item.baseY = 0;
           }
           syncStirBarForVessel(item);
+          // v2.34.2 — station seat wins over storage/filter gestures.
+          activeDragSession.stationAimId = item.mountedOnBurnerId || item.mountedOnScaleId || item.mountedOnStirrerId || item.mountedOnFreezerId || null;
+          if (activeDragSession.stationAimId) { updateStorageHoverLine(null); updateFilterHoverLine(null); } // v2.34.2 no stale store/filter label
         }
 
         const curBaseY = getVesselBaseY(item);
@@ -18991,12 +18933,13 @@ function updatePointerInteractions(evt) {
         // dragged over a seated funnel will filter on drop.
         const seatedFunnel = getFunnelSeatedOn(item.id);
         if (seatedFunnel) applyFunnelSeatPose(seatedFunnel, item);
-        if (item.liquid && item.type !== "funnel") {
+        if (item.liquid && item.type !== "funnel" && !activeDragSession.stationAimId) {
           let filterFunnel = null;
           // Pointer-mouth proximity first: collision stops the source
           // vessel before its centre reaches the receiver (probe FAIL).
           const seatCand = findFunnelSeatCandidateAtPointer(evt);
-          if (seatCand?.occupiedBy && seatCand.vessel.id !== item.id) filterFunnel = seatCand.occupiedBy;
+          if (seatCand?.occupiedBy && seatCand.vessel.id !== item.id
+              && Math.hypot(item.position.x - seatCand.vessel.position.x, item.position.z - seatCand.vessel.position.z) <= item.radiusWorld + seatCand.vessel.radiusWorld + 0.65) filterFunnel = seatCand.occupiedBy; // v2.34.2 centre must be close too
           if (!filterFunnel) for (const f of activeApparatusMap.values()) {
             if (f.deleted || f.type !== "funnel" || !f.seatedOnVesselId || f.seatedOnVesselId === item.id) continue;
             const recv = activeApparatusMap.get(f.seatedOnVesselId);
@@ -19015,16 +18958,18 @@ function updatePointerInteractions(evt) {
         activeDragSession.storageStoreId = null;
         activeDragSession.storagePourId = null;
         activeDragSession.cylinderFillId = null;
-        if (item.liquid && !isStorageType(item.type)) {
-          const st = findStorageAimCandidate(evt, it => isCapStorageType(it.type), item.id);
+        if (item.liquid && !isStorageType(item.type) && !activeDragSession.stationAimId) {
+          let st = findStorageAimCandidate(evt, it => isCapStorageType(it.type), item.id);
+          if (st && Math.hypot(item.position.x - st.position.x, item.position.z - st.position.z) > item.radiusWorld + st.radiusWorld + 0.65) st = null; // v2.34.2
           if (st) {
             activeDragSession.storageStoreId = st.id;
             updateStorageHoverLine(isSealedStorage(st)
               ? `${st.id} is sealed — open the lid/cap first, then it can store`
               : `Store here: ${getApparatusDisplayName(st)} (${st.id}) — release and ${item.id} liquid + solid will be stored inside`);
           } else updateStorageHoverLine(null);
-        } else if (isCapStorageType(item.type)) {
-          const v = findStorageAimCandidate(evt, it => !!it.liquid && !isStorageType(it.type), item.id);
+        } else if (isCapStorageType(item.type) && !activeDragSession.stationAimId) {
+          let v = findStorageAimCandidate(evt, it => !!it.liquid && !isStorageType(it.type), item.id);
+          if (v && Math.hypot(item.position.x - v.position.x, item.position.z - v.position.z) > item.radiusWorld + v.radiusWorld + 0.65) v = null; // v2.34.2
           if (v) {
             activeDragSession.storagePourId = v.id;
             updateStorageHoverLine(isSealedStorage(item)
@@ -19288,7 +19233,11 @@ function updatePointerInteractions(evt) {
         ring.visible = true;
         ring.material.color.setHex(pipetteVolumeMl > 0 ? COLOR_MINT : COLOR_HOVER);
       }
+      const hintEl = $("#dropper-target-hint"); // v2.34.2 clear aim label
+      if (hintEl) hintEl.textContent = `Target: ${getApparatusDisplayName(targetItem)} (${targetItem.id}) — press P to Pick · D to Drop`;
     } else {
+      const hintEl = $("#dropper-target-hint");
+      if (hintEl) hintEl.textContent = "Hover a vessel — press P to Pick · D to Drop";
       if (pipetteTargetApparatus) {
         const ring = pipetteTargetApparatus.group.children.find(c => c.userData.isHighlightRing);
         if (ring) {
@@ -19773,7 +19722,7 @@ function onPointerUp(evt) {
     }
     // v2.22.0 — source vessel dragged onto seated funnel = filter, then
     // the source goes back to where it was picked from (real pour).
-    if (activeDragSession.moved && activeDragSession.filterFunnelId && draggedItem.liquid) {
+    if (activeDragSession.moved && activeDragSession.filterFunnelId && draggedItem.liquid && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId && !draggedItem.mountedOnStirrerId && !draggedItem.mountedOnFreezerId) { // v2.34.2 station wins
       const funnel = activeApparatusMap.get(activeDragSession.filterFunnelId);
       draggedItem.position.x = activeDragSession.startItemX;
       draggedItem.position.z = activeDragSession.startItemZ;
@@ -19796,7 +19745,7 @@ function onPointerUp(evt) {
     }
     // v2.25.0 — storage drag drop: transfer, then the dragged item goes
     // back to where it was picked from (real store/pour/fill gesture).
-    if (activeDragSession.moved && (activeDragSession.storageStoreId || activeDragSession.storagePourId || activeDragSession.cylinderFillId)) {
+    if (activeDragSession.moved && (activeDragSession.storageStoreId || activeDragSession.storagePourId || activeDragSession.cylinderFillId) && !draggedItem.mountedOnBurnerId && !draggedItem.mountedOnScaleId && !draggedItem.mountedOnStirrerId && !draggedItem.mountedOnFreezerId) { // v2.34.2 station wins
       const storeTarget = activeDragSession.storageStoreId ? activeApparatusMap.get(activeDragSession.storageStoreId) : null;
       const pourTarget = activeDragSession.storagePourId ? activeApparatusMap.get(activeDragSession.storagePourId) : null;
       const fillTarget = activeDragSession.cylinderFillId ? activeApparatusMap.get(activeDragSession.cylinderFillId) : null;
@@ -19852,6 +19801,15 @@ function onPointerUp(evt) {
         draggedItem.mountedOnFreezerId = null;
         draggedItem.baseY = seatBurner.burnerState.crownWorldY;
       } else {
+        // v2.34.2 — burner already occupied: say who is on it, never silent slide-back.
+        for (const b of getActiveBurners()) {
+          const occ = getVesselMountedOnBurner(b.id);
+          if (!occ || occ.id === draggedItem.id) continue;
+          if (Math.hypot(draggedItem.position.x - b.position.x, draggedItem.position.z - b.position.z) <= b.radiusWorld + draggedItem.radiusWorld + 0.4) {
+            showToast(`⚠️ Burner ${b.id} already has ${getApparatusDisplayName(occ)} (${occ.id}) on it — drag that vessel off first, or use a free burner.`, 5200);
+            break;
+          }
+        }
         // Near a lit burner but not on it: say so now, or the user watches the
         // temperature climb by proximity and cannot understand the ~339 °C cap.
         for (const b of getActiveBurners()) {
@@ -21620,8 +21578,7 @@ function bindEventListeners() {
         if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); } // v2.21.2 held tool owns keys
         else if (isLitmusToolActive) { if (evt.shiftKey) dipLitmusStrip(); else pickLitmusStrip(); }
         else if (isSpatulaToolActive) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); }
-        else if (evt.shiftKey) executeDirectDrop();
-        else executeDirectPick();
+        else showToast("Dropper: press P to Pick · D to Drop"); // v2.34.2 Space pick/drop removed
       }
       return;
     }

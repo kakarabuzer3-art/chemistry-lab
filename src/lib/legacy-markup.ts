@@ -216,7 +216,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.34.1 · 2026-12-21</span>
+              <span class="version-text">v2.34.2 · 2026-12-21</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -515,11 +515,11 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="custom-dose-apply" id="custom-dose-apply" type="button">Set</button>
                 </div>
                 <div class="dock-transfer-actions">
-                  <button class="dock-action-btn pick-btn" id="dock-pick-btn" type="button" title="Pick the exact dose from the hovered / selected vessel (Left-click a vessel works too)"><span class="action-icon">⤓</span> Pick <strong id="dock-pick-val">1 mL</strong></button>
-                  <button class="dock-action-btn drop-btn" id="dock-drop-btn" type="button" title="Drop the exact dose into the hovered / selected vessel (Right-click a vessel works too)"><span class="action-icon">⤒</span> Drop <strong id="dock-drop-val">1 mL</strong></button>
+                  <button class="dock-action-btn pick-btn" id="dock-pick-btn" type="button" title="Pick the exact dose from the hovered vessel (or press P)"><span class="action-icon">⤓</span> Pick <strong id="dock-pick-val">1 mL</strong></button>
+                  <button class="dock-action-btn drop-btn" id="dock-drop-btn" type="button" title="Drop the exact dose into the hovered vessel (or press D)"><span class="action-icon">⤒</span> Drop <strong id="dock-drop-val">1 mL</strong></button>
                 </div>
                 <button class="dock-action-btn flush-btn" id="dock-flush-btn" type="button" title="Flush / empty the dropper">Flush dropper</button>
-                <div class="dock-dropper-hint">Left-click / P: Pick · Right-click / D: Drop</div>
+                <div class="dock-dropper-hint" id="dropper-target-hint">Hover a vessel — press P to Pick · D to Drop</div>
               </div>
 
               <!-- Spatula Solid Controls (v2.19.0 step-by-step: pick from one, drop to other) -->
