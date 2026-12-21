@@ -22018,13 +22018,17 @@ function createStudioSkyDome(horizonHex = "#596273", midHex = "#0a1f30", zenithH
 }
 
 function initScene() {
-  const horizonHex = "#596273"; // v2.29.0 = far-ground fade colour, seamless at max zoom-out
+  // v2.33.2 — psychology ground: deep calm teal (focus/trust, low eye
+  // fatigue) chosen so graphite, steel, gold, glass, blue liquid and
+  // white labels all stand out against it. Horizon = rendered far
+  // ground tone, seamless, no haze band.
+  const horizonHex = "#1c453e";
   scene = new THREE.Scene();
   scene.background = new THREE.Color(horizonHex);
   // Zero scene fog so 3D Burner OLED & Vessel badges have 0% blurriness from any distance
   scene.fog = null;
 
-  skyDomeRef = createStudioSkyDome(horizonHex, "#0a1f30", "#04060c");
+  skyDomeRef = createStudioSkyDome(horizonHex, "#0a2422", "#04100f");
   scene.add(skyDomeRef);
 
   const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0a0e16, 1.32);
@@ -22039,7 +22043,7 @@ function initScene() {
   keyLight.shadow.camera.top = 28;
   keyLight.shadow.camera.bottom = -28;
   keyLight.shadow.bias = -0.0001;
-  keyLight.shadow.radius = 2.0;
+  keyLight.shadow.radius = 1.0; // v2.33.2 sharper contact shadows, less ground blur
   keyLightRef = keyLight;
   scene.add(keyLight);
   scene.add(keyLight.target); // v2.29.0 target moves with focus
@@ -22052,10 +22056,10 @@ function initScene() {
   // Pure opaque matte cast-iron bench with embedded shader anti-aliased grid (ZERO separate transparent plane sorting conflicts!)
   const benchGeo = new THREE.PlaneGeometry(1800, 1800); // v2.29.0 follows camera target, edge never reached
   const benchMat = new THREE.MeshStandardMaterial({
-    color: 0x1c2330,
-    roughness: 0.88,
-    metalness: 0.14,
-    envMapIntensity: 0.08
+    color: 0x06231f, // v2.33.2 deep calm teal ground — equipment highlights against it
+    roughness: 0.92,
+    metalness: 0.05,
+    envMapIntensity: 0.05
   });
   benchMat.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
@@ -22071,22 +22075,22 @@ float benchGridMask(vec2 coord, float scale, float widthPx) {
   return 1.0 - min(line / widthPx, 1.0);
 }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
-// v2.29.0 — infinite ground: grid sharp near the camera, graceful
-// fade with CAMERA distance (not world position), so wherever the
-// user works the floor under them is crisp and there is no edge,
-// border or island at any zoom/pan. The plane itself follows the
-// camera target (snapped), the grid uses world coords so it never
-// swims.
-float bCamDist = length(vBenchWorldPos.xz - cameraPosition.xz);
-float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.25) * 0.24 * (1.0 - smoothstep(55.0, 150.0, bCamDist));
-float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.55) * 0.46 * (1.0 - smoothstep(110.0, 320.0, bCamDist));
-vec3 gCol = mix(vec3(0.26, 0.48, 0.57), vec3(0.38, 0.66, 0.73), step(gMinor, gMajor));
-diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, gMajor));
-// v2.29.0 — far floor melts into the bench base colour by camera
-// distance; the following plane means its geometric edge is never
-// reached, so no seam can appear.
-float bEdge = smoothstep(120.0, 340.0, bCamDist);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0116, 0.0168, 0.0296), bEdge);
+// v2.33.2 — ZERO ground blur: no distance fade, no far melt, no haze.
+// Grid lines stay crisp at every distance; the only gate is screen
+// resolution (fwidth): when a scale's lines would fall under ~2px
+// apart it hands over to the next coarser scale (1 -> 5 -> 25 units),
+// so full zoom-out shows sharp major lines instead of moire shimmer
+// or a milky dissolve. Far ground = base colour, horizon seamless.
+// v2.33.2 far-grid calm: LOD hands over EARLY (1u gone by fwidth
+// 0.08, 5u gone by 0.38) so full zoom-out keeps only sparse 25u
+// lines; line colour is a dim teal, never a bright white net.
+float gRes1 = 1.0 - smoothstep(0.035, 0.08, max(fwidth(vBenchWorldPos.x), fwidth(vBenchWorldPos.z)));
+float gRes5 = 1.0 - smoothstep(0.16, 0.38, max(fwidth(vBenchWorldPos.x), fwidth(vBenchWorldPos.z)));
+float gMinor = benchGridMask(vBenchWorldPos.xz, 1.0, 1.3) * 0.11 * gRes1;
+float gMajor = benchGridMask(vBenchWorldPos.xz, 5.0, 1.4) * 0.10 * gRes5;
+float gMega = benchGridMask(vBenchWorldPos.xz, 25.0, 1.7) * 0.11;
+vec3 gCol = mix(vec3(0.07, 0.27, 0.23), vec3(0.10, 0.34, 0.29), step(gMinor, max(gMajor, gMega)));
+diffuseColor.rgb = mix(diffuseColor.rgb, gCol, max(gMinor, max(gMajor, gMega)));
 `);
   };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
