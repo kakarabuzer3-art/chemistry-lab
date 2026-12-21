@@ -314,28 +314,54 @@ function equipmentLimitsText(type) {
 
 /** Glass shard meshes on the bench — live 10 s after a shatter, then fade out (v2.11). */
 const activeShards = [];
-// v2.34.0 performance (Abuzer: hang on rotate, slow loading): cap
-// pixel ratio 1.5 desktop / 1.25 touch, then adapt down to 1.0 if
-// frame time stays slow and back up when fast (hysteresis 2 s).
+// v2.34.3 sharpness (Abuzer iPhone screenshot: "Blurness ko khattam
+// karo"). v2.34.0 capped touch pixel ratio at 1.25 and adapted down
+// to 1.0 — on a DPR-3 phone the canvas buffer was ~414px wide for a
+// 1242px-native screen, a ~3x upscale, so the whole 3D scene was
+// soft while HTML chips stayed sharp. Now sharpness at rest wins:
+// rest cap 2.5 touch / 2 desktop (floor 2 on DPR>=2 screens).
+// Adaptive lowering happens ONLY during active camera motion when
+// frames stay slow, never below 1.5, and full sharpness restores
+// ~250 ms after motion ends regardless of frame EMA.
 const IS_COARSE_POINTER = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
-const MAX_DEVICE_PIXEL_RATIO = IS_COARSE_POINTER ? 1.25 : 1.5;
+const REST_PIXEL_RATIO_CAP = IS_COARSE_POINTER ? 2.5 : 2;
+const MOTION_PIXEL_RATIO_FLOOR = 1.5;
 let adaptivePixelRatio = null;
 let frameTimeEmaMs = 16;
 let lastAdaptiveCheckMs = 0;
+let cameraMotionActive = false;
+let sharpnessRestoreAtMs = 0;
+function restPixelRatio() {
+  return Math.min(window.devicePixelRatio || 1, REST_PIXEL_RATIO_CAP);
+}
 function currentPixelRatio() {
-  const cap = Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO);
+  const cap = restPixelRatio();
   return adaptivePixelRatio == null ? cap : Math.min(cap, adaptivePixelRatio);
+}
+function markCameraMotionStart() {
+  cameraMotionActive = true;
+  sharpnessRestoreAtMs = 0;
+}
+function markCameraMotionEnd() {
+  cameraMotionActive = false;
+  sharpnessRestoreAtMs = performance.now() + 250;
 }
 function adaptPixelRatio(nowMs, frameMs) {
   frameTimeEmaMs = frameTimeEmaMs * 0.92 + Math.min(frameMs, 100) * 0.08;
-  if (nowMs - lastAdaptiveCheckMs < 2000 || !renderer) return;
+  if (!renderer) return;
+  // Motion over: restore full rest sharpness promptly, in one resize.
+  if (!cameraMotionActive && adaptivePixelRatio != null && nowMs >= sharpnessRestoreAtMs) {
+    adaptivePixelRatio = null;
+    handleResize();
+    return;
+  }
+  if (!cameraMotionActive || nowMs - lastAdaptiveCheckMs < 500) return;
   lastAdaptiveCheckMs = nowMs;
-  const cap = Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO);
   const cur = currentPixelRatio();
-  let next = cur;
-  if (frameTimeEmaMs > 26 && cur > 1) next = Math.max(1, cur - 0.25);
-  else if (frameTimeEmaMs < 13 && cur < cap) next = Math.min(cap, cur + 0.25);
-  if (next !== cur) { adaptivePixelRatio = next; handleResize(); }
+  if (frameTimeEmaMs > 26 && cur > MOTION_PIXEL_RATIO_FLOOR) {
+    adaptivePixelRatio = Math.max(MOTION_PIXEL_RATIO_FLOOR, cur - 0.25);
+    handleResize();
+  }
 }
 let lastLiveTexUploadMs = 0;
 
@@ -21324,6 +21350,8 @@ function bindEventListeners() {
   // v2.34.0 perf probe (read-only)
   window.__labPerf = () => ({
     pixelRatio: renderer ? renderer.getPixelRatio() : null,
+    restPixelRatio: +restPixelRatio().toFixed(2), devicePixelRatio: window.devicePixelRatio || 1,
+    cameraMotionActive,
     canvas: renderer ? [renderer.domElement.width, renderer.domElement.height] : null,
     drawCalls: renderer ? renderer.info.render.calls : null,
     triangles: renderer ? renderer.info.render.triangles : null,
@@ -22143,7 +22171,8 @@ function initCameraAndControls(container) {
   controls.update();
 
   // Immediately yield any automatic focus/auto-frame animation when the user zooms or orbits
-  controls.addEventListener("start", () => { cancelCameraAnimation(); });
+  controls.addEventListener("start", () => { cancelCameraAnimation(); markCameraMotionStart(); });
+  controls.addEventListener("end", () => { markCameraMotionEnd(); }); // v2.34.3 restore sharpness after motion
 }
 
 function handleResize() {
