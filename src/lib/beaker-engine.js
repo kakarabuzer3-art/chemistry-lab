@@ -22022,7 +22022,7 @@ function initScene() {
   // fatigue) chosen so graphite, steel, gold, glass, blue liquid and
   // white labels all stand out against it. Horizon = rendered far
   // ground tone, seamless, no haze band.
-  const horizonHex = "#1c453e";
+  const horizonHex = "#143a33";
   scene = new THREE.Scene();
   scene.background = new THREE.Color(horizonHex);
   // Zero scene fog so 3D Burner OLED & Vessel badges have 0% blurriness from any distance
@@ -22053,7 +22053,11 @@ function initScene() {
   rimLight.position.set(8, 6, -7);
   scene.add(rimLight);
 
-  // v2.33.3 — solid deep teal ground only, NO grid lines at any zoom (Abuzer).
+  // v2.33.4 — beautiful mind-refreshing ground (Abuzer): deep calm teal
+  // kept, soft thin sage-teal lines return with WIDE spacing — minor
+  // every 2 units very faint, major every 10 units — crisp at every
+  // zoom (screen-space LOD, no blur/haze), far view keeps only sparse
+  // major lines. Gentle radial light pool at the focus, subtle.
   const benchGeo = new THREE.PlaneGeometry(1800, 1800); // v2.29.0 follows camera target, edge never reached
   const benchMat = new THREE.MeshStandardMaterial({
     color: 0x06231f, // deep calm teal ground — equipment highlights against it
@@ -22061,6 +22065,38 @@ function initScene() {
     metalness: 0.05,
     envMapIntensity: 0.05
   });
+  benchMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGroundFocus = { value: new THREE.Vector2(0, 0) };
+    benchMat.userData.shader = shader;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vGroundWorld;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGroundWorld = (modelMatrix * vec4(position, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 vGroundWorld;
+        uniform vec2 uGroundFocus;
+        float groundLine(vec2 p, float spacing) {
+          vec2 q = p / spacing;
+          vec2 g = abs(fract(q - 0.5) - 0.5) / fwidth(q);
+          float line = 1.0 - min(min(g.x, g.y), 1.0);
+          // LOD gate: when lines would alias (far zoom-out), fade this
+          // level out cleanly instead of moire/blur.
+          float density = max(fwidth(q.x), fwidth(q.y));
+          float gate = 1.0 - smoothstep(0.025, 0.07, density);
+          return line * gate;
+        }`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        {
+          vec2 gp = vGroundWorld.xz;
+          float minor = groundLine(gp, 2.0);
+          float major = groundLine(gp, 10.0);
+          vec3 sageTeal = vec3(0.020, 0.058, 0.047);
+          diffuseColor.rgb = mix(diffuseColor.rgb, sageTeal, minor * 0.28);
+          diffuseColor.rgb = mix(diffuseColor.rgb, sageTeal, major * 0.45);
+          float pool = exp(-dot(gp - uGroundFocus, gp - uGroundFocus) / 90.0);
+          diffuseColor.rgb += vec3(0.0015, 0.005, 0.004) * pool;
+        }`);
+  };
   const benchMesh = new THREE.Mesh(benchGeo, benchMat);
   benchMesh.rotation.x = -Math.PI / 2;
   benchMesh.position.y = 0.0;
@@ -22399,7 +22435,7 @@ function renderLoop() {
   // is world-space so it never swims). Shadows work far from home.
   if (controls) {
     const tx = controls.target.x, tz = controls.target.z;
-    if (benchMeshRef) { benchMeshRef.position.x = Math.round(tx / 5) * 5; benchMeshRef.position.z = Math.round(tz / 5) * 5; }
+    if (benchMeshRef) { benchMeshRef.position.x = Math.round(tx / 5) * 5; benchMeshRef.position.z = Math.round(tz / 5) * 5; const gs = benchMeshRef.material?.userData?.shader; if (gs) gs.uniforms.uGroundFocus.value.set(tx, tz); }
     if (skyDomeRef && camera) { skyDomeRef.position.set(camera.position.x, 0, camera.position.z); }
     if (keyLightRef) { keyLightRef.position.set(tx - 5, 11, tz + 7); keyLightRef.target.position.set(tx, 0, tz); }
   }
