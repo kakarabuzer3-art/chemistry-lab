@@ -9980,11 +9980,14 @@ function drawStorageLabelCanvas(item) {
   const ctx = refs.labelCanvas.getContext("2d");
   const W = 512, H = 300;
   ctx.clearRect(0, 0, W, H);
+  // v2.34.6 — lab graphite/steel/gold label family, no blue anywhere
+  // (shared strip, so every storage label stays consistent).
   ctx.fillStyle = "#f8f4e8"; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = "#334155"; ctx.lineWidth = 6; ctx.strokeRect(8, 8, W - 16, H - 16);
+  ctx.strokeStyle = "#2b3138"; ctx.lineWidth = 6; ctx.strokeRect(8, 8, W - 16, H - 16);
   const kind = { bottle: "REAGENT BOTTLE", vial: "SAMPLE VIAL", cylinder: "GAS CYLINDER", jar: "WIDE-MOUTH JAR", bucket: "STORAGE BUCKET", carboy: "CARBOY · LIQUID" }[item.type] || "STORAGE";
-  ctx.fillStyle = "#0f3b57"; ctx.fillRect(8, 8, W - 16, 58);
-  ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = "#232a34"; ctx.fillRect(8, 8, W - 16, 58); // graphite header
+  ctx.fillStyle = "#d8b978"; ctx.fillRect(8, 62, W - 16, 4); // gold rule
+  ctx.fillStyle = "#f8f4e8"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
   // v2.30.0 label safe zone: canvas wraps a cylinder, edges curve away
   // from camera — keep ALL text inside central zone with padding so
   // title/contents/state never look left-truncated at lineup angle.
@@ -9994,8 +9997,8 @@ function drawStorageLabelCanvas(item) {
     return f;
   };
   fitFont(`${kind} · ${item.id}`, 29, 800, W - 200);
-  ctx.fillText(`${kind} · ${item.id}`, W / 2, 38);
-  ctx.fillStyle = "#16202e";
+  ctx.fillText(`${kind} · ${item.id}`, W / 2, 36);
+  ctx.fillStyle = "#1c1f24"; // neutral charcoal contents, no blue tint
   const lines = storageContentsLabel(item).split(" + ");
   lines.slice(0, 2).forEach((ln, i) => {
     fitFont(ln, 58, 900, W - 170); // contents/amount BIG, inside padding
