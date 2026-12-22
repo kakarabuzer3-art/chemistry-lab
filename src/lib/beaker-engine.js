@@ -244,7 +244,7 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
   testtube:   { minC: -196, warnC: 410, burstC: 455, shockDeltaC: 160 },
   gaschamber: { minC: -269, warnC: 980, burstC: 1150, shockDeltaC: 280 },
   funnel:     { minC: -70, warnC: 440, burstC: 485, shockDeltaC: 120 },
-  dish:       { minC: -70, warnC: 700, burstC: 900, shockDeltaC: 200 },
+  dish:       { minC: -70, warnC: 700, burstC: 900, shockDeltaC: 450 }, // v2.35.1 porcelain, not glass: burner dish + room liquid must not crack; only extreme shock
   bottle:     { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 }, // glass + PP cap: never heat a sealed bottle
   vial:       { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
   jar:        { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
@@ -12752,7 +12752,12 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
       setTimeout(() => shatterVessel(item, "shock", Math.abs(dropletTempC - glassT)), 350);
     }
     item.liquid.color.copy(dropletColor);
-    item.liquid.temperatureC = dropletTempC;
+    // v2.35.1 — liquid into a hot empty dish/vessel: heat blends with the
+    // vessel mass and water pins near boiling (steam), it does not reset
+    // to droplet temp or crack porcelain at ordinary burner heat.
+    item.liquid.temperatureC = glassT > dropletTempC
+      ? Math.min(100, (glassT * 60 + dropletTempC * Math.max(1, actualAdded)) / (60 + Math.max(1, actualAdded)))
+      : dropletTempC;
     if (item.liquid.layers) {
       item.liquid.chemComposition = addChemComposition(item.liquid.chemComposition, item.liquid.layers.chemComposition);
     }
@@ -18274,7 +18279,8 @@ function onPointerDown(evt) {
   if (isPipetteToolActive && !isPipetteHeld) {
     const parkedHit = findApparatusUnderPointer(evt);
     if (parkedHit) {
-      return;
+      // v2.35.1 — fall through: pointer drag moves the apparatus (dish
+      // would not move while dropper was selected); click still selects.
     }
     // No hit: fall through to branch 5 / deselect — clicking empty bench
     // while parked is just a deselect, no toast.
@@ -18283,15 +18289,17 @@ function onPointerDown(evt) {
   if (isPipetteToolActive && isPipetteHeld && !activeDragSession) {
     // v2.34.2 — clicks NEVER pick/drop liquid (Abuzer directed).
     // Click = aim/select only. P = Pick, D = Drop, buttons same.
+    // v2.35.1 — but a pointer DRAG on the apparatus must move it: aim
+    // here, then fall through to the regular apparatus drag session.
+    // A click without movement only aims/selects, exactly as before.
     const hit = findApparatusUnderPointer(evt);
-    evt.preventDefault();
-    evt.stopImmediatePropagation();
     if (hit?.record?.liquid) {
       pipetteTargetApparatus = hit.record;
-      selectApparatus(hit.record.id, { focus: false });
-    } else {
+    } else if (!hit) {
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
+      return;
     }
-    return;
   }
 
   // 3b. Gas Syringe in hand: Left-click = Draw exact moles from a chamber.
