@@ -34,13 +34,7 @@ let benchMeshRef = null; // v2.29.0 ground plane follows camera target
 let skyDomeRef = null;
 let keyLightRef = null; // shadow frustum follows focus
 let labAbortController = null;
-// v2.34.5 — bottom action text line removed per Abuzer. Status lives
-// in the control panel only; showToast is a silent no-op so every
-// existing call site stays safe without painting a bottom strip.
-export function showToast() {}
-if (typeof window !== "undefined") {
-  window.showToast = showToast;
-}
+// v2.35.0 — bottom action text line removed per Abuzer; status lives in panels.
 
 function roundVolumeMl(val) {
   const num = Number(val);
@@ -592,7 +586,7 @@ function addGasToChamber(chamber, specId, moles, { warnOnPressure = true, quiet 
   let slot = comps.find((c) => c.specId === specId);
   if (!slot) {
     if (comps.length >= GAS_CHAMBER_MAX_COMPONENTS) {
-      if (!quiet) showToast("Chamber already holds 4 gases — inject into another chamber.");
+      if (!quiet) {}
       return false;
     }
     slot = { specId, moles: 0, fillMult: 1 };
@@ -604,7 +598,6 @@ function addGasToChamber(chamber, specId, moles, { warnOnPressure = true, quiet 
   if (warnOnPressure && !quiet) {
     const pressAtm = getGasMixtureTelemetry(chamber)?.totalPressureAtm;
     if (pressAtm != null && pressAtm > GAS_PRESSURE_WARN_ATM) {
-      showToast(`⚠️ ${getApparatusDisplayName(chamber)} pressure above 4 atm after fill — relief valve will vent!`, 4200);
     }
   }
   checkGasMixtureReactions(chamber);
@@ -685,7 +678,6 @@ function checkGasMixtureReactions(chamber) {
     syncVesselThermalBadge(chamber, true);
     renderInventoryList();
     syncGasChamberControlRoomUI(true);
-    showToast(toastMsg, 5200);
     return true;
   };
 
@@ -822,7 +814,6 @@ function setBurnerTempUnit(unit, { syncThermometer = true, announce = true } = {
   populateBurnerSpectraSelect($("#burner-element-search")?.value || "");
   if (announce) {
     const label = unit === "K" ? "Kelvin (K)" : (unit === "F" ? "Fahrenheit (°F)" : "Centigrade (°C)");
-    showToast(`Lab Temperature Scale: ${label}`);
   }
 }
 
@@ -1381,7 +1372,6 @@ function toastRotationTurn(item, stepRad) {
   // capacity — with three 250 mL vessels on the bench, "250 mL rotated"
   // never said which one turned (v2.6.3).
   const deg = Math.round(THREE.MathUtils.radToDeg(stepRad));
-  showToast(`${getApparatusDisplayName(item)} rotated ${deg > 0 ? "+" : ""}${deg}°`);
 }
 
 function formatVolume(val, includeDropDetail = true) {
@@ -3644,7 +3634,6 @@ function toggleLabSound() {
     stopAllStirrerHums();
     stopAllFreezerHums();
   }
-  showToast(labSoundOn ? "Lab sounds on" : "Lab sounds muted");
 }
 
 function playLabImpactSound(kind = "glass_metal") {
@@ -4123,7 +4112,7 @@ function shatterVessel(item, reason = "overheat", tempAtBurst = null) {
     // so log it and toast it: the next console-backed live run settles
     // whether the guard was already set.
     console.warn(`[lab-shatter] blocked: id=${item?.id ?? "none"} deleted=${!!item?.deleted} shattered=${!!item?.shattered} reason=${reason}`);
-    if (item?.id) showToast(`⚠️ ${getApparatusDisplayName(item)} (${item.id}) already broken — check the Recycle Bin`);
+    if (item?.id) {}
     return;
   }
   item.shattered = true;
@@ -4172,7 +4161,7 @@ function shatterVessel(item, reason = "overheat", tempAtBurst = null) {
   } else {
     msg = `💥 ${name} (${item.id}) SHATTERED — sudden temperature shock! (ΔT > ${tLim?.shockDeltaC ?? 160}°C)`;
   }
-  showToast(msg, 6000); // v2.11.1 — was 4200 ms; survives between screenshots
+ // v2.11.1 — was 4200 ms; survives between screenshots
   lastBurnerReadoutHtml = ""; // v2.11.1 — force the readout rewrite (change guard can never skip it)
   syncBurnerControlRoomUI();
 }
@@ -5806,7 +5795,7 @@ function mergeLiquidLayer(item, fraction, opts = {}) {
     updateApparatusLiquid(item);
     syncShakeDockUI();
     updatePhHud();
-    if (opts.announce) showToast("Mixed! — uniform colour");
+    if (opts.announce) {}
     return true;
   }
   liq.layers.volumeMl = Math.max(0, newLayerVol);
@@ -5844,11 +5833,9 @@ function resolveShakeTarget() {
 function startShaking() {
   const item = resolveShakeTarget();
   if (!item) {
-    showToast("Select a vessel with liquid first, then hold Shake (S)");
     return;
   }
   if (isLiquidFrozen(item)) {
-    showToast("❄ Frozen solid — shaking cannot mix ice. Melt it first.", 3800);
     return;
   }
   if (!item.liquid.layers && solidPileTotalG(item) <= 0.001) {
@@ -5856,7 +5843,6 @@ function startShaking() {
     // names the missing step, instead of a silent no-op.
     wiggleTargetId = item.id;
     shakeWiggleUntilMs = performance.now() + 900;
-    showToast("Already uniform — drop a different colour into the vessel first, then hold Shake");
     return;
   }
   if (wiggleTargetId === item.id) wiggleTargetId = null;
@@ -9405,12 +9391,11 @@ function stopAllFreezerHums() {
 }
 function setFreezerSetpoint(fz, setpointC, { announce = false, startCooling = false } = {}) {
   if (!fz?.freezerState) return null;
-  if (fz.freezerState.locked) { showToast("🔒 Freezer controls are locked — tap Lock to unlock"); return fz.freezerState.setpointC; }
+  if (fz.freezerState.locked) { {} return fz.freezerState.setpointC; }
   const raw = Number(setpointC);
   if (!Number.isFinite(raw)) return null;
   const clamped = Math.max(FREEZER_MIN_C, Math.min(FREEZER_MAX_C, raw));
   if (raw < FREEZER_MIN_C) {
-    showToast("⚠️ Absolute zero is −273.15 °C (0 K) — nothing can be colder. Setpoint held at −273.15 °C.", 4200);
   }
   fz.freezerState.setpointC = clamped;
   // v2.32.2 — Abuzer: preset dabate hi cooling shuru honi chahiye.
@@ -9424,8 +9409,8 @@ function setFreezerSetpoint(fz, setpointC, { announce = false, startCooling = fa
   }
   syncFreezer3DVisuals(fz);
   syncFreezerControlRoomUI();
-  if (announce && raw >= FREEZER_MIN_C) showToast(`❄ Lab Freezer ${fz.id} COOLING ON → ${formatBurnerTemp(clamped, burnerTempUnit, 1)} (${freezerZoneLabel(clamped)}) — watch Actual temperature fall`, 4200);
-  else if (turnedOn) showToast(`❄ Lab Freezer ${fz.id} COOLING ON → ${formatBurnerTemp(clamped, burnerTempUnit, 1)}`, 3200);
+  if (announce && raw >= FREEZER_MIN_C) {}
+  else if (turnedOn) {}
   return clamped;
 }
 function syncFreezerControlRoomUI() {
@@ -9572,7 +9557,6 @@ function advanceVesselPhase(item, targetC, simDt) {
     if (liq.frozenFraction >= 1 && !item.frozenNotified) {
       item.frozenNotified = true;
       item.meltedNotified = false;
-      showToast(`❄ ${getApparatusDisplayName(item)} is FROZEN solid at ${formatBurnerTemp(fpC, burnerTempUnit, 1)} — ice expands ~9%, dropper and pH probe cannot read it.`, 4600);
     }
   } else if (targetC > fpC + 0.01 && curT >= fpC - 0.01 && liq.frozenFraction > 0) {
     liq.temperatureC = fpC;
@@ -9580,7 +9564,6 @@ function advanceVesselPhase(item, targetC, simDt) {
     if (liq.frozenFraction <= 0 && !item.meltedNotified) {
       item.meltedNotified = true;
       item.frozenNotified = false;
-      showToast(`💧 ${getApparatusDisplayName(item)} has melted — liquid again.`);
     }
   } else {
     const tau = 16 + vol * 0.07; // 100 mL ≈ 23 s sensible time constant (cold-plate contact)
@@ -10614,7 +10597,6 @@ function setTransferDose(dose, announce = false) {
 
   updatePipetteLiquidVisuals();
   if (announce) {
-    showToast(`Dropper Exact Volume: ${doseStr}`);
   }
 }
 
@@ -10628,7 +10610,7 @@ function getActiveTransferAmount(availableInContainer, isAspirate = true) {
 }
 
 function flushPipette() {
-  if (pipetteVolumeMl <= 0) { showToast("Pipette is already empty", 2000); return; }
+  if (pipetteVolumeMl <= 0) { {} return; }
   pipetteVolumeMl = 0;
   pipetteChemComposition = emptyChemComposition();
   pipetteTemperatureC = BURNER_THERMAL_MODEL.ambientC;
@@ -10636,7 +10618,6 @@ function flushPipette() {
   syncPipetteChemistry();
   updatePipetteLiquidVisuals();
   updateUI();
-  showToast("🧪 Pipette flushed — empty", 2500);
 }
 
 // ── v2.14.6 — GAS SYRINGE (dropper twin, sealed, moles) ────────────────────
@@ -10682,7 +10663,7 @@ function setSyringeDose(dose, announce = false) {
     const isActive = (d === "all" && selectedSyringeDoseMol === "all") || (Number(d) === selectedSyringeDoseMol);
     pill.classList.toggle("is-active", isActive);
   });
-  if (announce) showToast(`Gas Syringe Exact Dose: ${doseStr}`);
+  if (announce) {}
 }
 
 function getActiveSyringeAmount(availableMoles, isDraw = true) {
@@ -10714,7 +10695,6 @@ function toggleGasSyringeTool(forceState) {
     syncOrbitInteractionLock();
     if (!previousActive && !gasSyringeFirstUseToastShown) {
       gasSyringeFirstUseToastShown = true;
-      showToast("Gas Syringe: Left-click chamber = Draw · Right-click = Inject · Click bench to place it — it stays there", 4600);
     }
   } else {
     // v2.20.0 — park resting (bench or still in chamber), never despawn.
@@ -10897,24 +10877,20 @@ function initGasSyringe3DModel() {
 function aspirateGasFromChamber(item, requestedMoles = null) {
   // v2.14.13 — no silent returns on the Draw path: say why it cannot draw.
   if (!item || !item.gasState || item.type === "burner") {
-    showToast("Cannot draw gas from that chamber");
     console.warn("[lab-draw] blocked: no gas chamber", { itemId: item ? item.id : null });
     return false;
   }
   const comps = ensureGasComponents(item.gasState, item.preset.capacityMl);
   if (comps.length === 0) {
-    showToast(`${getApparatusDisplayName(item)} (${item.id}) is empty — no gas to draw`);
     return false;
   }
   const spaceLeft = GAS_SYRINGE_MAX_MOL - syringeGas.moles;
   if (spaceLeft <= 0.00001) {
-    showToast(`Syringe full (${formatMoles(GAS_SYRINGE_MAX_MOL)}) — right-click a chamber to Inject`);
     return false;
   }
   const dominant = comps.reduce((a, b) => ((Number(b.moles) || 0) > (Number(a.moles) || 0) ? b : a), comps[0]);
   if (syringeGas.moles > 0 && syringeGas.specId && syringeGas.specId !== dominant.specId) {
     const heldSpec = getGasChamberSpecById(syringeGas.specId);
-    showToast(`Syringe holds ${heldSpec.symbol} — vent it first.`);
     return false;
   }
   const targetAmount = requestedMoles != null
@@ -10923,7 +10899,6 @@ function aspirateGasFromChamber(item, requestedMoles = null) {
   const drawAmount = Math.min(targetAmount, dominant.moles, spaceLeft);
   // v2.14.13 — no silent returns on the Draw path: show the numbers.
   if (!(drawAmount > 0.00001)) {
-    showToast(`Cannot draw: dose ${formatMoles(targetAmount)} · in chamber ${formatMoles(dominant.moles)} · space ${formatMoles(spaceLeft)}`);
     console.warn("[lab-draw] blocked: drawAmount too small", { itemId: item.id, targetAmount, chamberMoles: dominant.moles, spaceLeft });
     return false;
   }
@@ -10942,9 +10917,7 @@ function aspirateGasFromChamber(item, requestedMoles = null) {
   updateUI();
   const spec = getGasChamberSpecById(dominant.specId);
   if (taken < targetAmount && selectedSyringeDoseMol !== "all") {
-    showToast(`Drew ${formatMoles(taken)} ${spec.symbol} from ${item.id} (only ${formatMoles(taken)} available)`);
   } else {
-    showToast(`Drew ${formatMoles(taken)} ${spec.symbol} from ${getApparatusDisplayName(item)} (${item.id})`);
   }
   return true;
 }
@@ -10956,7 +10929,6 @@ function aspirateGasFromChamber(item, requestedMoles = null) {
 function injectGasIntoChamber(item, requestedMoles = null) {
   if (!item || !item.gasState || item.type === "burner") return false;
   if (syringeGas.moles <= 0) {
-    showToast("Syringe is empty — left-click a chamber to Draw");
     return false;
   }
   const targetAmount = requestedMoles != null
@@ -10983,7 +10955,6 @@ function injectGasIntoChamber(item, requestedMoles = null) {
   item.gasState.reactionFlashUntil = performance.now() / 1000 + 0.6;
   updateGasSyringeVisuals();
   updateUI();
-  showToast(`Injected ${formatMoles(injectAmount)} ${spec.symbol} → ${getApparatusDisplayName(item)} (${item.id})`);
   return true;
 }
 
@@ -10998,7 +10969,6 @@ function executeDirectDraw() {
   }
   const chambers = getAllActiveApparatus().filter(it => !it.deleted && it.gasState);
   if (!chambers.length) {
-    showToast("Add a Gas Chamber to the bench first");
     return;
   }
   const hovered = gasSyringeTargetApparatus?.gasState && !gasSyringeTargetApparatus.deleted ? gasSyringeTargetApparatus : null;
@@ -11016,7 +10986,6 @@ function executeDirectDraw() {
 function executeDirectInject() {
   const chambers = getAllActiveApparatus().filter(it => !it.deleted && it.gasState);
   if (!chambers.length) {
-    showToast("Add a destination Gas Chamber first");
     return;
   }
   const hovered = gasSyringeTargetApparatus?.gasState && !gasSyringeTargetApparatus.deleted ? gasSyringeTargetApparatus : null;
@@ -11040,12 +11009,11 @@ function executeDirectInject() {
 }
 
 function ventGasSyringe() {
-  if (syringeGas.moles <= 0) { showToast("Syringe is already empty", 2000); return; }
+  if (syringeGas.moles <= 0) { {} return; }
   syringeGas = { specId: null, moles: 0, tempC: BURNER_THERMAL_MODEL.ambientC };
   lastSyringeDrawFromId = null;
   updateGasSyringeVisuals();
   updateUI();
-  showToast("💨 Syringe vented — empty", 2500);
 }
 
 // Animate a falling liquid droplet into container
@@ -11566,7 +11534,6 @@ function handleDockDragEnd(evt) {
               pipette3DGroup.rotation.z = 0.08;
               pipette3DGroup.visible = true;
             }
-            showToast(`Dropper placed in ${getApparatusDisplayName(hitApp.record)} (Left-click to pick up)`);
             syncPipetteCardStatus(); // v2.14.12 — pill follows the new parked state after a dock-drag mount
           } else {
             isPipetteHeld = false;
@@ -11579,7 +11546,6 @@ function handleDockDragEnd(evt) {
               pipetteBenchPos.copy(pipette3DGroup.position);
               pipette3DGroup.visible = true;
             }
-            showToast("Dropper placed on lab bench (Left-click to pick up)");
             syncPipetteCardStatus(); // v2.14.12 — pill follows the new bench state after a dock-drag place
           }
         } else if (dockDragSession.type === "gassyringe") {
@@ -11594,7 +11560,6 @@ function handleDockDragEnd(evt) {
               gasSyringe3DGroup.rotation.z = 0.08;
               gasSyringe3DGroup.visible = true;
             }
-            showToast(`Gas Syringe placed in ${getApparatusDisplayName(hitApp.record)} (Left-click to pick up)`);
           } else {
             isGasSyringeHeld = false;
             gasSyringeMountedContainerId = null;
@@ -11604,7 +11569,6 @@ function handleDockDragEnd(evt) {
               gasSyringeBenchPos.copy(gasSyringe3DGroup.position);
               gasSyringe3DGroup.visible = true;
             }
-            showToast("Gas Syringe placed on lab bench (Left-click to pick up)");
           }
         } else if (dockDragSession.type === "thermometer") {
           toggleThermometerTool(true);
@@ -11625,7 +11589,6 @@ function handleDockDragEnd(evt) {
             } else if (hitApp.record.liquid && hitApp.record.liquid.volumeMl > 0) {
               currentMeasuredTempC = hitApp.record.liquid.temperatureC ?? 21.5;
             }
-            showToast(`Thermometer placed in ${getApparatusDisplayName(hitApp.record)} (Left-click to pick up)`);
           } else {
             isThermometerHeld = false;
             thermometerMountedContainerId = null;
@@ -11635,7 +11598,6 @@ function handleDockDragEnd(evt) {
               thermometerBenchPos.copy(thermometer3DGroup.position);
               thermometer3DGroup.visible = true;
             }
-            showToast("Thermometer placed on lab bench (Left-click to pick up)");
           }
         } else if (dockDragSession.type === "phmeter") {
           togglePhMeterTool(true);
@@ -11643,7 +11605,6 @@ function handleDockDragEnd(evt) {
           if (hitApp?.record?.liquid) {
             mountPhProbe(hitApp.record);
           } else if (hitApp) {
-            showToast("pH probe needs a liquid vessel — drop it on a beaker or flask");
             placePhProbeOnBench(hitPt, { announce: false });
           } else {
             placePhProbeOnBench(hitPt);
@@ -11662,7 +11623,6 @@ function handleDockDragEnd(evt) {
           if (funnel && seatVessel) seatFunnelOnVessel(funnel, seatVessel);
           else if (funnel) {
             selectApparatus(funnel.id, { focus: false });
-            showToast("The Filter Funnel is on the bench — drag it onto a vessel mouth and it will seat there", 5200);
           }
           syncFilterPanel();
         } else {
@@ -11864,13 +11824,9 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   updateUI();
   playLabImpactSound((preset.type === "burner" || preset.type === "scale" || preset.type === "freezer") ? "metal_metal" : "glass_metal");
   if (snapBurner) {
-    showToast(`${getApparatusDisplayName(record)} placed on Electric Burner for heating`);
   } else if (snapScale) {
-    showToast(`${getApparatusDisplayName(record)} placed on Digital Balance ${snapScale.id} for weighing`);
   } else if (snapStirrer) {
-    showToast(`${getApparatusDisplayName(record)} placed on Magnetic Stirrer ${snapStirrer.id} — stir bar inside`);
   } else if (snapFreezer) {
-    showToast(`${getApparatusDisplayName(record)} placed in Lab Freezer ${snapFreezer.id} for cooling`);
   }
   syncStirBarForVessel(record);
 
@@ -12381,7 +12337,6 @@ function returnApparatusToStorage(id) {
 
   updateUI();
   markShadowMapDirty(); // v2.34.4 camera stays exactly where user left it
-  showToast(`${getApparatusDisplayName(item)} returned to storage dock`);
 }
 
 function restoreFromRecycleBin(id) {
@@ -12545,9 +12500,6 @@ function loadDropperFromStock(chemId, { announce = true } = {}) {
   updatePipetteLiquidVisuals();
   updateApparatusActionDock(activeApparatusType);
   if (announce) {
-    showToast(replacedMl > 0
-      ? `Dropper loaded ${formatVolume(loadMl, false)} ${stock.label} from stock (previous ${formatVolume(replacedMl, false)} replaced)`
-      : `Dropper loaded ${formatVolume(loadMl, false)} ${stock.label} from stock`);
   }
   return true;
 }
@@ -12591,7 +12543,7 @@ function togglePipetteTool(forceState) {
     // v2.12 — first-use hint (floating bar removed; dose + buttons live in the dock)
     if (!previousActive && !pipetteFirstUseToastShown) {
       pipetteFirstUseToastShown = true;
-      showToast("Dropper: hover a vessel, press P to Pick · D to Drop · drag dropper to bench/vessel to place it", 4600); // v2.34.2 clicks removed
+ // v2.34.2 clicks removed
     }
   } else {
     // v2.20.0 — park resting (bench or still in vessel), never despawn.
@@ -12636,25 +12588,21 @@ function togglePipetteTool(forceState) {
 
 // Liquid Aspiration (Drawing exact requested mL from Beaker/Flask)
 function aspirateLiquidFromContainer(item, requestedAmount = null) {
-  if (isSealedStorage(item)) { showToast(`${item.id} is sealed — open the lid/cap first (click the lid or use the Storage panel)`, 4600); return false; } // v2.25.0
+  if (isSealedStorage(item)) { {} return false; } // v2.25.0
   // v2.14.13 — no silent returns on the Pick path: say why it cannot pick.
   if (!item || !item.liquid || item.type === "burner") {
-    showToast("Cannot pick from that vessel");
     console.warn("[lab-pick] blocked: no liquid vessel", { itemId: item ? item.id : null });
     return false;
   }
   if (item.liquid.volumeMl <= 0) {
-    showToast(`${getApparatusDisplayName(item)} (${item.id}) is empty (0 mL)`);
     return false;
   }
   // v2.16.0 — a dropper cannot pick a frozen solid.
   if (isLiquidFrozen(item)) {
-    showToast(`❄ ${getApparatusDisplayName(item)} (${item.id}) is FROZEN solid — melt it first (warm bench or burner), then pick.`, 4200);
     return false;
   }
   const maxAllowed = roundVolumeMl(pipetteMaxCapacityMl - pipetteVolumeMl);
   if (maxAllowed <= 0) {
-    showToast(`Dropper full (${formatVolume(pipetteVolumeMl, false)}) — hover destination vessel and press D to Drop`);
     return false;
   }
 
@@ -12665,7 +12613,6 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
   const drawAmount = roundVolumeMl(Math.min(targetAmount, item.liquid.volumeMl, maxAllowed));
   // v2.14.13 — no silent returns on the Pick path: show the numbers.
   if (drawAmount <= 0) {
-    showToast(`Cannot pick: dose ${formatVolume(targetAmount, false)} · in vessel ${formatVolume(item.liquid.volumeMl, false)} · space ${formatVolume(maxAllowed, false)}`);
     console.warn("[lab-pick] blocked: drawAmount <= 0", { targetId: item.id, targetAmount, volumeMl: item.liquid.volumeMl, maxAllowed });
     return false;
   }
@@ -12748,9 +12695,7 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
   updatePhHud();
 
   if (drawAmount < targetAmount && selectedTransferDoseMl !== "all") {
-    showToast(`Picked ${formatVolume(drawAmount, false)} from ${item.id} (only ${formatVolume(drawAmount, false)} available)`);
   } else {
-    showToast(`Picked exact ${formatVolume(drawAmount, false)} from ${getApparatusDisplayName(item)} (${item.id})`);
   }
 
   // Realistic silicone squeeze bounce on pipette bulb
@@ -12763,16 +12708,14 @@ function aspirateLiquidFromContainer(item, requestedAmount = null) {
 
 // Liquid Dispense (Dropping exact mL into target Beaker/Conical Flask/etc.)
 function dispenseLiquidIntoContainer(item, requestedAmount = null) {
-  if (isSealedStorage(item)) { showToast(`${item.id} is sealed — open the lid/cap first (click the lid or use the Storage panel)`, 4600); return false; } // v2.25.0
+  if (isSealedStorage(item)) { {} return false; } // v2.25.0
   if (!item || !item.liquid || item.type === "burner") return false;
   if (pipetteVolumeMl <= 0) {
-    showToast("Dropper is empty (0 mL) — hover source vessel and press P to Pick");
     return false;
   }
   const pendingMl = item.liquid.pendingIncomingMl || 0;
   const spaceLeft = roundVolumeMl(item.capacityMl - ((item.liquid.volumeMl ?? 0) + pendingMl));
   if (spaceLeft <= 0) {
-    showToast(`${getApparatusDisplayName(item)} (${item.id}) is full (${formatVolume(item.capacityMl, false)})`);
     return false;
   }
 
@@ -12882,9 +12825,7 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
   updatePipetteLiquidVisuals();
 
   if (dropAmount < targetAmount && dropAmount === spaceLeft) {
-    showToast(`Dropped ${formatVolume(dropAmount, false)} → ${item.id} (Reached ${formatVolume(item.capacityMl, false)} cap)`);
   } else {
-    showToast(`Dropped exact ${formatVolume(dropAmount, false)} → ${getApparatusDisplayName(item)} (${item.id})`);
   }
 
   if (pipetteBulbMesh) {
@@ -12903,12 +12844,10 @@ function executeDirectPick() {
   // v2.15.11 — a parked dropper must not transfer to vessel B while
   // visibly resting in vessel A (same rule right-click already used).
   if (pipetteMountedContainerId) {
-    showToast(`Dropper is parked in ${pipetteMountedContainerId} — click it to hold it, then P = Pick, D = Drop`);
     return;
   }
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
   if (!vessels.length) {
-    showToast("Add a Beaker or Conical Flask first");
     console.warn("[lab-pick] blocked: no liquid vessels on bench");
     return;
   }
@@ -12952,12 +12891,10 @@ function executeDirectDrop() {
   // v2.15.11 — a parked dropper must not transfer to vessel B while
   // visibly resting in vessel A (same rule right-click already used).
   if (pipetteMountedContainerId) {
-    showToast(`Dropper is parked in ${pipetteMountedContainerId} — click it to hold it, then P = Pick, D = Drop`);
     return;
   }
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
   if (!vessels.length) {
-    showToast("Add a destination Beaker or Conical Flask first");
     return;
   }
   const hovered = pipetteTargetApparatus?.liquid && !pipetteTargetApparatus.deleted ? pipetteTargetApparatus : null;
@@ -13276,7 +13213,6 @@ function setSpatulaDose(grams, announce = false) {
   syncSpatulaPanel();
   if (announce) {
     const solid = SOLID_STOCK[selectedSolidId];
-    showToast(`Spatula dose ${formatGrams(spatulaDoseG)} (${formatKg(spatulaDoseG)}) of ${solid.formula} = ${(spatulaDoseG / solid.molarMassG).toFixed(4)} mol`);
   }
 }
 
@@ -13341,7 +13277,6 @@ function toggleSpatulaTool(forceState) {
     isSpatulaHeld = true; // card click re-holds, like every other tool
     if (!previousActive && !spatulaFirstUseToastShown) {
       spatulaFirstUseToastShown = true;
-      showToast("Spatula: 1) choose solid 2) set grams 3) PICK (P) 4) DROP (D) · Click bench to place it — it stays there", 5200);
     }
   } else {
     // v2.20.0 — rest on bench where left, never despawn.
@@ -13657,24 +13592,21 @@ function loadSpatula(solidId, grams, sourceLabel) {
   const solid = SOLID_STOCK[solidId];
   if (!solid || grams <= 0.001) return false;
   if (spatulaLoad.grams > 0.001 && spatulaLoad.solidId !== solidId) {
-    showToast(`Spatula already carries ${formatGrams(spatulaLoad.grams)} ${SOLID_STOCK[spatulaLoad.solidId].formula} — Drop it or Return it first (one solid at a time, like a real spatula)`, 4200);
     return false;
   }
   spatulaLoad.solidId = solidId;
   spatulaLoad.grams = Math.round((spatulaLoad.grams + grams) * 1000) / 1000;
   updateSpatulaVisuals();
   syncSpatulaPanel();
-  showToast(`Picked ${formatGrams(grams)} ${solid.formula} ${sourceLabel} — on spatula ${formatGrams(spatulaLoad.grams)}. Now DROP (D) into a vessel or on the balance pan.`);
   playLabImpactSound("tool_metal");
   return true;
 }
 
 function scoopSolidFromVessel(item, solidIdWanted = null) {
-  if (isSealedStorage(item)) { showToast(`${item.id} is sealed — open the lid/cap first (click the lid or use the Storage panel)`, 4600); return false; } // v2.25.0
+  if (isSealedStorage(item)) { {} return false; } // v2.25.0
   const piles = ensureSolidPiles(item);
   const solidId = (solidIdWanted && piles[solidIdWanted] > 0.005) ? solidIdWanted : dominantSolidId(item);
   if (!solidId) {
-    showToast(`${getApparatusDisplayName(item)} (${item.id}) has no undissolved solid to scoop`);
     return false;
   }
   const grams = Math.min(spatulaDoseG, piles[solidId]);
@@ -13717,30 +13649,25 @@ function executeSpatulaPick() {
 }
 
 function dropSolidIntoVessel(item) {
-  if (isSealedStorage(item)) { showToast(`${item.id} is sealed — open the lid/cap first (click the lid or use the Storage panel)`, 4600); return false; } // v2.25.0
-  if (item?.preset?.liquidOnly) { showToast(`${item.id} Carboy is for liquid only — solid cannot enter the small mouth. Put solid in the Wide-Mouth Jar or Storage Bucket.`, 6200); return false; } // v2.30.0
+  if (isSealedStorage(item)) { {} return false; } // v2.25.0
+  if (item?.preset?.liquidOnly) { {} return false; } // v2.30.0
   if (!item?.liquid) {
-    showToast("Drop solid into a beaker, flask or test tube — or onto the balance pan");
     return false;
   }
   if (spatulaLoad.grams <= 0.001 || !spatulaLoad.solidId) {
-    showToast("Spatula is empty — Pick (P) scoops exact grams first");
     return false;
   }
   const solid = SOLID_STOCK[spatulaLoad.solidId];
   const grams = Math.min(spatulaDoseG, spatulaLoad.grams);
   const tempC = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
   if (tempC > 200) {
-    showToast(`⚠ ${getApparatusDisplayName(item)} is ${Math.round(tempC)} °C — too hot to add solid safely. Cool it first.`, 4400);
     return false;
   }
   if (spatulaLoad.solidId === "ice" && tempC > 150) {
-    showToast("⚠ Ice into a very hot vessel flashes to steam — cool it below 150 °C first.", 4400);
     return false;
   }
   const solidCapG = item.preset.solidCapG;
   if (solidCapG != null && solidPileTotalG(item) + grams > solidCapG + 0.001) {
-    showToast(`${item.id} solid capacity is ${formatGrams(solidCapG)} and it already holds ${formatGrams(solidPileTotalG(item))} — ${formatGrams(grams)} more will not fit`, 5600);
     return false;
   }
   // v2.30.1 — room check counts the pile already inside, not just this
@@ -13748,7 +13675,6 @@ function dropSolidIntoVessel(item) {
   // vessel / Wide-Mouth Jar / Bucket for kg amounts).
   const pileBeforeG = solidPileTotalG(item);
   if (!isStorageType(item.type) && (item.liquid.volumeMl || 0) + (pileBeforeG + grams) / 1.2 > item.capacityMl + 60) {
-    showToast(`${getApparatusDisplayName(item)} (${item.id}) has no room — it already holds ${formatGrams(pileBeforeG)} solid, ${formatGrams(grams)} more will not fit. Use a larger vessel, Wide-Mouth Jar or Bucket.`, 5600);
     return false;
   }
   const piles = ensureSolidPiles(item);
@@ -13771,13 +13697,6 @@ function dropSolidIntoVessel(item) {
   updateUI();
   const frozen = isLiquidFrozen(item);
   const hasLiquid = (item.liquid.volumeMl || 0) > 0.005;
-  showToast(frozen
-    ? `Dropped ${formatGrams(grams)} ${solid.formula} onto frozen ${item.id} — it will dissolve only after melting`
-    : hasLiquid
-      ? `Dropped ${formatGrams(grams)} ${solid.formula} into ${getApparatusDisplayName(item)} (${item.id}) — dissolving. Stir, shake or heat to speed it.`
-      : pileBeforeG > 0.005
-        ? `Dropped ${formatGrams(grams)} ${solid.formula} into ${item.id} — total pile is now ${formatGrams(solidPileTotalG(item))}.${isStorageType(item.type) ? "" : " Add liquid and it will dissolve."}`
-        : `Dropped ${formatGrams(grams)} ${solid.formula} into empty ${item.id} — add liquid with the dropper and it will dissolve`);
   playLabImpactSound("glass_metal");
   return true;
 }
@@ -13785,12 +13704,10 @@ function dropSolidIntoVessel(item) {
 function dropSolidOnPan(scaleItem) {
   if (!scaleItem?.scaleState) return false;
   if (spatulaLoad.grams <= 0.001 || !spatulaLoad.solidId) {
-    showToast("Spatula is empty — Pick (P) scoops exact grams first");
     return false;
   }
   const existing = sanitizePanSolid(scaleItem);
   if (existing && existing.solidId !== spatulaLoad.solidId && existing.grams > 0.005) {
-    showToast(`Pan already holds ${formatGrams(existing.grams)} ${SOLID_STOCK[existing.solidId].formula} — scoop it back first`);
     return false;
   }
   const solid = SOLID_STOCK[spatulaLoad.solidId];
@@ -13808,7 +13725,6 @@ function dropSolidOnPan(scaleItem) {
   selectApparatus(scaleItem.id, { focus: false, dockSync: false }); // v2.30.1 keep spatula held
   updateUI();
   const tel = getActiveScaleTelemetry(scaleItem).tel;
-  showToast(`Dropped ${formatGrams(grams)} ${solid.formula} on balance pan ${scaleItem.id} — balance reads ${tel.netMassG.toFixed(2)} g net`);
   playLabImpactSound("metal_metal");
   return true;
 }
@@ -13826,7 +13742,6 @@ function executeSpatulaDrop() {
   if (selectedItem?.type === "scale") { dropSolidOnPan(selectedItem); return; }
   const { target } = resolveSpatulaVesselTarget();
   if (!target) {
-    showToast("Add a Beaker or Conical Flask first — or a balance to weigh the solid");
     return;
   }
   dropSolidIntoVessel(target);
@@ -13834,11 +13749,9 @@ function executeSpatulaDrop() {
 
 function returnSpatulaSolid() {
   if (spatulaLoad.grams <= 0.001 || !spatulaLoad.solidId) {
-    showToast("Spatula is already empty");
     return;
   }
   const solid = SOLID_STOCK[spatulaLoad.solidId];
-  showToast(`Returned ${formatGrams(spatulaLoad.grams)} ${solid.formula} to stock — spatula empty`);
   spatulaLoad = { solidId: null, grams: 0 };
   updateSpatulaVisuals();
   syncSpatulaPanel();
@@ -13903,7 +13816,6 @@ function tickDissolving(simDt) {
       if (headroomG <= 0.001) {
         if (item._satToastSolid !== solidId && pileG > 0.01) {
           item._satToastSolid = solidId;
-          showToast(`Saturated: ${item.id} cannot dissolve more ${solid.formula} at this volume — ${formatGrams(pileG)} stays solid. Add water or heat to dissolve more.`, 5200);
         }
         continue;
       }
@@ -13938,7 +13850,6 @@ function tickDissolving(simDt) {
       changed = true;
       if (piles[solidId] <= 0.005 && pileG > 0.01) {
         delete piles[solidId];
-        showToast(`${solid.formula} fully dissolved in ${item.id} — solution is now ${chemCompositionLabel(totalLiquidComposition(item), liq.volumeMl)}`);
       }
     }
     if (piles.ice != null && piles.ice <= 0.005) delete piles.ice;
@@ -14093,7 +14004,6 @@ function pickLitmusStrip() {
   if (litmus3DGroup) litmus3DGroup.visible = true;
   const line = $("#litmus-result-line");
   if (line) line.textContent = `Fresh ${litmusStripKind} strip is in your hand — hover a vessel, then click or press D to dip.`;
-  showToast(`Fresh ${litmusStripKind} litmus strip in hand — click a vessel to dip (D)`, 4200);
   playLabImpactSound("tool_metal");
   syncLitmusPanel(); updateLitmusHoverHint(null); syncOrbitInteractionLock(); savePlacedTools();
   return true;
@@ -14106,7 +14016,6 @@ function placeLitmusStripOnBench(hitPt) {
   litmusStripBenchPos = new THREE.Vector3(clampGroundX(hitPt.x), 0.03, clampGroundZ(hitPt.z)); // v2.28.0
   if (!litmusStripUsed) litmusStripUsed = true; // resting strip stays as-is until fresh PICK
   poseLitmusStripOnBench(litmusStripBenchPos);
-  showToast("Litmus strip placed on the bench — press P for a fresh strip, or click the strip to pick it up");
   const restLine = $("#litmus-result-line"); // v2.21.2 clear stale in-hand text
   if (restLine) restLine.textContent = "The strip is resting on the bench — press P or click the strip for a fresh strip.";
   syncLitmusPanel(); updateLitmusHoverHint(null); syncOrbitInteractionLock(); savePlacedTools();
@@ -14144,8 +14053,8 @@ function dipLitmusStrip(targetOverride = null) {
     || (litmusTargetApparatus?.liquid ? litmusTargetApparatus : null)
     || (selected?.liquid && selected.liquid.volumeMl > 0.005 ? selected : null)
     || [...activeApparatusMap.values()].find(i => !i.deleted && i.liquid && i.liquid.volumeMl > 0.005);
-  if (!target?.liquid) { showToast("Add liquid to a vessel first, then dip the litmus"); return false; }
-  if (target.liquid.volumeMl <= 0.005) { showToast(`${getApparatusDisplayName(target)} (${target.id}) is empty — add liquid first, then dip`); return false; }
+  if (!target?.liquid) { {} return false; }
+  if (target.liquid.volumeMl <= 0.005) { {} return false; }
   syncLiquidChemistry(target);
   const ph = target.liquid.pH;
   const before = litmusStripKind;
@@ -14168,7 +14077,6 @@ function dipLitmusStrip(targetOverride = null) {
   litmusLastResult = { kind: before, before, after, changed, verdict, vesselId: target.id, ph, text };
   const line = $("#litmus-result-line");
   if (line) line.textContent = text;
-  showToast(text, 5600);
   playLabImpactSound("glass_metal");
   syncLitmusPanel(); updateLitmusHoverHint(null); syncOrbitInteractionLock(); savePlacedTools();
   return true;
@@ -14231,7 +14139,7 @@ function seatFunnelOnVessel(funnel, vessel, { announce = true } = {}) {
   if (!funnel || !isFunnelSeatVessel(vessel)) return false;
   const occupant = getFunnelSeatedOn(vessel.id, funnel.id);
   if (occupant) {
-    if (announce) showToast(`${vessel.id} already has a ${occupant.id} funnel set — remove it first`, 4200);
+    if (announce) {}
     return false;
   }
   applyFunnelSeatPose(funnel, vessel);
@@ -14247,7 +14155,6 @@ function seatFunnelOnVessel(funnel, vessel, { announce = true } = {}) {
   saveBenchApparatus(); markShadowMapDirty();
   if (announce) {
     playLabImpactSound("glass_metal");
-    showToast(`Filter funnel set on ${getApparatusDisplayName(vessel)} (${vessel.id}) — now choose the source vessel and press FILTER`, 5200);
   }
   return true;
 }
@@ -14365,15 +14272,15 @@ function syncFilterPanel() {
 // Beginner button path: seat the funnel on the chosen Into vessel.
 function seatFunnelOnSelectedReceiver() {
   const funnel = getSelectedFunnel();
-  if (!funnel) { showToast("Add the Filter Funnel to the bench first (drag the card)"); return false; }
+  if (!funnel) { {} return false; }
   const receiver = activeApparatusMap.get($("#filter-receiver-select")?.value);
-  if (!isFunnelSeatVessel(receiver)) { showToast("Choose a beaker, flask, test tube, round flask or dish for Into"); return false; }
+  if (!isFunnelSeatVessel(receiver)) { {} return false; }
   return seatFunnelOnVessel(funnel, receiver);
 }
 
 function runFiltration() {
   const funnel = getSelectedFunnel();
-  if (!funnel) { showToast("Add the Filter Funnel to the bench first"); return false; }
+  if (!funnel) { {} return false; }
   const source = activeApparatusMap.get($("#filter-source-select")?.value);
   // Seated vessel IS the receiver (real setup); panel Into is the fallback
   // and seats the funnel there first instead of teleporting mid-filter.
@@ -14383,18 +14290,17 @@ function runFiltration() {
   const chosen = activeApparatusMap.get($("#filter-receiver-select")?.value);
   const receiver = (isFunnelSeatVessel(chosen) && chosen.id !== source?.id) ? chosen
     : isFunnelSeatVessel(seated) ? seated : chosen;
-  if (!source?.liquid || !receiver?.liquid) { showToast("Choose the source and receiver vessels"); return false; }
-  if (source.id === receiver.id) { showToast("Source and receiver must be different vessels"); return false; }
+  if (!source?.liquid || !receiver?.liquid) { {} return false; }
+  if (source.id === receiver.id) { {} return false; }
   if (source.liquid.volumeMl <= 0.005 && solidPileTotalG(source) <= 0.005) {
-    showToast(`${source.id} is empty — there is nothing to filter`); return false;
+     return false;
   }
-  if (isLiquidFrozen(source)) { showToast(`${source.id} is frozen — melt it first, then filter`); return false; }
+  if (isLiquidFrozen(source)) { {} return false; }
   const roomMl = receiver.capacityMl - receiver.liquid.volumeMl;
   if (source.liquid.volumeMl > roomMl + 0.01) {
-    showToast(`${receiver.id} has only ${Math.round(roomMl)} mL of room; the source holds ${Math.round(source.liquid.volumeMl)} mL — use a larger receiver`, 4800);
     return false;
   }
-  if (filtrationAnim) { showToast("Filtration is running — liquid is passing through the paper, please wait", 3600); return false; }
+  if (filtrationAnim) { {} return false; }
   // Funnel seats on the receiver mouth (real setup) and stays there.
   if (!seatFunnelOnVessel(funnel, receiver, { announce: false })) return false;
   // v2.23.0 — VISIBLE filtration (Abuzer: numbers exact thay lekin
@@ -14423,7 +14329,6 @@ function runFiltration() {
   };
   source.liquid.layers = null; source.liquid.mixedness = 1;
   selectApparatus(funnel.id, { focus: false });
-  showToast(`Filtering ${source.id} → ${receiver.id}: liquid is passing through the filter paper…`, 4200);
   playLabImpactSound("glass_metal");
   return true;
 }
@@ -14518,19 +14423,15 @@ function finishFiltrationAnim() {
   a.streamGroup?.parent?.remove(a.streamGroup);
   const residueG = Object.values(a.residueBefore).reduce((x, g) => x + g, 0);
   updateUI(); syncFilterPanel(); saveBenchApparatus();
-  showToast(residueG > 0.005
-    ? `Filtered: ${Math.round(a.filtrateMl)} mL filtrate ${receiver.id} in ${formatGrams(residueG)} residue on the filter paper. Dissolved solid passed with the liquid.`
-    : `Filtered: ${Math.round(a.filtrateMl)} mL ${receiver.id} passed through and nothing stayed on the paper — the solid was dissolved and passed with the liquid.`, 6200);
 }
 
 // Scoop residue / crystals with the spatula at exact grams (dose auto-set).
 function scoopSeparationSolid(item, label) {
-  if (!item) { showToast(`Add ${label} to the bench first`); return false; }
+  if (!item) { {} return false; }
   const piles = ensureSolidPiles(item);
   const solidId = dominantSolidId(item);
-  if (!solidId || piles[solidId] <= 0.005) { showToast(`${label} has no solid`); return false; }
+  if (!solidId || piles[solidId] <= 0.005) { {} return false; }
   if (spatulaLoad.grams > 0.001 && spatulaLoad.solidId !== solidId) {
-    showToast(`Spatula already has a ${formatGrams(spatulaLoad.grams)} — Drop or Return it first`, 4200);
     return false;
   }
   const grams = Math.round(piles[solidId] * 1000) / 1000;
@@ -14578,12 +14479,11 @@ function refreshAfterStorageTransfer(a, b) {
 // that exceeds source/room is REFUSED (never silently capped).
 function moveStorageLiquid(from, to, amountMl = null) {
   const vol = from.liquid?.volumeMl ?? 0;
-  if (vol <= 0.005) { showToast(`${from.id} has no liquid`); return 0; }
+  if (vol <= 0.005) { {} return 0; }
   const room = to.capacityMl - (to.liquid?.volumeMl ?? 0);
-  if (room <= 0.005) { showToast(`${to.id} is full (${to.capacityMl} mL) — no room`, 4600); return 0; }
+  if (room <= 0.005) { {} return 0; }
   let amt = amountMl == null ? Math.min(vol, room) : amountMl;
   if (amountMl != null && (amt > vol + 0.001 || amt > room + 0.001)) {
-    showToast(`That much will not fit: the source holds ${Math.round(vol * 10) / 10} mL, ${to.id} has room for ${Math.round(room * 10) / 10} mL`, 5200);
     return 0;
   }
   amt = Math.min(amt, vol, room);
@@ -14606,17 +14506,15 @@ function moveStorageLiquid(from, to, amountMl = null) {
 function moveStorageSolid(from, to, amountG = null) {
   const piles = ensureSolidPiles(from);
   const entries = Object.entries(piles).filter(([, g]) => g > 0.005);
-  if (!entries.length) { showToast(`${from.id} has no solid`); return 0; }
+  if (!entries.length) { {} return 0; }
   if (to.preset.liquidOnly) { // v2.30.0 carboy small mouth — wide jar/bucket for solid
-    showToast(`${to.id} Carboy is for liquid only — solid cannot enter its small mouth. Put solid in the Wide-Mouth Jar or Storage Bucket.`, 6200);
     return 0;
   }
   const capG = to.preset.solidCapG ?? Infinity;
   const roomG = capG - solidPileTotalG(to);
-  if (roomG <= 0.005) { showToast(`${to.id} is full of solid (${formatGrams(capG)})`, 4600); return 0; }
+  if (roomG <= 0.005) { {} return 0; }
   const totalG = entries.reduce((x, [, g]) => x + g, 0);
   if (amountG != null && (amountG > totalG + 0.001 || amountG > roomG + 0.001)) {
-    showToast(`That much solid will not fit: the source holds ${formatGrams(totalG)}, ${to.id} has room for ${formatGrams(roomG)}`, 5200);
     return 0;
   }
   let budget = amountG == null ? Math.min(totalG, roomG) : amountG;
@@ -14635,52 +14533,47 @@ function moveStorageSolid(from, to, amountG = null) {
 function storeIntoStorage(storage, vessel, { amount = null, mode = "all" } = {}) {
   if (!storage || !vessel?.liquid || storage.id === vessel.id) return false;
   if (isSealedStorage(storage)) {
-    showToast(`${storage.id} is sealed — open the lid/cap first, then store`, 4800);
     return false;
   }
-  if (isLiquidFrozen(vessel)) { showToast(`${vessel.id} is frozen — melt it first`); return false; }
+  if (isLiquidFrozen(vessel)) { {} return false; }
   let ml = 0, g = 0;
   if (mode === "liquid" || mode === "all") {
     if ((vessel.liquid.volumeMl ?? 0) > 0.005) ml = moveStorageLiquid(vessel, storage, mode === "liquid" ? amount : null);
-    else if (mode === "liquid") { showToast(`${vessel.id} has no liquid`); return false; }
+    else if (mode === "liquid") { {} return false; }
     if (mode === "liquid" && ml <= 0) return false;
   }
   if (mode === "solid" || mode === "all") {
     if (storage.preset.liquidOnly && mode === "all" && solidPileTotalG(vessel) > 0.005) {
-      showToast(`Solid ${vessel.id} stayed in place — the Carboy takes liquid only; use the Wide-Mouth Jar or Bucket for solid`, 5600);
     } else if (solidPileTotalG(vessel) > 0.005) g = moveStorageSolid(vessel, storage, mode === "solid" ? amount : null);
-    else if (mode === "solid") { showToast(`${vessel.id} has no solid`); return false; }
+    else if (mode === "solid") { {} return false; }
     if (mode === "solid" && g <= 0) return false;
   }
-  if (ml <= 0 && g <= 0) { showToast(`${vessel.id} is empty — there is nothing to store`); return false; }
+  if (ml <= 0 && g <= 0) { {} return false; }
   refreshAfterStorageTransfer(vessel, storage);
   playLabImpactSound("glass_metal");
-  showToast(`Stored ${[ml > 0 ? formatStorageVolume(ml) : "", g > 0 ? formatGrams(g) + " solid" : ""].filter(Boolean).join(" + ")} ${vessel.id} → ${storage.id} (${storageContentsLabel(storage)}). Close the lid/cap to seal it.`, 6200);
   return true;
 }
 // POUR bottle/vial -> vessel.
 function pourFromStorage(storage, vessel, { amount = null, mode = "all" } = {}) {
   if (!storage || !vessel?.liquid || storage.id === vessel.id) return false;
   if (isSealedStorage(storage)) {
-    showToast(`${storage.id} is sealed — open the lid/cap first, then pour`, 4800);
     return false;
   }
-  if (isLiquidFrozen(storage)) { showToast(`${storage.id} is frozen — melt it first`); return false; }
+  if (isLiquidFrozen(storage)) { {} return false; }
   let ml = 0, g = 0;
   if (mode === "liquid" || mode === "all") {
     if ((storage.liquid.volumeMl ?? 0) > 0.005) ml = moveStorageLiquid(storage, vessel, mode === "liquid" ? amount : null);
-    else if (mode === "liquid") { showToast(`${storage.id} has no liquid`); return false; }
+    else if (mode === "liquid") { {} return false; }
     if (mode === "liquid" && ml <= 0) return false;
   }
   if (mode === "solid" || mode === "all") {
     if (solidPileTotalG(storage) > 0.005) g = moveStorageSolid(storage, vessel, mode === "solid" ? amount : null);
-    else if (mode === "solid") { showToast(`${storage.id} has no solid`); return false; }
+    else if (mode === "solid") { {} return false; }
     if (mode === "solid" && g <= 0) return false;
   }
-  if (ml <= 0 && g <= 0) { showToast(`${storage.id} is empty — there is nothing to pour`); return false; }
+  if (ml <= 0 && g <= 0) { {} return false; }
   refreshAfterStorageTransfer(storage, vessel);
   playLabImpactSound("glass_metal");
-  showToast(`Poured ${[ml > 0 ? formatStorageVolume(ml) : "", g > 0 ? formatGrams(g) + " solid" : ""].filter(Boolean).join(" + ")} ${storage.id} → ${vessel.id} (${vessel.id} now ${Math.round(vessel.liquid.volumeMl * 10) / 10} mL, pH ${vessel.liquid.pH.toFixed(2)})`, 6200);
   return true;
 }
 function toggleStorageCap(item) {
@@ -14690,9 +14583,6 @@ function toggleStorageCap(item) {
   selectApparatus(item.id, { focus: false });
   syncStoragePanel(); saveBenchApparatus();
   playLabImpactSound("glass_metal");
-  showToast(item.storageState.capClosed
-    ? `🔒 ${item.id} sealed. Inside: ${storageContentsLabel(item)}. Nothing can go in or out now.`
-    : `${item.id} is open — you can store or pour now. Inside: ${storageContentsLabel(item)}`, 5200);
   return true;
 }
 function toggleCylinderValve(item) {
@@ -14701,28 +14591,22 @@ function toggleCylinderValve(item) {
   item._storageLabelSig = null; syncStorageVisuals(item);
   selectApparatus(item.id, { focus: false });
   syncStoragePanel(); saveBenchApparatus();
-  showToast(item.storageState.valveOpen
-    ? `${item.id} valve OPEN — ${storageContentsLabel(item)}, ${cylinderPressureAtm(item).toFixed(1)} atm. You can now fill a chamber or draw with the syringe.`
-    : `${item.id} valve CLOSED — gas is shut off, ${cylinderPressureAtm(item).toFixed(1)} atm`, 5200);
   return true;
 }
 // Fill a gas chamber from the cylinder (exact moles; gauge falls).
 function fillChamberFromCylinder(cylinder, chamber, moles = 0.010) {
   if (!cylinder || cylinder.type !== "cylinder" || !chamber?.gasState) return false;
   if (!cylinder.storageState.valveOpen) {
-    showToast(`${cylinder.id} valve is closed — open the valve first (click the wheel or use the panel)`, 5200);
     return false;
   }
   const amt = Math.max(0, Number(moles) || 0);
-  if (amt <= 0.00001) { showToast("Enter the fill amount in moles (e.g. 0.010)"); return false; }
+  if (amt <= 0.00001) { {} return false; }
   if (amt > cylinder.storageState.moles + 1e-9) {
-    showToast(`The cylinder has only ${formatMoles(cylinder.storageState.moles)} left — press Refill (stock)`, 5200);
     return false;
   }
   const beforeAtm = getGasMixtureTelemetry(chamber)?.totalPressureAtm ?? 0;
   const addAtm = amt * 24.16 / Math.max(0.01, chamber.capacityMl / 1000);
   if (beforeAtm + addAtm > GAS_PRESSURE_WARN_ATM) {
-    showToast(`⚠️ ${chamber.id} pressure ${(beforeAtm + addAtm).toFixed(1)} atm (limit ${GAS_PRESSURE_WARN_ATM} atm) — fill fewer moles`, 5600);
     return false;
   }
   const spec = getGasChamberSpecById(cylinder.storageState.specId);
@@ -14731,7 +14615,6 @@ function fillChamberFromCylinder(cylinder, chamber, moles = 0.010) {
   cylinder._storageLabelSig = null; syncStorageVisuals(cylinder);
   updateUI(); syncStoragePanel(); saveBenchApparatus();
   const afterAtm = getGasMixtureTelemetry(chamber)?.totalPressureAtm ?? 0;
-  showToast(`Filled ${chamber.id}: +${formatMoles(amt)} ${spec.symbol} → ${afterAtm.toFixed(2)} atm. Cylinder gauge is now ${cylinderPressureAtm(cylinder).toFixed(1)} atm.`, 6200);
   return true;
 }
 function refillCylinder(cylinder) {
@@ -14739,32 +14622,28 @@ function refillCylinder(cylinder) {
   cylinder.storageState.moles = CYLINDER_FULL_MOLES;
   cylinder._storageLabelSig = null; syncStorageVisuals(cylinder);
   syncStoragePanel(); saveBenchApparatus();
-  showToast(`${cylinder.id} refilled (new full cylinder from stock) — ${storageContentsLabel(cylinder)}, ${cylinderPressureAtm(cylinder).toFixed(1)} atm`, 5200);
   return true;
 }
 // Gas syringe draws straight from the cylinder valve.
 function aspirateGasFromCylinder(cylinder) {
   if (!cylinder || cylinder.type !== "cylinder") return false;
   if (!cylinder.storageState.valveOpen) {
-    showToast(`${cylinder.id} valve is closed — open the valve first`, 4800);
     return false;
   }
   const specId = cylinder.storageState.specId;
   if (syringeGas.moles > 0 && syringeGas.specId && syringeGas.specId !== specId) {
-    showToast(`Syringe holds ${getGasChamberSpecById(syringeGas.specId).symbol} — vent it first.`);
     return false;
   }
   const space = GAS_SYRINGE_MAX_MOL - syringeGas.moles;
-  if (space <= 0.00001) { showToast(`Syringe full (${formatMoles(GAS_SYRINGE_MAX_MOL)}) — inject it into a chamber`); return false; }
+  if (space <= 0.00001) { {} return false; }
   const want = getActiveSyringeAmount(cylinder.storageState.moles, true);
   const taken = Math.min(want, cylinder.storageState.moles, space);
-  if (taken <= 0.00001) { showToast(`The cylinder is empty — press Refill (stock)`); return false; }
+  if (taken <= 0.00001) { {} return false; }
   cylinder.storageState.moles -= taken;
   syringeGas.specId = specId;
   syringeGas.moles = Math.min(GAS_SYRINGE_MAX_MOL, syringeGas.moles + taken);
   cylinder._storageLabelSig = null; syncStorageVisuals(cylinder);
   updateGasSyringeVisuals(); updateUI(); syncStoragePanel(); saveBenchApparatus();
-  showToast(`Drew ${formatMoles(taken)} ${getGasChamberSpecById(specId).symbol} from cylinder ${cylinder.id} — gauge is now ${cylinderPressureAtm(cylinder).toFixed(1)} atm`, 5600);
   return true;
 }
 // ── Storage panel sync (beginner steps + live contents) ──
@@ -14862,9 +14741,9 @@ function syncDishPanel() {
 // Place the dish on a burner (beginner path; dragging also works).
 function placeDishOnBurner() {
   const dish = getSelectedDish();
-  if (!dish) { showToast("Add Evaporating Dish to the bench first"); return false; }
+  if (!dish) { {} return false; }
   const burner = [...activeApparatusMap.values()].find(i => !i.deleted && i.type === "burner" && !getVesselMountedOnBurner(i.id));
-  if (!burner) { showToast("Add a Burner from Heating & Weighing first, then place the dish on it", 4600); return false; }
+  if (!burner) { {} return false; }
   dish.mountedOnBurnerId = burner.id;
   dish.mountedOnScaleId = dish.mountedOnStirrerId = dish.mountedOnFreezerId = null;
   dish.position.x = burner.position.x; dish.position.z = burner.position.z;
@@ -14872,7 +14751,6 @@ function placeDishOnBurner() {
   dish.group.position.set(dish.position.x, dish.baseY, dish.position.z);
   selectApparatus(dish.id, { focus: false });
   updateUI(); syncDishPanel(); saveBenchApparatus();
-  showToast(`Evaporating Dish ${dish.id} is on the burner — heat gently; water will evaporate and crystals will form`);
   return true;
 }
 
@@ -14900,7 +14778,6 @@ function tickCrystallisation(item) {
     changed = true;
     if (!item._crystalToastShown) {
       item._crystalToastShown = true;
-      showToast(`Crystals are forming in ${item.id} — water is evaporating and ${solid.formula} is becoming solid. Turn the burner off before it is fully dry.`, 5600);
     }
   }
   if (changed) {
@@ -14913,7 +14790,6 @@ function tickCrystallisation(item) {
   const pilesG = solidPileTotalG(item);
   if (item.type === "dish" && pilesG > 0.005 && liq.volumeMl <= 0.5 && (liq.temperatureC ?? 0) > 180 && !item._dishScorchWarned) {
     item._dishScorchWarned = true;
-    showToast(`⚠ ${item.id} is dry and ${Math.round(liq.temperatureC)} °C hot — turn the burner off; the crystals can scorch!`, 5200);
   } else if ((liq.temperatureC ?? 0) < 120) {
     item._dishScorchWarned = false;
   }
@@ -15801,7 +15677,6 @@ function updatePhHud() {
   const targetTempC = target?.liquid ? (target.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC) : null;
   if (!phProbeDamaged && targetTempC != null && targetTempC < -5) {
     phProbeDamaged = true;
-    showToast("💥 pH probe bulb CRACKED — a pH electrode must never freeze (limit 0 °C). Deselect and reselect the pH Meter to fit a new probe.", 5600);
   }
   const phProbeAtRisk = !phProbeDamaged && targetTempC != null && targetTempC < 0;
   if (target?.liquid && target.liquid.volumeMl > 0 && !targetFrozen && !phProbeDamaged) {
@@ -15896,7 +15771,6 @@ function updatePhHud() {
 
 function mountPhProbe(item, { announce = true } = {}) {
   if (!item?.liquid || item.deleted) {
-    showToast("pH probe needs a liquid vessel — click a beaker or flask");
     return false;
   }
   ensureLiquidChemistry(item);
@@ -15914,7 +15788,6 @@ function mountPhProbe(item, { announce = true } = {}) {
   updatePhHud();
   if (announce) {
     const reading = isLiquidFrozen(item) ? "FROZEN — no pH reading" : (item.liquid.volumeMl > 0 ? `pH ${item.liquid.pH.toFixed(2)}` : "no liquid yet");
-    showToast(`pH probe dipped in ${getApparatusDisplayName(item)} (${item.id}) — ${reading}`);
   }
   return true;
 }
@@ -15931,7 +15804,7 @@ function placePhProbeOnBench(point, { announce = true } = {}) {
   }
   syncOrbitInteractionLock();
   updatePhHud();
-  if (announce) showToast("pH Meter placed on lab bench (Left-click it to pick up)");
+  if (announce) {}
 }
 
 // v2.15.8 — reliable auto-dip target. Bug was: only selected/last vessel
@@ -15970,7 +15843,6 @@ function togglePhMeterTool(forceState) {
     // v2.16.1 — reselecting after freeze damage fits a fresh probe.
     if (phProbeDamaged) {
       phProbeDamaged = false;
-      showToast("New pH probe fitted — keep it above 0 °C, never let it freeze");
     }
     if (isPlacementActive) togglePlacementMode(false);
     if (isPipetteToolActive) togglePipetteTool(false);
@@ -15993,7 +15865,6 @@ function togglePhMeterTool(forceState) {
         phMeter3DGroup.position.copy(phMeterBenchPos);
         phMeter3DGroup.rotation.z = 0.08;
       }
-      showToast("pH Meter in hand — click a vessel with liquid to dip the probe", 3600);
     }
   } else {
     // v2.20.0 — park resting (bench or STILL DIPPED in vessel), never despawn.
@@ -16123,7 +15994,6 @@ function setSensorModule(modId, autoCalibrate = true) {
   if (autoCalibrate) {
     manualSensorModuleLock = true;
     if (currentMeasuredTempC < spec.range[0] || currentMeasuredTempC > spec.range[1]) {
-      showToast(`⚠️ ${spec.name} is out of range for ${currentMeasuredTempC.toFixed(1)} °C — reading may be unreliable. The sample is unchanged.`, 4200);
     }
   }
 
@@ -16142,7 +16012,6 @@ function setSensorModule(modId, autoCalibrate = true) {
     appCapSelect.value = modId;
   }
 
-  showToast(`Active Probe: ${spec.name}`);
   updateThermometerVisuals();
   updateThermometerHud();
 }
@@ -16544,7 +16413,6 @@ function adjustApparatusTemperature(item, deltaC) {
     isManualTempSet = true;
     syncVesselThermalBadge(target, true);
     if (isGasTarget) syncGasChamberControlRoomUI(true);
-    showToast(`${target.preset.label} (${target.id}) temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual adjust
     const tLimAdj = GLASS_THERMAL_LIMITS[target.type];
     console.info(`[lab-adjust-temp] target=${target.id} (${target.type}) next=${next} burst=${tLimAdj?.burstC ?? "n/a"} outcome=${tLimAdj && next >= tLimAdj.burstC ? "shatter-overheat" : tLimAdj && next < tLimAdj.minC - 0.5 ? "shatter-cryo" : "ok"}`);
@@ -16556,7 +16424,6 @@ function adjustApparatusTemperature(item, deltaC) {
     const next = Math.max(-273.15, Math.min(3650, currentMeasuredTempC + deltaC));
     currentMeasuredTempC = next;
     isManualTempSet = true;
-    showToast(`Probe temperature: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     console.info(`[lab-adjust-temp] target=none next=${next} outcome=probe-only`);
   }
 
@@ -16587,7 +16454,6 @@ function setApparatusTemperature(item, targetTempC) {
     // v2.13.1 — name the vessel id: the set-temp toast must say WHICH
     // vessel is being heated (the phase select heats the explicit manual
     // target — see resolveTempTarget).
-    showToast(`${target.preset.label} (${target.id}) set to ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     // Thermal limit check on manual set
     const tLimSet = GLASS_THERMAL_LIMITS[target.type];
     console.info(`[lab-set-temp] target=${target.id} (${target.type}) next=${next} burst=${tLimSet?.burstC ?? "n/a"} outcome=${tLimSet && next >= tLimSet.burstC ? "shatter-overheat" : tLimSet && next < tLimSet.minC - 0.5 ? "shatter-cryo" : "ok"}`);
@@ -16598,7 +16464,6 @@ function setApparatusTemperature(item, targetTempC) {
   } else {
     currentMeasuredTempC = next;
     isManualTempSet = true;
-    showToast(`Probe set to: ${formatBurnerTemp(next, getActiveLabTempUnit(), 1)}`);
     console.info(`[lab-set-temp] target=none next=${next} outcome=probe-only`);
   }
 
@@ -17892,7 +17757,7 @@ function onPointerDown(evt) {
     if (isLitmusToolActive && isLitmusHeld && !isSpatulaHeld) { // v2.21.2 held spatula owns right-click
       const hit = findApparatusUnderPointer(evt);
       if (hit?.record?.liquid) dipLitmusStrip(hit.record);
-      else if (hit) showToast("Dip the litmus strip in a liquid vessel — click a beaker or flask");
+      else if (hit) {}
       else {
         const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
         if (hitPt) placeLitmusStripOnBench(hitPt);
@@ -17901,7 +17766,7 @@ function onPointerDown(evt) {
     }
     if (isLitmusToolActive && !isLitmusHeld && !isSpatulaHeld) { // v2.21.2
       const hit = findApparatusUnderPointer(evt);
-      if (hit) showToast("The litmus strip is parked — press P or click the strip for a fresh strip");
+      if (hit) {}
       return;
     }
 
@@ -17913,7 +17778,6 @@ function onPointerDown(evt) {
       } else if (hit?.record?.liquid) {
         dropSolidIntoVessel(hit.record);
       } else if (hit) {
-        showToast("Drop solid into a vessel or onto the balance pan");
       } else {
         const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
         if (hitPt) {
@@ -17925,7 +17789,6 @@ function onPointerDown(evt) {
             spatulaBenchPos.copy(spatula3DGroup.position);
             spatula3DGroup.visible = true;
           }
-          showToast("Spatula placed on lab bench (Left-click to pick up)");
           syncOrbitInteractionLock();
         }
       }
@@ -17933,7 +17796,7 @@ function onPointerDown(evt) {
     }
     if (isSpatulaToolActive && !isSpatulaHeld) {
       const hit = findApparatusUnderPointer(evt);
-      if (hit) showToast("Spatula is parked — left-click it to pick it up first");
+      if (hit) {}
       return;
     }
 
@@ -17943,7 +17806,6 @@ function onPointerDown(evt) {
       if (hit?.record?.liquid) {
         mountPhProbe(hit.record);
       } else if (hit) {
-        showToast("pH probe needs a liquid vessel — click a beaker or flask");
       } else {
         const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
         if (hitPt) placePhProbeOnBench(hitPt);
@@ -17977,7 +17839,6 @@ function onPointerDown(evt) {
         }
         if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
         playLabImpactSound("tool_metal");
-        showToast(`Thermometer immersed in ${getApparatusDisplayName(target)} (Left-click to pick up)`);
         updateThermometerHud();
         syncOrbitInteractionLock();
       } else {
@@ -17998,7 +17859,6 @@ function onPointerDown(evt) {
           }
 
           if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
-          showToast("Thermometer placed on lab bench (Left-click to pick up)");
           updateThermometerHud();
           syncOrbitInteractionLock();
         }
@@ -18013,9 +17873,7 @@ function onPointerDown(evt) {
       if (hit?.record?.liquid) {
         pipetteTargetApparatus = hit.record;
         selectApparatus(hit.record.id, { focus: false });
-        showToast(`Target: ${getApparatusDisplayName(hit.record)} (${hit.record.id}) — press P to Pick, D to Drop`);
       } else {
-        showToast("Dropper: hover a vessel, press P to Pick · D to Drop · drag dropper to bench to place it");
       }
       return;
     }
@@ -18026,7 +17884,6 @@ function onPointerDown(evt) {
     if (isPipetteToolActive && !isPipetteHeld) {
       const hit = findApparatusUnderPointer(evt);
       if (hit) {
-        showToast("Dropper is parked — click it to hold it, then P = Pick, D = Drop");
       }
       return;
     }
@@ -18046,7 +17903,6 @@ function onPointerDown(evt) {
             gasSyringe3DGroup.rotation.z = 0.08;
             gasSyringe3DGroup.visible = true;
           }
-          showToast(`Gas Syringe placed in ${getApparatusDisplayName(targetItem)} (Left-click to pick up)`);
           syncOrbitInteractionLock();
         } else {
           // Standard Right-click = Inject exact moles (v2.12 dropper mapping)
@@ -18068,7 +17924,6 @@ function onPointerDown(evt) {
             gasSyringeBenchRotZ = 0.25;
             gasSyringe3DGroup.visible = true;
           }
-          showToast("Gas Syringe placed on lab bench (Left-click to pick up)");
           syncOrbitInteractionLock();
         }
         return;
@@ -18118,7 +17973,7 @@ function onPointerDown(evt) {
     const hit = findApparatusUnderPointer(evt);
     evt.preventDefault(); evt.stopImmediatePropagation();
     if (hit?.record?.liquid) { selectApparatus(hit.record.id, { focus: false }); dipLitmusStrip(hit.record); }
-    else if (hit) showToast("Dip the litmus strip in a liquid vessel — click a beaker or flask");
+    else if (hit) {}
     else {
       const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
       if (hitPt) placeLitmusStripOnBench(hitPt);
@@ -18135,7 +17990,6 @@ function onPointerDown(evt) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
       isSpatulaHeld = true;
-      showToast("Spatula in hand — P scoops solid, left-click a vessel scoops its pile, right-click drops");
       syncOrbitInteractionLock();
       selectApparatus("spatula", { focus: false });
       const dragCap = createDragPlaneCapture(evt, spatula3DGroup.position.y, spatula3DGroup.position.x, spatula3DGroup.position.z);
@@ -18167,7 +18021,6 @@ function onPointerDown(evt) {
       isPhMeterHeld = true;
       phMeterMountedContainerId = null;
       updatePhHud(); // v2.15.1 — picked up = not dipped = display closes
-      showToast("pH Meter in hand — click a vessel with liquid to dip the probe");
       syncOrbitInteractionLock();
       selectApparatus("phmeter", { focus: false });
       const dragCap = createDragPlaneCapture(evt, phMeter3DGroup.position.y, phMeter3DGroup.position.x, phMeter3DGroup.position.z);
@@ -18240,7 +18093,7 @@ function onPointerDown(evt) {
       pipetteMountedContainerId = null;
       // v2.14.11 — a silent pickup reads as "I clicked and nothing
       // happened": say the tool is in hand and what to do next.
-      showToast("Dropper in hand — hover a vessel, P = Pick, D = Drop"); // v2.34.2
+ // v2.34.2
       syncOrbitInteractionLock();
       selectApparatus("dropper", { focus: false });
       const dragCap = createDragPlaneCapture(
@@ -18314,7 +18167,7 @@ function onPointerDown(evt) {
       evt.stopImmediatePropagation();
       if (loaded) dropSolidOnPan(hit.record);
       else if (hit.record.scaleState?.panSolid?.grams > 0.005) scoopSolidFromPan(hit.record);
-      else { selectApparatus(hit.record.id, { focus: false, dockSync: false }); showToast(`Balance ${hit.record.id} selected — tare, then D drops solid on the pan`); }
+      else { selectApparatus(hit.record.id, { focus: false, dockSync: false }); {} }
       return;
     }
     if (hit?.record?.liquid) {
@@ -18322,13 +18175,12 @@ function onPointerDown(evt) {
       evt.stopImmediatePropagation();
       if (loaded) dropSolidIntoVessel(hit.record);
       else if (solidPileTotalG(hit.record) > 0.005) scoopSolidFromVessel(hit.record);
-      else { selectApparatus(hit.record.id, { focus: false, dockSync: false }); showToast(`${getApparatusDisplayName(hit.record)} (${hit.record.id}) selected — P scoops from stock, D drops solid in`); }
+      else { selectApparatus(hit.record.id, { focus: false, dockSync: false }); {} }
       return;
     }
     if (hit) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
-      showToast("Spatula works with vessels and the balance pan");
       return;
     }
     const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
@@ -18342,7 +18194,6 @@ function onPointerDown(evt) {
         spatula3DGroup.rotation.z = spatulaBenchRotZ;
         spatulaBenchPos.copy(spatula3DGroup.position);
       }
-      showToast("Spatula placed on lab bench (Left-click to pick up)");
       syncOrbitInteractionLock();
     }
     return;
@@ -18360,7 +18211,6 @@ function onPointerDown(evt) {
     if (hit) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
-      showToast("pH probe needs a liquid vessel — click a beaker or flask");
       return;
     }
     const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
@@ -18391,7 +18241,6 @@ function onPointerDown(evt) {
       }
       if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
       selectApparatus(target.id, { focus: false });
-      showToast(`Thermometer mounted in ${getApparatusDisplayName(target)}`);
       updateThermometerHud();
       syncOrbitInteractionLock();
       return;
@@ -18412,7 +18261,6 @@ function onPointerDown(evt) {
         thermometerBenchRotZ = 0.22;
       }
       if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
-      showToast("Thermometer placed on lab bench");
       updateThermometerHud();
       syncOrbitInteractionLock();
       return;
@@ -18426,7 +18274,6 @@ function onPointerDown(evt) {
   if (isPipetteToolActive && !isPipetteHeld) {
     const parkedHit = findApparatusUnderPointer(evt);
     if (parkedHit) {
-      showToast("Dropper is parked — click it to hold it, then P = Pick, D = Drop");
       return;
     }
     // No hit: fall through to branch 5 / deselect — clicking empty bench
@@ -18442,9 +18289,7 @@ function onPointerDown(evt) {
     if (hit?.record?.liquid) {
       pipetteTargetApparatus = hit.record;
       selectApparatus(hit.record.id, { focus: false });
-      showToast(`Target: ${getApparatusDisplayName(hit.record)} (${hit.record.id}) — press P to Pick, D to Drop`);
     } else {
-      showToast("Dropper: hover a vessel, press P to Pick · D to Drop · drag dropper to bench to place it");
     }
     return;
   }
@@ -18456,7 +18301,6 @@ function onPointerDown(evt) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
       if (hit.record.type !== "gaschamber" || !hit.record.gasState) {
-        showToast("Gas Syringe works with Gas Chambers only.");
         return;
       }
       if (aspirateGasFromChamber(hit.record)) {
@@ -18479,7 +18323,6 @@ function onPointerDown(evt) {
         gasSyringeBenchPos.copy(gasSyringe3DGroup.position);
         gasSyringeBenchRotZ = 0.25;
       }
-      showToast("Gas Syringe placed on lab bench");
       syncOrbitInteractionLock();
       return;
     }
@@ -18523,7 +18366,6 @@ function onPointerDown(evt) {
         defaultBurnerSettings.lit = false;
         syncBurner3DVisuals(record, simTimeSec);
         syncBurnerControlRoomUI();
-        showToast(`${spec.name} is Non-Flammable Inert — cannot ignite`);
         return;
       }
       const nextLit = !record.burnerState.lit;
@@ -18531,13 +18373,11 @@ function onPointerDown(evt) {
       defaultBurnerSettings.lit = nextLit;
       syncBurner3DVisuals(record, simTimeSec);
       syncBurnerControlRoomUI();
-      showToast(`Burner ${record.id}: ${nextLit ? "POWER ON" : "POWER OFF"}`);
       return;
     }
     if ((ctrl === "preset_low" || ctrl === "preset_med" || ctrl === "preset_max") && record.burnerState) {
       const spec = getBurnerFlameSpecById(record.burnerState.fuelSpecId);
       if (spec.isCombustible === false) {
-        showToast(`${spec.name} is Non-Flammable Inert — switch to a fuel gas to ignite`);
         return;
       }
       const val = ctrl === "preset_low" ? 25 : (ctrl === "preset_med" ? 65 : 100);
@@ -18553,7 +18393,6 @@ function onPointerDown(evt) {
       defaultBurnerSettings.airValve = air;
       syncBurner3DVisuals(record, simTimeSec);
       syncBurnerControlRoomUI();
-      showToast(`Burner ${record.id}: HEAT ${val}%`);
       return;
     }
     if (ctrl === "dimmer" && record.burnerState) {
@@ -18581,16 +18420,11 @@ function onPointerDown(evt) {
       const before = getActiveScaleTelemetry(record).tel;
       applyScaleTare();
       const after = getActiveScaleTelemetry(record).tel;
-      showToast(before.grossMassG > 0.005
-        ? `Balance ${record.id}: TARE — ${before.grossMassG.toFixed(2)} g zeroed · net 0.000 ${after.unit.symbol}`
-        : `Balance ${record.id}: TARE — pan already zero (0.000 g)`);
     } else if (ctrl === "unit") {
       const next = cycleScaleUnit();
-      showToast(`Balance ${record.id}: unit ${getBalanceUnitDef(next).symbol}`);
     } else if (ctrl === "hold") {
       const next = !((record.scaleState || defaultScaleSettings).hold);
       updateActiveScaleSettings({ hold: next });
-      showToast(`Balance ${record.id}: ${next ? "HOLD on — reading frozen" : "HOLD off — live reading"}`);
     }
     return;
   }
@@ -18608,9 +18442,6 @@ function onPointerDown(evt) {
       if (record.stirrerState.on) startStirrerHum(record);
       syncStirrer3DVisuals(record);
       syncStirrerControlRoomUI();
-      showToast(record.stirrerState.on
-        ? `Magnetic Stirrer ${record.id} stirring at ${record.stirrerState.rpm} RPM`
-        : `Magnetic Stirrer ${record.id} stopped`);
       return;
     }
     if (ctrl === "dimmer") {
@@ -18632,14 +18463,11 @@ function onPointerDown(evt) {
 
   // v2.16.0 — freezer on-object power button.
   if (record.type === "freezer" && hitObject?.userData?.freezerControl === "power" && record.freezerState) {
-    if (record.freezerState.locked) { showToast("🔒 Freezer controls are locked — tap Lock in the panel to unlock"); return; }
+    if (record.freezerState.locked) { {} return; }
     record.freezerState.on = !record.freezerState.on;
     if (record.freezerState.on) startFreezerHum(record); else stopFreezerHum(record);
     syncFreezer3DVisuals(record);
     syncFreezerControlRoomUI();
-    showToast(record.freezerState.on
-      ? `Lab Freezer ${record.id} cooling to ${formatBurnerTemp(record.freezerState.setpointC, burnerTempUnit, 1)}`
-      : `Lab Freezer ${record.id} off`);
     return;
   }
 
@@ -19528,7 +19356,7 @@ function onPointerUp(evt) {
         spatula3DGroup.position.y = 0.06;
         spatula3DGroup.rotation.z = spatulaBenchRotZ;
         spatulaBenchPos.copy(spatula3DGroup.position);
-        if (!isCancelOrBlur) showToast("Spatula placed on lab bench (Left-click to pick up)");
+        if (!isCancelOrBlur) {}
       }
     }
     activeDragSession = null;
@@ -19576,7 +19404,6 @@ function onPointerUp(evt) {
         isManualTempSet = false;
         selectApparatus(target.id, { focus: false });
         playLabImpactSound("tool_metal");
-        showToast(`Thermometer mounted in ${getApparatusDisplayName(target)}`);
       } else {
         isThermometerHeld = false;
         thermometerMountedContainerId = null;
@@ -19591,7 +19418,6 @@ function onPointerUp(evt) {
         if (thermometerGroundReticle) thermometerGroundReticle.visible = false;
         if (!isCancelOrBlur) {
           playLabImpactSound("tool_metal");
-          showToast("Thermometer placed on lab bench");
         }
       }
       updateThermometerHud();
@@ -19616,7 +19442,6 @@ function onPointerUp(evt) {
         }
         selectApparatus(target.id, { focus: false });
         playLabImpactSound("tool_metal");
-        showToast(`Dropper placed in ${getApparatusDisplayName(target)}`);
       } else {
         isPipetteHeld = false;
         pipetteMountedContainerId = null;
@@ -19631,7 +19456,6 @@ function onPointerUp(evt) {
         }
         if (!isCancelOrBlur) {
           playLabImpactSound("tool_metal");
-          showToast("Dropper placed on lab bench");
         }
       }
     }
@@ -19656,7 +19480,6 @@ function onPointerUp(evt) {
         }
         selectApparatus(target.id, { focus: false });
         playLabImpactSound("tool_metal");
-        showToast(`Gas Syringe placed in ${getApparatusDisplayName(target)}`);
       } else {
         isGasSyringeHeld = false;
         gasSyringeMountedContainerId = null;
@@ -19669,7 +19492,6 @@ function onPointerUp(evt) {
         }
         if (!isCancelOrBlur) {
           playLabImpactSound("tool_metal");
-          showToast("Gas Syringe placed on lab bench");
         }
       }
     }
@@ -19700,9 +19522,6 @@ function onPointerUp(evt) {
         unseatFunnelToBench(draggedItem, x, z);
         selectApparatus(draggedItem.id, { focus: false });
         syncFilterPanel(); saveBenchApparatus();
-        showToast(activeDragSession.funnelSeatOccupiedId
-          ? `${activeDragSession.funnelSeatOccupiedId} already has a funnel set — this funnel will rest on the bench`
-          : "The Filter Funnel is on the bench — drag it onto a vessel mouth and it will seat there", 5200);
       }
       updateFilterHoverLine(null);
     }
@@ -19760,7 +19579,6 @@ function onPointerUp(evt) {
         if (srcSel) srcSel.value = draggedItem.id;
         syncFilterPanel();
         if (srcSel) srcSel.value = draggedItem.id;
-        showToast(`Filter source: ${getApparatusDisplayName(draggedItem)} (${draggedItem.id}) — now press FILTER`, 4600);
       }
     }
     // Drop-time mount snap (v2.5): the live aim-assist judges by the POINTER,
@@ -19792,7 +19610,6 @@ function onPointerUp(evt) {
           const occ = getVesselMountedOnBurner(b.id);
           if (!occ || occ.id === draggedItem.id) continue;
           if (Math.hypot(draggedItem.position.x - b.position.x, draggedItem.position.z - b.position.z) <= b.radiusWorld + draggedItem.radiusWorld + 0.4) {
-            showToast(`⚠️ Burner ${b.id} already has ${getApparatusDisplayName(occ)} (${occ.id}) on it — drag that vessel off first, or use a free burner.`, 5200);
             break;
           }
         }
@@ -19802,7 +19619,6 @@ function onPointerUp(evt) {
           if (!b.burnerState?.lit) continue;
           const surfaceGap = Math.max(0, Math.hypot(draggedItem.position.x - b.position.x, draggedItem.position.z - b.position.z) - (b.radiusWorld + draggedItem.radiusWorld));
           if (surfaceGap <= 1.65) {
-            showToast(`⚠️ ${getApparatusDisplayName(draggedItem)} is NEXT TO the burner, not ON it — drag it onto the grate centre to mount it.`);
             break;
           }
         }
@@ -19836,7 +19652,6 @@ function onPointerUp(evt) {
           const pan = getScalePanWorldXZ(sc);
           const surfaceGap = Math.max(0, Math.hypot(draggedItem.position.x - pan.x, draggedItem.position.z - pan.z) - (sc.radiusWorld + draggedItem.radiusWorld));
           if (surfaceGap <= 1.65) {
-            showToast(`⚠️ ${getApparatusDisplayName(draggedItem)} is NEXT TO the balance, not ON it — drag it onto the pan centre to weigh it.`);
             break;
           }
         }
@@ -19863,7 +19678,6 @@ function onPointerUp(evt) {
         for (const st of getActiveStirrers()) {
           const surfaceGap = Math.max(0, Math.hypot(draggedItem.position.x - st.position.x, draggedItem.position.z - st.position.z) - (st.radiusWorld + draggedItem.radiusWorld));
           if (surfaceGap <= 1.65) {
-            showToast(`⚠️ ${getApparatusDisplayName(draggedItem)} is NEXT TO the stirrer, not ON it — drag it onto the plate centre to stir it.`);
             break;
           }
         }
@@ -19892,7 +19706,6 @@ function onPointerUp(evt) {
           pipette3DGroup.position.set(draggedItem.position.x, baseY + hW * 0.72 + tipLength, draggedItem.position.z);
         }
         if (activeDragSession.moved) {
-          showToast(`${getApparatusDisplayName(draggedItem)} set on Electric Burner ${targetBurner.id}`);
         }
       }
     }
@@ -19902,7 +19715,6 @@ function onPointerUp(evt) {
         syncScaleMountedVesselPose(targetScale);
         syncScaleControlRoomUI(true);
         if (activeDragSession.moved) {
-          showToast(`${getApparatusDisplayName(draggedItem)} set on Digital Balance ${targetScale.id}`);
         }
       }
     }
@@ -19916,7 +19728,6 @@ function onPointerUp(evt) {
         syncStirBarForVessel(draggedItem);
         syncStirrerControlRoomUI();
         if (activeDragSession.moved) {
-          showToast(`${getApparatusDisplayName(draggedItem)} set on Magnetic Stirrer ${targetStirrer.id}`);
         }
       }
     }
@@ -19947,9 +19758,7 @@ function onPointerUp(evt) {
         draggedItem.group.position.set(targetFreezer.position.x, baseY, targetFreezer.position.z);
         syncFreezerControlRoomUI();
         if (activeDragSession.moved) {
-          showToast(targetFreezer.freezerState?.on
-            ? `${getApparatusDisplayName(draggedItem)} set in Lab Freezer ${targetFreezer.id} — cooling`
-            : `${getApparatusDisplayName(draggedItem)} set in Lab Freezer ${targetFreezer.id} — freezer is OFF, press START COOLING or choose the -20 preset`, 4600); // v2.32.2
+ // v2.32.2
         }
       }
     }
@@ -20055,7 +19864,6 @@ function initControlPanelResizer() {
     if (typeof handleResize === "function") {
       handleResize();
     }
-    showToast("Control Room width reset to default (296px)");
   };
 
   const signal = labAbortController?.signal;
@@ -20142,14 +19950,14 @@ function bindEventListeners() {
   for (const kind of ["bottle", "vial", "jar", "bucket", "carboy"]) {
     on($(`#${kind}-cap-btn`), "click", () => {
       const item = getSelectedStorage(kind);
-      if (!item) { showToast("Bring this storage vessel to the bench first (drag the card or use Add)"); return; }
+      if (!item) { {} return; }
       toggleStorageCap(item);
     });
     const panelTransfer = (direction) => () => {
       const item = getSelectedStorage(kind);
       const vessel = activeApparatusMap.get($(`#${kind}-vessel-select`)?.value);
-      if (!item) { showToast("Bring this storage vessel to the bench first (drag the card or use Add)"); return; }
-      if (!vessel) { showToast("Bring a vessel (beaker/flask) to the bench first"); return; }
+      if (!item) { {} return; }
+      if (!vessel) { {} return; }
       const mode = $(`#${kind}-mode-select`)?.value || "liquid";
       const raw = parseFloat($(`#${kind}-amount-input`)?.value);
       const unit = $(`#${kind}-unit-select`)?.value || (mode === "solid" ? "g" : "mL");
@@ -20164,35 +19972,34 @@ function bindEventListeners() {
   }
   on($("#cylinder-valve-btn"), "click", () => {
     const cyl = getSelectedStorage("cylinder");
-    if (!cyl) { showToast("Bring the Gas Cylinder to the bench first"); return; }
+    if (!cyl) { {} return; }
     toggleCylinderValve(cyl);
   });
   on($("#cylinder-gas-select"), "change", (evt) => {
     const cyl = getSelectedStorage("cylinder");
-    if (!cyl) { showToast("Bring the Gas Cylinder to the bench first"); return; }
+    if (!cyl) { {} return; }
     cyl.storageState.specId = evt.target.value;
     cyl.storageState.moles = CYLINDER_FULL_MOLES;
     cyl._storageLabelSig = null; syncStorageVisuals(cyl);
     syncStoragePanel(); saveBenchApparatus();
-    showToast(`New full cylinder from stock: ${storageContentsLabel(cyl)}, ${cylinderPressureAtm(cyl).toFixed(1)} atm`, 5200);
   });
   on($("#cylinder-fill-btn"), "click", () => {
     const cyl = getSelectedStorage("cylinder");
     const chamber = activeApparatusMap.get($("#cylinder-chamber-select")?.value);
-    if (!cyl) { showToast("Bring the Gas Cylinder to the bench first"); return; }
-    if (!chamber) { showToast("Add a Gas Chamber first (Measuring page)"); return; }
+    if (!cyl) { {} return; }
+    if (!chamber) { {} return; }
     const moles = parseFloat($("#cylinder-fill-input")?.value) || 0.010;
     fillChamberFromCylinder(cyl, chamber, moles);
     syncStoragePanel();
   });
   on($("#cylinder-refill-btn"), "click", () => {
     const cyl = getSelectedStorage("cylinder");
-    if (!cyl) { showToast("Bring the Gas Cylinder to the bench first"); return; }
+    if (!cyl) { {} return; }
     refillCylinder(cyl);
   });
   on($("#cylinder-syringe-btn"), "click", () => {
     const cyl = getSelectedStorage("cylinder");
-    if (!cyl) { showToast("Bring the Gas Cylinder to the bench first"); return; }
+    if (!cyl) { {} return; }
     aspirateGasFromCylinder(cyl);
     syncStoragePanel();
   });
@@ -20237,7 +20044,6 @@ function bindEventListeners() {
     const burner = existing || addApparatus("burner", 1200);
     if (burner) {
       selectApparatus(burner.id, { focus: true });
-      showToast(existing ? `Focused Burner ${burner.id} on bench` : `1200 W Electric Burner (${burner.id}) added to bench`);
     }
   });
   on($("#card-balance"), "dblclick", () => {
@@ -20246,7 +20052,6 @@ function bindEventListeners() {
     const scale = existing || addApparatus("scale", 2200);
     if (scale) {
       selectApparatus(scale.id, { focus: true });
-      showToast(existing ? `Focused Digital Balance ${scale.id} on bench` : `Digital Balance (${scale.id}) added to bench`);
     }
   });
   on($("#card-stirrer"), "dblclick", () => {
@@ -20255,7 +20060,6 @@ function bindEventListeners() {
     const stirrer = existing || addApparatus("stirrer", 220);
     if (stirrer) {
       selectApparatus(stirrer.id, { focus: true });
-      showToast(existing ? `Focused Magnetic Stirrer ${stirrer.id} on bench` : `Magnetic Stirrer (${stirrer.id}) added to bench`);
     }
   });
   on($("#card-burner"), "pointerdown", evt => {
@@ -20276,7 +20080,6 @@ function bindEventListeners() {
     const freezer = existing || addApparatus("freezer", 200);
     if (freezer) {
       selectApparatus(freezer.id, { focus: true });
-      showToast(existing ? `Focused Lab Freezer ${freezer.id} on bench` : `Lab Freezer (${freezer.id}) added to bench — drag a vessel into it`);
     }
   });
   on($("#card-freezer"), "pointerdown", evt => {
@@ -20460,7 +20263,6 @@ function bindEventListeners() {
         target.wasBurnerHeated = raw === "off"; // v2.15.11 freeze-off must warm back to ambient
         refreshGasChamberAfterChange(target);
       }
-      showToast(raw === "off" ? "Cooling off — warming to room temp." : `❄ Freezing to ${label}`);
     });
   });
 
@@ -20469,11 +20271,9 @@ function bindEventListeners() {
     // v2.14.5 — the Ionizer needs gas: an empty chamber (or no chamber) has
     // nothing to ionize, so refuse with a toast instead of glowing grey.
     if (!target?.gasState) {
-      showToast("Add the Gas Chamber to the bench first — then use the Ionizer.");
       return;
     }
     if ((target.gasState.components?.length ?? 0) === 0) {
-      showToast("Chamber is empty — no gas to ionize.");
       return;
     }
     const cur = target?.gasState ? !!target.gasState.hvIonizerOn : !!defaultGasChamberSettings.hvIonizerOn;
@@ -20482,7 +20282,6 @@ function bindEventListeners() {
     // Toast FIRST: the reaction check below toasts the equation, and toasts
     // replace each other — the reaction toast must be the last one shown, or
     // the user only ever sees "Ionizer ON" (live-tested).
-    showToast(`Ionizer ${next ? "ON" : "OFF"}`);
     if (target && target.gasState) {
       target.gasState.hvIonizerOn = next;
       refreshGasChamberAfterChange(target);
@@ -20507,7 +20306,6 @@ function bindEventListeners() {
       refreshGasChamberAfterChange(target);
     }
     syncGasChamberControlRoomUI(true);
-    showToast("Reset to STP");
   });
 
   // 4. Measuring Equipment Cards: Pipette Dropper (Click, DblClick, Drag, and Dose)
@@ -20580,7 +20378,6 @@ function bindEventListeners() {
     const spec = getBurnerFlameSpecById(burner.burnerState.fuelSpecId);
     if (spec.isCombustible === false) {
       updateActiveBurnerSettings({ lit: false });
-      showToast(`${spec.name} is Non-Flammable (Inert) — switch to CH₄, H₂, C₃H₈, etc. to ignite`);
       return;
     }
     // v2.15.11 — if lit-but-zero-power, power click ignites at a sane level
@@ -20589,7 +20386,6 @@ function bindEventListeners() {
     updateActiveBurnerSettings(zeroPower
       ? { lit: true, intensity: Math.max(25, burner.burnerState.intensity || 0), fuelValve: Math.max(50, burner.burnerState.fuelValve || 0) }
       : { lit: nextLit });
-    showToast(`Burner ${burner.id}: ${nextLit ? "IGNITION ON" : "OFF"}`);
   });
 
   document.querySelectorAll("[data-burner-unit]").forEach(btn => {
@@ -20620,11 +20416,9 @@ function bindEventListeners() {
     const targetId = selectedApparatusId || lastSelectedApparatusId;
     const vessel = targetId ? activeApparatusMap.get(targetId) : null;
     if (!vessel || vessel.deleted || !isBurnerMountableType(vessel.type)) {
-      showToast("Select a vessel first — click a beaker, flask or gas chamber, then place it on the burner.");
       return;
     }
     if (vessel.mountedOnBurnerId) {
-      showToast(`${getApparatusDisplayName(vessel)} is already on Electric Burner ${vessel.mountedOnBurnerId}.`);
       return;
     }
     let seatBurner = findAvailableBurnerAt(vessel.position.x, vessel.position.z, vessel.id, vessel.radiusWorld);
@@ -20639,9 +20433,6 @@ function bindEventListeners() {
       seatBurner = getActiveBurners().find(b => !getVesselMountedOnBurner(b.id));
     }
     if (!seatBurner) {
-      showToast(getActiveBurners().length
-        ? "The burner already has a vessel on it — remove it first."
-        : "Add an Electric Burner to the bench first.");
       return;
     }
     vessel.mountedOnScaleId = null;
@@ -20655,29 +20446,22 @@ function bindEventListeners() {
     vessel.group?.position.set(seatBurner.position.x, baseY, seatBurner.position.z);
     syncBurnerControlRoomUI();
     selectApparatus(vessel.id, { focus: true });
-    showToast(`${getApparatusDisplayName(vessel)} set on Electric Burner ${seatBurner.id}`);
   });
   on($("#balance-tare-btn"), "click", () => {
     const before = getActiveScaleTelemetry(getPrimaryScale()).tel;
     applyScaleTare();
     const after = getActiveScaleTelemetry(getPrimaryScale()).tel;
-    showToast(before.grossMassG > 0.005
-      ? `TARE — ${before.grossMassG.toFixed(2)} g zeroed · net 0.000 ${after.unit.symbol}`
-      : "TARE — pan already zero (0.000 g)");
   });
   on($("#balance-clear-tare-btn"), "click", () => {
     updateActiveScaleSettings({ tareOffsetG: 0 });
-    showToast("GROSS weight restored");
   });
   on($("#balance-unit-cycle-btn"), "click", () => {
     const next = cycleScaleUnit();
-    showToast(`Balance unit: ${getBalanceUnitDef(next).symbol}`);
   });
   on($("#balance-hold-btn"), "click", () => {
     const scale = getPrimaryScale();
     const next = !((scale?.scaleState || defaultScaleSettings).hold);
     updateActiveScaleSettings({ hold: next });
-    showToast(`Balance ${next ? "HOLD on — reading frozen" : "HOLD off — live reading"}`);
   });
   document.querySelectorAll("[data-bal-unit]").forEach(btn => {
     on(btn, "click", () => {
@@ -20697,11 +20481,9 @@ function bindEventListeners() {
     const raw = $("#balance-formula-input")?.value || "";
     const parsed = parseChemicalFormula(raw);
     if (!parsed.valid) {
-      showToast(`Formula not understood: ${parsed.error || raw}`);
       return;
     }
     updateActiveScaleSettings({ formula: parsed.formula, molarMassG: parsed.molarMassG, substanceId: "", substanceName: parsed.formula });
-    showToast(`Formula ${parsed.formula} applied — M = ${parsed.molarMassG.toFixed(3)} g/mol`);
   });
   document.querySelectorAll("[data-bal-delta]").forEach(btn => {
     on(btn, "click", () => {
@@ -20716,7 +20498,6 @@ function bindEventListeners() {
   on($("#balance-sample-set-btn"), "click", () => {
     const v = Number($("#balance-sample-mass-input")?.value);
     if (!Number.isFinite(v) || v < 0) {
-      showToast("Enter a mass in grams (0 or more)");
       return;
     }
     updateActiveScaleSettings({ addedMassG: v });
@@ -20729,12 +20510,10 @@ function bindEventListeners() {
     if (spec.isCombustible === false) {
       updateActiveBurnerSettings({ fuelSpecId: spec.id, lit: false });
       renderInventoryList();
-      showToast(`${spec.name}: Non-Flammable Inert Gas (Does Not Burn)`);
       return;
     }
     updateActiveBurnerSettings({ fuelSpecId: spec.id });
     renderInventoryList();
-    showToast(`Gas: ${spec.name} · Max ${formatBurnerTemp(spec.flameTempC, burnerTempUnit, 0)}`);
   };
 
   document.querySelectorAll("[data-flame-id]").forEach(chip => {
@@ -20768,7 +20547,6 @@ function bindEventListeners() {
       const spec = getBurnerFlameSpecById(burner?.burnerState?.fuelSpecId);
       if (pct > 0 && spec.isCombustible === false) {
         updateActiveBurnerSettings({ lit: false, intensity: pct });
-        showToast(`${spec.name} is Non-Flammable Inert — switch to CH₄, H₂, etc. to burn`);
         return;
       }
       updateActiveBurnerSettings({ lit: pct > 0, intensity: pct });
@@ -20784,7 +20562,6 @@ function bindEventListeners() {
         const burner = ensureBurnerOnBench();
         const spec = getBurnerFlameSpecById(burner?.burnerState?.fuelSpecId);
         if (spec.isCombustible === false) {
-          showToast(`${spec.name} is Non-Flammable Inert — switch to CH₄, H₂, etc. to burn`);
           return;
         }
         if (mode === "low") {
@@ -20925,7 +20702,6 @@ function bindEventListeners() {
     } else if (activeApparatusType === "thermometer") {
       setSensorModule(val);
     } else if (activeApparatusType === "phmeter") {
-      showToast("pH Meter range is fixed at pH 0–14");
       evt.target.value = "full";
     }
   });
@@ -20968,7 +20744,6 @@ function bindEventListeners() {
     setApparatusTemperature(null, 21.5);
     const phaseSelect = $("#element-phase-select");
     if (phaseSelect) phaseSelect.value = "21.5";
-    showToast("Reset to Standard Laboratory Ambient (21.5 °C / 70.7 °F SATP)");
   });
   on($("#thermal-boil-btn"), "click", () => setApparatusTemperature(null, 100));
   on($("#thermal-ice-btn"), "click", () => setApparatusTemperature(null, 0));
@@ -20999,7 +20774,6 @@ function bindEventListeners() {
     isThermometerHeld = false;
     thermometerMountedContainerId = null;
     selectApparatus(null);
-    showToast("Thermometer returned to dock storage");
   });
 
   // Unit Toggle Buttons (°C, °F, K, All) synchronized across Thermometer, Burner & All Vessels
@@ -21024,7 +20798,6 @@ function bindEventListeners() {
     setApparatusTemperature(null, 21.5);
     const phaseSelect = $("#element-phase-select");
     if (phaseSelect) phaseSelect.value = "21.5";
-    showToast("Reset to Standard Ambient SATP (21.5 °C)");
   });
 
   on($("#telemetry-btn-sw3"), "click", () => {
@@ -21092,13 +20865,10 @@ function bindEventListeners() {
   // v2.14.7 — Magnetic Stirrer controls (Heating & Weighing page).
   on($("#stirrer-power-toggle"), "click", () => {
     const stirrer = getPrimaryStirrer();
-    if (!stirrer) { showToast("Add a Magnetic Stirrer to the bench first"); return; }
+    if (!stirrer) { {} return; }
     stirrer.stirrerState.on = !stirrer.stirrerState.on;
     if (stirrer.stirrerState.on) startStirrerHum(stirrer);
     syncStirrerControlRoomUI();
-    showToast(stirrer.stirrerState.on
-      ? `Magnetic Stirrer ${stirrer.id} stirring at ${stirrer.stirrerState.rpm} RPM`
-      : `Magnetic Stirrer ${stirrer.id} stopped`);
   });
   on($("#stirrer-rpm-slider"), "input", evt => {
     const stirrer = getPrimaryStirrer();
@@ -21126,14 +20896,11 @@ function bindEventListeners() {
   on($("#freezer-power-toggle"), "click", () => {
     const fz = ensureFreezer();
     if (!fz) return;
-    if (fz.freezerState.locked) { showToast("🔒 Freezer controls are locked — tap Lock to unlock"); return; }
+    if (fz.freezerState.locked) { {} return; }
     fz.freezerState.on = !fz.freezerState.on;
     if (fz.freezerState.on) startFreezerHum(fz); else stopFreezerHum(fz);
     syncFreezer3DVisuals(fz);
     syncFreezerControlRoomUI();
-    showToast(fz.freezerState.on
-      ? `Lab Freezer ${fz.id} cooling to ${formatBurnerTemp(fz.freezerState.setpointC, burnerTempUnit, 1)} (${freezerZoneLabel(fz.freezerState.setpointC)})`
-      : `Lab Freezer ${fz.id} off — warming back to room temperature`);
   });
   on($("#freezer-temp-slider"), "input", evt => {
     const fz = ensureFreezer();
@@ -21152,7 +20919,7 @@ function bindEventListeners() {
   });
   on($("#freezer-sound-chip"), "click", toggleLabSound);
   // v2.16.1 — dimmer + real lab-freezer settings.
-  const freezerLockedToast = () => showToast("🔒 Freezer controls are locked — tap Lock to unlock");
+  const freezerLockedToast = () => 
   on($("#freezer-power-slider"), "input", evt => {
     const fz = ensureFreezer();
     if (!fz) return;
@@ -21165,37 +20932,28 @@ function bindEventListeners() {
     const fz = ensureFreezer(); if (!fz) return;
     fz.freezerState.lidOpen = !fz.freezerState.lidOpen;
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
-    showToast(fz.freezerState.lidOpen
-      ? "Freezer lid OPEN — cold escapes, cooling slows and frost builds"
-      : "Freezer lid CLOSED — fastest cooling, like a real lab freezer");
   });
   on($("#freezer-defrost-btn"), "click", () => {
     const fz = ensureFreezer(); if (!fz) return;
     if (fz.freezerState.locked) { freezerLockedToast(); return; }
     fz.freezerState.defrostUntilSec = simTimeSec + 20;
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
-    showToast("❄→💧 Defrost cycle — cooling pauses, frost melts, chamber warms a little");
   });
   on($("#freezer-eco-btn"), "click", () => {
     const fz = ensureFreezer(); if (!fz) return;
     if (fz.freezerState.locked) { freezerLockedToast(); return; }
     fz.freezerState.eco = !fz.freezerState.eco;
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
-    showToast(fz.freezerState.eco ? "Eco ON — compressor capped at 50% power (saves energy, cools slower)" : "Eco OFF — full compressor power");
   });
   on($("#freezer-lock-btn"), "click", () => {
     const fz = ensureFreezer(); if (!fz) return;
     fz.freezerState.locked = !fz.freezerState.locked;
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
-    showToast(fz.freezerState.locked ? "🔒 Freezer controls locked" : "🔓 Freezer controls unlocked");
   });
   on($("#freezer-display-btn"), "click", () => {
     const fz = ensureFreezer(); if (!fz) return;
     fz.freezerState.displaySample = !fz.freezerState.displaySample;
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
-    showToast(fz.freezerState.displaySample
-      ? "Display shows SAMPLE temperature (the vessel inside)"
-      : "Display shows chamber AIR temperature");
   });
   on($("#freezer-alarm-btn"), "click", () => {
     const fz = ensureFreezer(); if (!fz) return;
@@ -21203,9 +20961,6 @@ function bindEventListeners() {
     fz.freezerState.alarmEnabled = !fz.freezerState.alarmEnabled;
     if (!fz.freezerState.alarmEnabled) { fz.freezerState.alarmActive = false; fz.freezerState.alarmArmed = false; }
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
-    showToast(fz.freezerState.alarmEnabled
-      ? `High-temp alarm ON — warns if chamber warms above ${formatBurnerTemp(fz.freezerState.alarmC, burnerTempUnit, 1)}`
-      : "High-temp alarm OFF");
   });
   on($("#freezer-alarm-input"), "change", evt => {
     const fz = ensureFreezer(); if (!fz) return;
@@ -21233,7 +20988,6 @@ function bindEventListeners() {
       selectedSolidId = SOLID_STOCK[solidSelect.value] ? solidSelect.value : "nacl";
       syncSpatulaPanel();
       const solid = SOLID_STOCK[selectedSolidId];
-      showToast(`Solid: ${solid.label} ${solid.formula} — dose ${formatGrams(spatulaDoseG)} = ${(spatulaDoseG / solid.molarMassG).toFixed(4)} mol. Press P to scoop.`);
     });
   }
   on($("#spatula-dose-slider"), "input", evt => setSpatulaDose(Number(evt.target.value)));
@@ -21241,7 +20995,6 @@ function bindEventListeners() {
     const inputEl = $("#spatula-dose-input");
     const num = parseFloat((inputEl?.value ?? "").trim());
     if (!Number.isFinite(num) || num <= 0) {
-      showToast("Enter exact grams between 0.1 and 100 (e.g. 0.5, 5, 25)");
       inputEl?.focus();
       return;
     }
@@ -21458,7 +21211,6 @@ function bindEventListeners() {
     const raw = (inputEl.value ?? "").trim();
     const num = parseFloat(raw);
     if (!Number.isFinite(num) || num <= 0) {
-      showToast("Enter an exact positive volume in mL (e.g. 1, 250, 400, 600, 1000)");
       inputEl.focus();
       return;
     }
@@ -21500,7 +21252,6 @@ function bindEventListeners() {
         if (reselectId) {
           selectApparatus(reselectId, { focus: false, render: false });
         } else {
-          showToast("Select an apparatus first, then hold R to rotate");
         }
       }
       isRKeyDown = true;
@@ -21522,7 +21273,7 @@ function bindEventListeners() {
           rotateTurnQueue += step;
           const item = activeApparatusMap.get(targetId);
           if (item) toastRotationTurn(item, step);
-          else showToast(`${targetId === "phmeter" ? "pH Meter" : targetId === "dropper" ? "Dropper" : targetId === "spatula" ? "Spatula" : "Thermometer"} rotated ${step > 0 ? "+" : ""}${Math.round(step * 180 / Math.PI)}°`);
+          else {}
         }
       }
       return;
@@ -21565,7 +21316,7 @@ function bindEventListeners() {
         if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); } // v2.21.2 held tool owns keys
         else if (isLitmusToolActive) { if (evt.shiftKey) dipLitmusStrip(); else pickLitmusStrip(); }
         else if (isSpatulaToolActive) { if (evt.shiftKey) executeSpatulaDrop(); else executeSpatulaPick(); }
-        else showToast("Dropper: press P to Pick · D to Drop"); // v2.34.2 Space pick/drop removed
+        else {} // v2.34.2 Space pick/drop removed
       }
       return;
     }
@@ -21578,7 +21329,6 @@ function bindEventListeners() {
         removeToolFromLab("spatula"); // v2.20.0 explicit removal
         returnSpatulaSolid();
         if (selectedApparatusId === "spatula") selectApparatus(null);
-        showToast("Spatula returned to dock storage");
         return;
       }
       if (isLitmusToolActive || selectedApparatusId === "litmus") { // v2.21.0
@@ -21586,7 +21336,6 @@ function bindEventListeners() {
         toggleLitmusTool(false);
         removeToolFromLab("litmus");
         if (selectedApparatusId === "litmus") selectApparatus(null);
-        showToast("Litmus Paper returned to dock storage");
         return;
       }
       if (isPhMeterToolActive || selectedApparatusId === "phmeter") {
@@ -21594,7 +21343,6 @@ function bindEventListeners() {
         togglePhMeterTool(false);
         phMeterMountedContainerId = null; removeToolFromLab("phmeter"); // v2.20.0
         if (selectedApparatusId === "phmeter") selectApparatus(null);
-        showToast("pH Meter returned to dock storage");
         return;
       }
       if (isThermometerToolActive || selectedApparatusId === "thermometer") {
@@ -21606,7 +21354,6 @@ function bindEventListeners() {
           selectApparatus(null);
         }
         removeToolFromLab("thermometer"); // v2.20.0 explicit removal
-        showToast("Thermometer returned to dock storage");
         return;
       }
       if (isPipetteToolActive || selectedApparatusId === "dropper") {
@@ -21619,7 +21366,6 @@ function bindEventListeners() {
           selectApparatus(null);
         }
         removeToolFromLab("dropper"); // v2.20.0 explicit removal
-        showToast("Dropper returned to dock storage");
         return;
       }
       if (selectedApparatusId) {
@@ -21649,12 +21395,10 @@ function bindEventListeners() {
         const itemToRemove = activeApparatusMap.get(idToRemove);
         if (itemToRemove) itemToRemove.recycleReason = "deleted"; // v2.11.1 — bin label tells the truth
         removeToRecycleBin(idToRemove);
-        showToast("Apparatus sent to Recycle Bin");
         return;
       }
       // v2.14.12 — no vessel to delete: say so and stop. Delete must never
       // reach the tool blocks below when nothing is selected.
-      showToast("Select an equipment in the 3D scene first, then press Delete");
       return;
       if (isThermometerToolActive || selectedApparatusId === "thermometer") {
         evt.preventDefault();
@@ -21664,7 +21408,6 @@ function bindEventListeners() {
         if (selectedApparatusId === "thermometer") {
           selectApparatus(null);
         }
-        showToast("Thermometer removed from lab");
         return;
       }
       if (isPipetteToolActive || selectedApparatusId === "dropper") {
@@ -21676,7 +21419,6 @@ function bindEventListeners() {
         if (selectedApparatusId === "dropper") {
           selectApparatus(null);
         }
-        showToast("Dropper removed from lab");
         return;
       }
     }
@@ -21757,7 +21499,6 @@ function bindEventListeners() {
     if (evt.key === "+" || evt.key === "=") {
       evt.preventDefault();
       if (activeApparatusType === "phmeter") {
-        showToast("pH Meter is a tool — click a vessel to dip the probe");
         return;
       }
       const targetType = (activeApparatusType === "flask" || activeApparatusType === "roundflask" || activeApparatusType === "gaschamber" || activeApparatusType === "testtube" || activeApparatusType === "burner")
@@ -21881,7 +21622,6 @@ function bindEventListeners() {
       cancelCameraAnimation();
       const delta = new THREE.Vector3(pt.x - controls.target.x, 0, pt.z - controls.target.z);
       controls.target.add(delta); camera.position.add(delta); controls.update();
-      showToast("Camera focus is set here — zoom and rotate will use this place", 2600);
     }
   });
   on(sceneElem, "pointerleave", () => {
@@ -22226,11 +21966,6 @@ function setTimeScale(next, { announce = true } = {}) {
   try { localStorage.setItem("lab_time_scale", String(v)); } catch {}
   syncTimeMachineUI();
   if (announce) {
-    showToast(v === 0
-      ? "⏱ Timer: STOPPED — the lab is frozen. Press ▶ START to resume."
-      : v === 1
-        ? "⏱ Timer: 1× real time."
-        : `⏱ Timer: ${formatTimeScaleLabel(v)} — heating, reactions and freezing now run ${v}× faster. 1 real second = ${v} lab seconds.`);
   }
 }
 function toggleTimeMachineRunning() {
@@ -22242,7 +21977,6 @@ function resetTimeMachineClock() {
   simTimeSec = 0;
   lastTimeMachineClockStr = "";
   syncTimeMachineClock();
-  showToast("⏱ Lab clock reset to 00:00 — a fresh experiment starts now.");
 }
 function stepTimeScale(dir) {
   const i = timeScaleIndexOf(timeScale);
@@ -22353,11 +22087,6 @@ function initTimeMachineUI() {
     if (!dialDrag) return;
     dialDrag = false;
     if (timeScale !== dialDragStartScale) {
-      showToast(timeScale === 0
-        ? "⏱ Timer: STOPPED — the lab is frozen. Press ▶ START to resume."
-        : timeScale === 1
-          ? "⏱ Timer: 1× real time."
-          : `⏱ Timer: ${formatTimeScaleLabel(timeScale)} — 1 real second = ${timeScale} lab seconds.`);
     }
   };
   dial.addEventListener("pointerup", endDialDrag);
@@ -22374,7 +22103,6 @@ function initTimeMachineUI() {
   syncTimeMachineUI();
   syncTimeMachineClock();
   if (restoredExtremeTimeScale != null) {
-    showToast(`⏱ Time reset to 1× (saved ${formatTimeScaleLabel(restoredExtremeTimeScale)} is not restored, so the lab never opens frozen or racing)`, 4200);
     restoredExtremeTimeScale = null;
   }
 }
@@ -22472,7 +22200,6 @@ function renderLoop() {
       if (st.actualC <= st.alarmC) { st.alarmArmed = true; st.alarmActive = false; }
       else if (st.alarmArmed && !st.alarmActive) {
         st.alarmActive = true;
-        showToast(`🚨 Freezer ${fz.id} HIGH-TEMP ALARM — chamber ${formatBurnerTemp(st.actualC, burnerTempUnit, 1)} is above alarm ${formatBurnerTemp(st.alarmC, burnerTempUnit, 1)}. Close the lid / raise cooling power.`, 5600);
         anyThermalChanged = true;
       }
     } else {
@@ -22568,7 +22295,6 @@ function renderLoop() {
         vessel._freezerShockKey = shockKey;
         const tLimShock = GLASS_THERMAL_LIMITS[vessel.type];
         if (tLimShock && curT > 60 && (curT - fzSt.actualC) > tLimShock.shockDeltaC) {
-          showToast(`💥 Thermal shock! Hot ${getApparatusDisplayName(vessel)} plunged into deep cold cracked the glass.`, 5200);
           shatterVessel(vessel, "cryo", curT);
           continue;
         }
@@ -22655,7 +22381,6 @@ function renderLoop() {
           // Stress warning zone (85–99% of burst threshold)
           if (nextT >= tLim.warnC && !vessel.thermalStressWarned) {
             vessel.thermalStressWarned = true;
-            showToast(`⚠️ ${getApparatusDisplayName(vessel)} approaching thermal limit — ${Math.round(nextT)}°C!`, 3200);
           } else if (nextT < tLim.warnC - 20) {
             // v2.11 hysteresis: re-arm the warning once the vessel cools
             // 20 °C below the warn line, so a re-heated vessel warns again.
@@ -22682,7 +22407,6 @@ function renderLoop() {
         const b = activeApparatusMap.get(vessel.mountedOnBurnerId);
         if (b?.burnerState?.lit && curT > 150 && !vessel.emptyHotWarned) {
           vessel.emptyHotWarned = true;
-          showToast(`⚠️ ${getApparatusDisplayName(vessel)} is EMPTY on a lit burner — it will crack! Add liquid or turn the burner off.`, 5000);
         } else if (!b?.burnerState?.lit || curT < 100) {
           vessel.emptyHotWarned = false;
         }
@@ -22728,14 +22452,12 @@ function renderLoop() {
         vessel.isBoiling = true;
         if (!vessel.boilingNotified) {
           vessel.boilingNotified = true;
-          showToast(`💨 ${getApparatusDisplayName(vessel)} is boiling — steam is rising and the water level is falling.`);
         }
         // v2.10.1 — dry warning: once the liquid is nearly gone the glass
         // keeps heating toward the flame and WILL crack past 505 °C. Warn
         // once, while there is still time to turn the burner off.
         if (vessel.liquid.volumeMl < 10 && !vessel.dryWarned) {
           vessel.dryWarned = true;
-          showToast(`⚠️ ${getApparatusDisplayName(vessel)} is almost dry — turn the burner OFF or the glass will crack!`, 5000);
         } else if (vessel.liquid.volumeMl > 25) {
           vessel.dryWarned = false;
         }
@@ -22791,7 +22513,6 @@ function renderLoop() {
         syncGasComponentAliases(vessel.gasState);
         if (!vessel.ventWarned) {
           vessel.ventWarned = true;
-          showToast(`⚠️ ${getApparatusDisplayName(vessel)} pressure relief venting above 4 atm — gas escaping, mass falling!`, 4200);
         }
         anyThermalChanged = true;
       } else if (pressAtm != null && pressAtm <= 3.5) {
