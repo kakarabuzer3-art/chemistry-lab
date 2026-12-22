@@ -28,28 +28,16 @@ import {
   computeBalanceTelemetry
 } from "./analytical-balance-data";
 
-// Lab Global Toast Notification System (Hoisted & Safe under all HMR / Event Listeners)
-let toastTimeoutId = null;
 let loadingTimeoutId = null;
 let sceneResizeObserver = null;
 let benchMeshRef = null; // v2.29.0 ground plane follows camera target
 let skyDomeRef = null;
 let keyLightRef = null; // shadow frustum follows focus
 let labAbortController = null;
-export function showToast(msg, durationMs = 2600) {
-  if (typeof document === "undefined") return;
-  const el = document.getElementById("toast") || document.querySelector("#toast");
-  if (!el) {
-    console.log("[Lab Toast]:", msg);
-    return;
-  }
-  el.textContent = msg;
-  el.classList.add("is-visible");
-  if (toastTimeoutId) clearTimeout(toastTimeoutId);
-  toastTimeoutId = setTimeout(() => {
-    el.classList.remove("is-visible");
-  }, durationMs);
-}
+// v2.34.5 — bottom action text line removed per Abuzer. Status lives
+// in the control panel only; showToast is a silent no-op so every
+// existing call site stays safe without painting a bottom strip.
+export function showToast() {}
 if (typeof window !== "undefined") {
   window.showToast = showToast;
 }
@@ -206,7 +194,7 @@ const JAR_PRESETS = Object.freeze([
   { type: "jar", capacityMl: 1000, label: "1 L / 1 kg", diameterMm: 105, heightMm: 145, neckDiameterMm: 92, graduationMl: 0, solidCapG: 1000, standard: "Wide-mouth glass jar · screw lid · solid-first" }
 ]);
 const BUCKET_PRESETS = Object.freeze([
-  { type: "bucket", capacityMl: 5000, label: "5 L / 5 kg", diameterMm: 215, heightMm: 245, graduationMl: 1000, solidCapG: 5000, standard: "HDPE storage bucket · handle + snap lid · graduations" }
+  { type: "bucket", capacityMl: 5000, label: "5 L / 5 kg", diameterMm: 215, heightMm: 245, graduationMl: 1000, solidCapG: 5000, standard: "Graphite storage bucket · snap lid · graduations" }
 ]);
 const CARBOY_PRESETS = Object.freeze([
   { type: "carboy", capacityMl: 10000, label: "10 L", diameterMm: 195, heightMm: 335, neckDiameterMm: 52, graduationMl: 1000, solidCapG: 0, liquidOnly: true, standard: "HDPE carboy · handle + screw cap · liquid only" }
@@ -303,7 +291,7 @@ const EQUIPMENT_TEMP_LIMITS = Object.freeze({
   vial:       { material: "Glass vial + PP screw cap", coldC: -20, hotC: 135 },
   cylinder:   { material: "Steel pressure cylinder", coldC: -40, hotC: 65 },
   jar:        { material: "Glass wide-mouth jar + PP lid", coldC: -20, hotC: 120 },
-  bucket:     { material: "HDPE bucket + lid", coldC: -20, hotC: 80 },
+  bucket:     { material: "Graphite bucket + lid", coldC: -20, hotC: 80 },
   carboy:     { material: "HDPE carboy + PP cap", coldC: -20, hotC: 80 },
 });
 function equipmentLimitsText(type) {
@@ -10301,8 +10289,8 @@ function create3DBucketGroup(preset, id) {
   group.userData.beakerId = id; group.userData.apparatusType = "bucket"; group.userData.capacityMl = preset.capacityMl;
   const r = (preset.diameterMm / 2) * SCALE_FACTOR;
   const h = preset.heightMm * SCALE_FACTOR;
-  const hdpe = new THREE.MeshStandardMaterial({ color: 0x155e75, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide }); // deep teal HDPE, inner wall visible
-  const hdpeDark = new THREE.MeshStandardMaterial({ color: 0x0e4256, roughness: 0.6, metalness: 0.05 });
+  const hdpe = new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.42, metalness: 0.55, side: THREE.DoubleSide }); // v2.34.5 graphite lab family, not blue plastic
+  const hdpeDark = new THREE.MeshStandardMaterial({ color: 0x8b95a1, roughness: 0.32, metalness: 0.9 }); // brushed steel rim/foot
   const pts = [
     new THREE.Vector2(0, 0.02), new THREE.Vector2(r * 0.80, 0.02), new THREE.Vector2(r * 0.845, 0.08),
     new THREE.Vector2(r * 0.985, h * 0.94), new THREE.Vector2(r, h * 0.97), new THREE.Vector2(r * 0.96, h * 0.97),
@@ -10314,16 +10302,9 @@ function create3DBucketGroup(preset, id) {
   rim.rotation.x = Math.PI / 2; rim.position.y = h * 0.965; rim.castShadow = true; group.add(rim);
   const foot = new THREE.Mesh(new THREE.TorusGeometry(r * 0.83, 0.025, 8, 56), hdpeDark);
   foot.rotation.x = Math.PI / 2; foot.position.y = 0.045; group.add(foot);
-  // Wire-style carry handle arched over the top, ends at rim lugs.
-  const handle = new THREE.Mesh(new THREE.TorusGeometry(r * 0.98, 0.028, 10, 48, Math.PI),
-    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.9 }));
-  handle.position.y = h * 0.96; handle.rotation.z = 0; handle.castShadow = true; group.add(handle);
-  for (const sx of [-1, 1]) {
-    const lug = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, 0.12), hdpeDark);
-    lug.position.set(sx * r * 0.99, h * 0.94, 0); lug.castShadow = true; group.add(lug);
-  }
+  // v2.34.5 — no carry handle/grip: in the lab the pointer picks it up.
   const lidH = 0.16;
-  const cap = storageLid(r * 1.03, lidH, 0x9a3412, 36); // burnt-orange snap lid, reads instantly
+  const cap = storageLid(r * 1.03, lidH, 0x3a4149, 36); // graphite snap lid, gold top trim from storageLid
   group.add(cap);
   const labelR = r * 0.945;
   const label = storageLabelMesh({ id, type: "bucket" }, labelR + 0.007, h * 0.44, h * 0.52, 1.75);
@@ -17257,7 +17238,7 @@ function updateApparatusActionDock(type) {
       vial: ["SAMPLE VIAL · STORAGE", "Glass · screw cap seal", "Add Sample Vial to Bench"],
       cylinder: ["GAS CYLINDER · STORAGE", "Steel cylinder · valve + gauge", "Add Gas Cylinder to Bench"],
       jar: ["WIDE-MOUTH JAR · STORAGE", "Wide mouth · 1 kg solid / 1 L · screw lid", "Add Wide-Mouth Jar to Bench"],
-      bucket: ["STORAGE BUCKET · STORAGE", "HDPE bucket · handle + lid · 5 kg / 5 L", "Add Storage Bucket to Bench"],
+      bucket: ["STORAGE BUCKET · STORAGE", "Graphite bucket · lid · 5 kg / 5 L", "Add Storage Bucket to Bench"],
       carboy: ["CARBOY · STORAGE", "HDPE carboy · 10 L liquid only · handle + cap", "Add Carboy to Bench"] }[type];
     if (tagElem) tagElem.textContent = ST[0];
     if (subElem) subElem.textContent = ST[1];
