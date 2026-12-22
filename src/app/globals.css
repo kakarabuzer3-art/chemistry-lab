@@ -796,36 +796,6 @@ body.lab-panel-hidden .scene { right: 0; }
   box-shadow: 0 0 10px #10b98166;
 }
 
-/* Toast */
-.toast {
-  z-index: 30;
-  color: #d8e9e2;
-  opacity: 0;
-  pointer-events: none;
-  background: #0c1312f5;
-  border: 1px solid #80cfac33;
-  border-radius: 9px;
-  padding: 8px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  transition: opacity .18s, transform .18s;
-  position: absolute;
-  /* v2.9 — lifted above the bottom-left band (Recycle Bin hub + Time
-     Machine chip both sit at bottom:22, ~35 px tall); toasts used to sit
-     exactly there and the clock chip painted over them. */
-  bottom: 76px;
-  left: 22px;
-  right: 420px;
-  width: fit-content;
-  max-width: calc(100vw - 442px);
-  margin-inline: auto;
-  transform: translateY(8px);
-}
-
-.toast.is-visible {
-  opacity: 1;
-  transform: translateY(0);
-}
 
 /* --- IN-LAB FLOATING RECYCLE HUB (Bottom-Left Open Bench Corner) --- */
 .lab-recycle-hub {
@@ -2290,11 +2260,6 @@ body.is-resizing-panel * {
   /* v2.12 mini HUD on small screens: ~96 px strip, hero 26 px */
   .thermometer-telemetry-chassis .telemetry-hero-value {
     font-size: 26px;
-  }
-  .toast {
-    left: max(12px, env(safe-area-inset-left));
-    right: max(12px, env(safe-area-inset-right));
-    max-width: calc(100vw - 24px);
   }
   .control-panel.is-hidden {
     visibility: hidden;
@@ -4252,7 +4217,6 @@ body.is-resizing-panel * {
   .tm-chip { min-height: 40px; }
   .panel-reopen { top: 56px; min-height: 40px; }
   .lab-guide-trigger { min-height: 40px; }
-  .toast { top: 104px; bottom: auto; }
   .lab-recycle-drawer { top: 104px; bottom: auto; }
   /* Finger-size tap targets + no iOS focus zoom (16px inputs). */
   .control-panel button, .control-panel select, .control-panel input { min-height: 40px; }
