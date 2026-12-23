@@ -248,6 +248,9 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
   bottle:     { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 }, // glass + PP cap: never heat a sealed bottle
   vial:       { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
   jar:        { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
+  bucket:     { minC: -20, warnC: 100, burstC: 135, shockDeltaC: 80 }, // v2.35.3 PP bucket+lid
+  carboy:     { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 }, // v2.35.3 glass+cap
+  cylinder:   { minC: -40, warnC: 65, burstC: 120, shockDeltaC: 120 }, // v2.35.3 steel gas cylinder, never heat
 });
 
 // v2.16.1 — every equipment's REAL cold/hot break limits (Abuzer: har
@@ -14087,8 +14090,8 @@ function dipLitmusStrip(targetOverride = null) {
   const target = targetOverride
     || (litmusTargetApparatus?.liquid ? litmusTargetApparatus : null)
     || (selected?.liquid && selected.liquid.volumeMl > 0.005 ? selected : null)
-    || [...activeApparatusMap.values()].find(i => !i.deleted && i.liquid && i.liquid.volumeMl > 0.005);
-  if (!target?.liquid) { {} return false; }
+    || [...activeApparatusMap.values()].find(i => !i.deleted && !isSealedStorage(i) && i.liquid && i.liquid.volumeMl > 0.005);
+  if (!target?.liquid || isSealedStorage(target)) { {} return false; } // v2.35.3 sealed: strip cannot enter
   if (target.liquid.volumeMl <= 0.005) { {} return false; }
   syncLiquidChemistry(target);
   const ph = target.liquid.pH;
@@ -14325,7 +14328,7 @@ function runFiltration() {
   const chosen = activeApparatusMap.get($("#filter-receiver-select")?.value);
   const receiver = (isFunnelSeatVessel(chosen) && chosen.id !== source?.id) ? chosen
     : isFunnelSeatVessel(seated) ? seated : chosen;
-  if (!source?.liquid || !receiver?.liquid) { {} return false; }
+  if (!source?.liquid || !receiver?.liquid || isSealedStorage(source) || isSealedStorage(receiver)) { {} return false; } // v2.35.3
   if (source.id === receiver.id) { {} return false; }
   if (source.liquid.volumeMl <= 0.005 && solidPileTotalG(source) <= 0.005) {
      return false;
@@ -15805,7 +15808,7 @@ function updatePhHud() {
 }
 
 function mountPhProbe(item, { announce = true } = {}) {
-  if (!item?.liquid || item.deleted) {
+  if (!item?.liquid || item.deleted || isSealedStorage(item)) { // v2.35.3 sealed: probe cannot enter
     return false;
   }
   ensureLiquidChemistry(item);
@@ -17865,6 +17868,7 @@ function onPointerDown(evt) {
       if (hit) {
         // Mount inside container (v2.15.10: burner carrying a vessel → vessel)
         const target = redirectThermometerHit(hit.record);
+        if (isSealedStorage(target)) return; // v2.35.3 sealed: probe cannot enter, stays in hand
         isThermometerHeld = false;
         thermometerMountedContainerId = target.id;
         thermometerTargetApparatus = target;
@@ -18276,6 +18280,7 @@ function onPointerDown(evt) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
       const target = redirectThermometerHit(hit.record); // v2.15.10
+      if (isSealedStorage(target)) return; // v2.35.3 sealed
       isThermometerHeld = false;
       thermometerMountedContainerId = target.id;
       thermometerTargetApparatus = target;
@@ -22321,7 +22326,7 @@ function renderLoop() {
           maxCapTempC,
           isGasChamber
             ? Math.min(1140, flameCapC * 0.62)
-            : (hasLiquid ? BURNER_THERMAL_MODEL.boilingPointC : Math.min(620, flameCapC * 0.42))
+            : (hasLiquid ? (isSealedStorage(vessel) ? (GLASS_THERMAL_LIMITS[vessel.type]?.burstC ?? 160) : BURNER_THERMAL_MODEL.boilingPointC) : Math.min(620, flameCapC * 0.42)) // v2.35.3 sealed pressure
         );
       } else {
         const dx = vessel.position.x - burner.position.x;
@@ -22337,7 +22342,7 @@ function renderLoop() {
             maxCapTempC,
             isGasChamber
               ? Math.min(580, proxLimitC * 1.15)
-              : (hasLiquid ? Math.min(BURNER_THERMAL_MODEL.boilingPointC, proxLimitC) : Math.min(480, proxLimitC))
+              : (hasLiquid ? Math.min(isSealedStorage(vessel) ? (GLASS_THERMAL_LIMITS[vessel.type]?.burstC ?? 160) : BURNER_THERMAL_MODEL.boilingPointC, Math.max(proxLimitC, isSealedStorage(vessel) ? 140 : 0)) : Math.min(480, proxLimitC))
           );
         }
       }
@@ -22484,7 +22489,7 @@ function renderLoop() {
       // the same 300 s leaves 66.25 mL — the real-world rate, net power /
       // 2260 J/g). The steam/bubble visuals read vessel.isBoiling +
       // vessel.boilRateGPerSec from here (see syncBoilingVisuals).
-      if (!isGasChamber && hasLiquid && (vessel.liquid.temperatureC ?? 0) >= BURNER_THERMAL_MODEL.boilingPointC - 0.5 && netPowerW > 0) {
+      if (!isGasChamber && !isSealedStorage(vessel) && hasLiquid && (vessel.liquid.temperatureC ?? 0) >= BURNER_THERMAL_MODEL.boilingPointC - 0.5 && netPowerW > 0) { // v2.35.3 sealed: nothing escapes, pressure rises instead
         // v2.15.11 — accumulate sub-threshold evaporation across frames;
         // discarding evapG<=0.0005/frame stopped boil-off at low power/0.25x.
         vessel._evapCreditG = (vessel._evapCreditG || 0) + (netPowerW * simDt) / BURNER_THERMAL_MODEL.latentHeatJperG;
