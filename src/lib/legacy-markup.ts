@@ -215,7 +215,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.35.3 · 2026-12-23</span>
+              <span class="version-text">v2.35.4 · 2026-12-23</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -1578,7 +1578,7 @@ export const legacyMarkup = `<main class="app-shell">
               </label>
               <button class="dock-action-btn is-primary" id="bucket-store-btn" type="button">4 · STORE — from vessel into this vessel</button>
               <button class="dock-action-btn" id="bucket-pour-btn" type="button">POUR / SCOOP — from this vessel into a vessel</button>
-              <div class="dock-dropper-hint">Graphite storage bucket for large amounts, with lid and litre marks. Spatula for solid, dropper for liquid. Drag: vessel → bucket = store · bucket → vessel = pour. Click the lid to open/close.</div>
+              <div class="dock-dropper-hint">Clear glass storage bucket — see liquid/solid inside — with lid and litre marks. Spatula for solid, dropper for liquid. Drag: vessel → bucket = store · bucket → vessel = pour. Click the lid to open/close.</div>
             </div>
           </div>
 

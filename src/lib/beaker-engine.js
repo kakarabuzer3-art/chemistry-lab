@@ -188,7 +188,7 @@ const JAR_PRESETS = Object.freeze([
   { type: "jar", capacityMl: 1000, label: "1 L / 1 kg", diameterMm: 105, heightMm: 145, neckDiameterMm: 92, graduationMl: 0, solidCapG: 1000, standard: "Wide-mouth glass jar · screw lid · solid-first" }
 ]);
 const BUCKET_PRESETS = Object.freeze([
-  { type: "bucket", capacityMl: 5000, label: "5 L / 5 kg", diameterMm: 215, heightMm: 245, graduationMl: 1000, solidCapG: 5000, standard: "Graphite storage bucket · snap lid · graduations" }
+  { type: "bucket", capacityMl: 5000, label: "5 L / 5 kg", diameterMm: 215, heightMm: 245, graduationMl: 1000, solidCapG: 5000, standard: "Borosilicate glass storage bucket · snap lid · graduations" }
 ]);
 const CARBOY_PRESETS = Object.freeze([
   { type: "carboy", capacityMl: 10000, label: "10 L", diameterMm: 195, heightMm: 335, neckDiameterMm: 52, graduationMl: 1000, solidCapG: 0, liquidOnly: true, standard: "HDPE carboy · handle + screw cap · liquid only" }
@@ -248,7 +248,7 @@ const GLASS_THERMAL_LIMITS = Object.freeze({
   bottle:     { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 }, // glass + PP cap: never heat a sealed bottle
   vial:       { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
   jar:        { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 },
-  bucket:     { minC: -20, warnC: 100, burstC: 135, shockDeltaC: 80 }, // v2.35.3 PP bucket+lid
+  bucket:     { minC: -196, warnC: 450, burstC: 505, shockDeltaC: 200 }, // v2.35.4 borosilicate glass bucket, graphite lid
   carboy:     { minC: -70, warnC: 120, burstC: 160, shockDeltaC: 80 }, // v2.35.3 glass+cap
   cylinder:   { minC: -40, warnC: 65, burstC: 120, shockDeltaC: 120 }, // v2.35.3 steel gas cylinder, never heat
 });
@@ -288,7 +288,7 @@ const EQUIPMENT_TEMP_LIMITS = Object.freeze({
   vial:       { material: "Glass vial + PP screw cap", coldC: -20, hotC: 135 },
   cylinder:   { material: "Steel pressure cylinder", coldC: -40, hotC: 65 },
   jar:        { material: "Glass wide-mouth jar + PP lid", coldC: -20, hotC: 120 },
-  bucket:     { material: "Graphite bucket + lid", coldC: -20, hotC: 80 },
+  bucket:     { material: "Borosilicate glass bucket + graphite lid", coldC: -196, hotC: 450 },
   carboy:     { material: "HDPE carboy + PP cap", coldC: -20, hotC: 80 },
 });
 function equipmentLimitsText(type) {
@@ -3130,7 +3130,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     mesh.renderOrder = 2.5;
     liquidGroup.add(mesh);
   } else if (preset.type === "bucket") {
-    // v2.30.0 tapered HDPE bucket: liquid follows the taper, never
+    // v2.35.4 tapered glass bucket: liquid follows the taper, never
     // pokes through the narrower bottom wall.
     const baseLiqY = h * 0.045;
     const topY = baseLiqY + Math.max(0.002, (h * 0.86 - baseLiqY) * fillRatio);
@@ -10215,21 +10215,21 @@ function create3DCylinderGroup(preset, id) {
 // v2.30.0 — wide-mouth jar / HDPE bucket / carboy. Recognisable
 // silhouettes, real colours, LARGE printed labels (Abuzer: display
 // do not make it small). Lid/cap click = seal/open like bottle cap.
-function storageGraduationStrip(r, y0, y1, maxL) {
+function storageGraduationStrip(r, y0, y1, maxL, rotY = 0.95, bucketProfile = false) {
   const canvas = document.createElement("canvas"); canvas.width = 128; canvas.height = 512;
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, 128, 512);
   ctx.fillStyle = "rgba(248,250,252,0.92)"; ctx.strokeStyle = "rgba(248,250,252,0.92)";
   ctx.font = "800 34px Inter, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
   for (let L = 1; L <= maxL; L++) {
-    const y = 512 - (L / (maxL + 0.6)) * 512;
+    const y = bucketProfile ? 512 * (1 - ((0.045 + 0.815 * (L / maxL)) - 0.10) / 0.78 + 0.16) : 512 - (L / (maxL + 0.6)) * 512; // v2.35.4 bucket marks match liquid level
     ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(6, y); ctx.lineTo(58, y); ctx.stroke();
     ctx.fillText(`${L}L`, 64, y);
   }
   const tex = hdDisplayTexture(new THREE.CanvasTexture(canvas));
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, y1 - y0, 24, 1, true, -0.30, 0.60),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.FrontSide, depthWrite: false }));
-  m.position.y = (y0 + y1) / 2; m.rotation.y = 0.95; m.renderOrder = 2.9;
+  m.position.y = (y0 + y1) / 2; m.rotation.y = rotY; m.renderOrder = 2.9;
   return m;
 }
 function storageLid(radius, height, colorHex, ribCount = 28) {
@@ -10305,18 +10305,20 @@ function create3DBucketGroup(preset, id) {
   group.userData.beakerId = id; group.userData.apparatusType = "bucket"; group.userData.capacityMl = preset.capacityMl;
   const r = (preset.diameterMm / 2) * SCALE_FACTOR;
   const h = preset.heightMm * SCALE_FACTOR;
-  const hdpe = new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.42, metalness: 0.55, side: THREE.DoubleSide }); // v2.34.5 graphite lab family, not blue plastic
-  const hdpeDark = new THREE.MeshStandardMaterial({ color: 0x8b95a1, roughness: 0.32, metalness: 0.9 }); // brushed steel rim/foot
+  const { glassMat: glass } = createBorosilicateGlassMaterials(r); // v2.35.4 clear glass: contents visible
+  glass.color.setHex(0xd7efe6); glass.opacity = 0.22; glass.side = THREE.DoubleSide;
+  const steel = new THREE.MeshStandardMaterial({ color: 0x8b95a1, roughness: 0.32, metalness: 0.9 }); // brushed steel foot ring only
   const pts = [
     new THREE.Vector2(0, 0.02), new THREE.Vector2(r * 0.80, 0.02), new THREE.Vector2(r * 0.845, 0.08),
     new THREE.Vector2(r * 0.985, h * 0.94), new THREE.Vector2(r, h * 0.97), new THREE.Vector2(r * 0.96, h * 0.97),
     new THREE.Vector2(r * 0.94, h * 0.90),
   ];
-  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), hdpe);
-  body.castShadow = true; body.receiveShadow = true; group.add(body);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.995, 0.035, 10, 64), hdpeDark);
-  rim.rotation.x = Math.PI / 2; rim.position.y = h * 0.965; rim.castShadow = true; group.add(rim);
-  const foot = new THREE.Mesh(new THREE.TorusGeometry(r * 0.83, 0.025, 8, 56), hdpeDark);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), glass);
+  body.renderOrder = 3; body.castShadow = true; group.add(body);
+  const edge = new THREE.MeshBasicMaterial({ color: 0xa7e8d5, transparent: true, opacity: 0.7, depthWrite: false });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.995, 0.035, 10, 64), edge);
+  rim.rotation.x = Math.PI / 2; rim.position.y = h * 0.965; rim.renderOrder = 3.2; group.add(rim);
+  const foot = new THREE.Mesh(new THREE.TorusGeometry(r * 0.83, 0.025, 8, 56), steel);
   foot.rotation.x = Math.PI / 2; foot.position.y = 0.045; group.add(foot);
   // v2.34.5 — no carry handle/grip: in the lab the pointer picks it up.
   const lidH = 0.16;
@@ -10325,7 +10327,7 @@ function create3DBucketGroup(preset, id) {
   const labelR = r * 0.945;
   const label = storageLabelMesh({ id, type: "bucket" }, labelR + 0.007, h * 0.44, h * 0.52, 1.75);
   label.meshes.forEach(m => group.add(m));
-  group.add(storageGraduationStrip(r * 0.99, h * 0.10, h * 0.88, 5));
+  group.add(storageGraduationStrip(r * 0.99, h * 0.10, h * 0.88, 5, -1.15, true)); // v2.35.4 marks clear of big label
   group.add(storageSelRing(r));
   group.userData.storageRefs = { cap, capClosedY: h + lidH / 2 - 0.02, ...storageOpenLidPose(r, r * 1.03, lidH), labelCanvas: label.canvas, labelTex: label.tex };
   group.traverse(c => { if (c.isMesh) { c.userData.beakerId = id; c.frustumCulled = false; } });
@@ -17144,7 +17146,7 @@ function updateApparatusActionDock(type) {
       vial: ["SAMPLE VIAL · STORAGE", "Glass · screw cap seal", "Add Sample Vial to Bench"],
       cylinder: ["GAS CYLINDER · STORAGE", "Steel cylinder · valve + gauge", "Add Gas Cylinder to Bench"],
       jar: ["WIDE-MOUTH JAR · STORAGE", "Wide mouth · 1 kg solid / 1 L · screw lid", "Add Wide-Mouth Jar to Bench"],
-      bucket: ["STORAGE BUCKET · STORAGE", "Graphite bucket · lid · 5 kg / 5 L", "Add Storage Bucket to Bench"],
+      bucket: ["STORAGE BUCKET · STORAGE", "Glass bucket · see contents · lid · 5 kg / 5 L", "Add Storage Bucket to Bench"],
       carboy: ["CARBOY · STORAGE", "HDPE carboy · 10 L liquid only · handle + cap", "Add Carboy to Bench"] }[type];
     if (tagElem) tagElem.textContent = ST[0];
     if (subElem) subElem.textContent = ST[1];
