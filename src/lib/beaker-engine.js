@@ -937,6 +937,7 @@ let spatula3DGroup = null;
 let spatulaGrainMesh = null;         // grain mound on the spoon
 let spatulaIceGroup = null;          // ice cubes on the spoon
 let spatulaTargetApparatus = null;
+let spatulaMountedContainerId = null; // v2.35.2 set on vessel/scale = stays there
 
 // --- LITMUS PAPER STATE (v2.21.0) ---
 let isLitmusToolActive = false;
@@ -981,13 +982,37 @@ function savePlacedTools() {
       },
       mounted: {
         dropper: pipetteMountedContainerId, thermometer: thermometerMountedContainerId,
-        phmeter: phMeterMountedContainerId, gassyringe: gasSyringeMountedContainerId,
+        phmeter: phMeterMountedContainerId, gassyringe: gasSyringeMountedContainerId, spatula: spatulaMountedContainerId,
       },
       litmusStrip: { kind: litmusStripKind, used: litmusStripUsed, dippedId: litmusDippedVesselId,
         after: litmusLastResult?.after ?? null,
         bench: litmusStripBenchPos ? [litmusStripBenchPos.x, litmusStripBenchPos.z] : null }, // v2.21.1
     }));
   } catch {}
+}
+
+// v2.35.2 — set on equipment = PARKED there. Held tools followed the
+// pointer forever because click only aimed/transferred, never parked.
+function poseSpatulaOnItem(item) {
+  if (!spatula3DGroup || !item) return;
+  const hW = (item.preset?.heightMm || 120) * SCALE_FACTOR;
+  spatula3DGroup.position.set(item.position.x + 0.72, getVesselBaseY(item) + hW + 0.22, item.position.z);
+  spatula3DGroup.rotation.z = 0.12; spatula3DGroup.rotation.y = 0;
+  spatula3DGroup.visible = true;
+}
+function parkDropperOn(item) {
+  isPipetteHeld = false; pipetteMountedContainerId = item.id; pipetteTargetApparatus = item;
+  if (pipette3DGroup) { pipette3DGroup.position.set(item.position.x, getMountedPipetteY(item), item.position.z); pipette3DGroup.rotation.z = 0; pipette3DGroup.visible = true; }
+  savePlacedTools(); syncOrbitInteractionLock();
+}
+function parkSpatulaOn(item) {
+  isSpatulaHeld = false; spatulaMountedContainerId = item.id; spatulaTargetApparatus = item;
+  poseSpatulaOnItem(item); savePlacedTools(); syncOrbitInteractionLock();
+}
+function parkGasSyringeOn(item) {
+  isGasSyringeHeld = false; gasSyringeMountedContainerId = item.id; gasSyringeTargetApparatus = item;
+  if (gasSyringe3DGroup) { gasSyringe3DGroup.position.set(item.position.x, getMountedSyringeY(item), item.position.z); gasSyringe3DGroup.rotation.z = 0; gasSyringe3DGroup.visible = true; }
+  savePlacedTools(); syncOrbitInteractionLock();
 }
 
 // Park a tool resting: mounted/dipped tools STAY in their vessel, others
@@ -1003,8 +1028,9 @@ function parkToolResting(name) {
   } else if (name === "spatula") {
     isSpatulaHeld = false;
     if (spatula3DGroup) {
-      spatula3DGroup.position.copy(spatulaBenchPos);
-      spatula3DGroup.rotation.z = spatulaBenchRotZ;
+      const mItem = spatulaMountedContainerId ? activeApparatusMap.get(spatulaMountedContainerId) : null;
+      if (mItem && !mItem.deleted) poseSpatulaOnItem(mItem);
+      else { spatulaMountedContainerId = null; spatula3DGroup.position.copy(spatulaBenchPos); spatula3DGroup.rotation.z = spatulaBenchRotZ; }
       spatula3DGroup.visible = toolPlaced.spatula;
     }
   } else if (name === "thermometer") {
@@ -1076,6 +1102,7 @@ function restorePlacedTools() {
   mountOf("thermometer", id => { thermometerMountedContainerId = id; });
   mountOf("phmeter", id => { phMeterMountedContainerId = id; });
   mountOf("gassyringe", id => { gasSyringeMountedContainerId = id; });
+  mountOf("spatula", id => { spatulaMountedContainerId = id; });
   const ls = saved.litmusStrip; // v2.21.1 used strip restores with colour
   if (ls && toolPlaced.litmus) {
     litmusStripKind = ls.kind === "red" ? "red" : "blue";
@@ -2191,18 +2218,16 @@ function createFlaskLabelStrip(rBase, rNeck, hBase, hNeck, angleOffset = 0, yMin
 function createBeakerSpoutGeometry(radius, height, angleOffset = 0) {
   const r = Math.max(0.001, Number(radius) || 0.001);
   const h = Math.max(0.001, Number(height) || 0.001);
-  // v2.35.2 — wider, shorter, rounder pour lip. The old narrow flap reached
-  // 1.12r and read as a sharp opaque white spike from a side angle.
-  const w = r * 0.26;
+  const w = r * 0.18;
   const shape = new THREE.Shape();
-  shape.moveTo(-w * 0.78, r * 0.96);
-  shape.quadraticCurveTo(-w * 0.88, r * 1.005, -w * 0.52, r * 1.038);
-  shape.quadraticCurveTo(-w * 0.24, r * 1.058, 0, r * 1.062);
-  shape.quadraticCurveTo(w * 0.24, r * 1.058, w * 0.52, r * 1.038);
-  shape.quadraticCurveTo(w * 0.88, r * 1.005, w * 0.78, r * 0.96);
-  shape.quadraticCurveTo(0, r * 0.985, -w * 0.78, r * 0.96);
+  shape.moveTo(-w * 0.78, r * 0.945);
+  shape.quadraticCurveTo(-w * 0.86, r * 0.995, -w * 0.48, r * 1.045);
+  shape.quadraticCurveTo(-w * 0.22, r * 1.09, 0, r * 1.12);
+  shape.quadraticCurveTo(w * 0.22, r * 1.09, w * 0.48, r * 1.045);
+  shape.quadraticCurveTo(w * 0.86, r * 0.995, w * 0.78, r * 0.945);
+  shape.quadraticCurveTo(0, r * 0.97, -w * 0.78, r * 0.945);
 
-  const geo = new THREE.ShapeGeometry(shape, 16);
+  const geo = new THREE.ShapeGeometry(shape, 12);
   const pos = geo.getAttribute("position");
   const s = Math.sin(angleOffset);
   const c = Math.cos(angleOffset);
@@ -2210,7 +2235,7 @@ function createBeakerSpoutGeometry(radius, height, angleOffset = 0) {
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i);
     const py = pos.getY(i);
-    const yW = h * (0.985 - THREE.MathUtils.clamp((py - r * 0.96) / (r * 0.102), 0, 1) * 0.012);
+    const yW = h * (0.98 - THREE.MathUtils.clamp((py - r * 0.945) / (r * 0.175), 0, 1) * 0.01);
     pos.setXYZ(i, s * py + c * px, yW, c * py - s * px);
   }
   geo.computeVertexNormals();
@@ -2252,26 +2277,7 @@ function createBorosilicateGlassMaterials(radius = 0.4) {
   };
   glassMat.customProgramCacheKey = () => "boro_fresnel_glass_v1";
 
-  // v2.35.2 — the pour spout is a near-horizontal lip, so the vessel Fresnel
-  // shader (alpha up to 0.86 edge-on) made it an opaque white spike from the
-  // side. A softer plain glass material keeps it translucent like the rim.
-  const spoutMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe8fbfa,
-    metalness: 0,
-    roughness: 0.04,
-    ior: 1.474,
-    transparent: true,
-    opacity: 0.2,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    envMapIntensity: 1.4,
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.03,
-    specularIntensity: 0.6,
-    specularColor: new THREE.Color(0xffffff)
-  });
-
-  return { glassMat, edgeMat: glassMat, spoutMat };
+  return { glassMat, edgeMat: glassMat };
 }
 
 function buildBeakerModelAssets(preset, camera, renderer) {
@@ -2298,7 +2304,7 @@ function buildBeakerModelAssets(preset, camera, renderer) {
   const glassGeo = new THREE.LatheGeometry(points, 72);
   glassGeo.computeVertexNormals();
 
-  const { glassMat, edgeMat, spoutMat } = createBorosilicateGlassMaterials(r);
+  const { glassMat, edgeMat } = createBorosilicateGlassMaterials(r);
 
   const camAngle = Math.atan2(camera.position.x, camera.position.z);
   const texture = createBeakerGraduationTexture(preset, renderer);
@@ -2328,7 +2334,6 @@ function buildBeakerModelAssets(preset, camera, renderer) {
       polygonOffsetUnits: -1
     }),
     spoutGeometry: spoutGeo,
-    spoutMaterial: spoutMat,
     selectionGeometry: new THREE.RingGeometry(1, 1.14, 64)
   };
 
@@ -6430,23 +6435,14 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
   if (tLimBadge) {
     ctx.textAlign = "center";
     const limText = `⚠ Breaks below ${tLimBadge.minC} °C · above ${tLimBadge.burstC} °C`;
-    // v2.35.2 — the old w-36 auto-fit still let both ends cross the capsule
-    // edge in the rendered badge (measured vs rendered width disagree, the
-    // warning glyph being the likely suspect). Fit against the glyph
-    // bounding box with real side padding; limit values are unchanged.
-    let limFont = 24;
+    let limFont = 28;
     ctx.font = `700 ${limFont}px Inter, -apple-system, sans-serif`;
-    const limWidth = () => {
-      const m = ctx.measureText(limText);
-      const box = (m.actualBoundingBoxLeft || 0) + (m.actualBoundingBoxRight || 0);
-      return Math.max(m.width, box);
-    };
-    while (limWidth() > w - 96 && limFont > 16) {
+    while (ctx.measureText(limText).width > w - 36 && limFont > 17) {
       limFont -= 1;
       ctx.font = `700 ${limFont}px Inter, -apple-system, sans-serif`;
     }
     ctx.fillStyle = "#fbbf24";
-    ctx.fillText(limText, w / 2, 200); // clear of capsule bottom (226) with padding
+    ctx.fillText(limText, w / 2, 202); // v2.16.2 — clear of capsule bottom (226) at max 28px font
   }
 }
 
@@ -9693,7 +9689,7 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
 
   // 2. Integrated Pour Spout for Beakers (Crystal clear glass matching vessel)
   if (!isFlask && !isRoundFlask && !isTestTube && assets.spoutGeometry) {
-    const spoutMesh = new THREE.Mesh(assets.spoutGeometry, assets.spoutMaterial || assets.edgeMaterial);
+    const spoutMesh = new THREE.Mesh(assets.spoutGeometry, assets.edgeMaterial);
     spoutMesh.renderOrder = 3.5;
     spoutMesh.userData.beakerId = id;
     group.add(spoutMesh);
@@ -11006,7 +11002,8 @@ function executeDirectDraw() {
   const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.gasState)
     ? activeApparatusMap.get(selectedApparatusId)
     : null;
-  const target = hovered || selected || chambers.find(v => (v.gasState.components?.length ?? 0) > 0) || chambers[0];
+  const mountedItem = gasSyringeMountedContainerId ? activeApparatusMap.get(gasSyringeMountedContainerId) : null;
+  const target = (mountedItem?.gasState ? mountedItem : null) || hovered || selected || chambers.find(v => (v.gasState.components?.length ?? 0) > 0) || chambers[0];
 
   if (!isGasSyringeToolActive) toggleGasSyringeTool(true);
   if (aspirateGasFromChamber(target)) {
@@ -11023,7 +11020,8 @@ function executeDirectInject() {
   const selected = (selectedApparatusId && activeApparatusMap.get(selectedApparatusId)?.gasState)
     ? activeApparatusMap.get(selectedApparatusId)
     : null;
-  let target = hovered;
+  const mountedItem = gasSyringeMountedContainerId ? activeApparatusMap.get(gasSyringeMountedContainerId) : null;
+  let target = mountedItem?.gasState ? mountedItem : hovered;
   if (!target) {
     if (selected && (selected.id !== lastSyringeDrawFromId || chambers.length === 1)) {
       target = selected;
@@ -12237,6 +12235,7 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
   }
   // v2.14.6 — syringe parked in this vessel returns to the hand (covers
   // delete AND shatter: shatterVessel funnels through removeToRecycleBin).
+  if (spatulaMountedContainerId === id) { spatulaMountedContainerId = null; }
   if (gasSyringeMountedContainerId === id) {
     gasSyringeMountedContainerId = null;
     isGasSyringeHeld = true;
@@ -12337,6 +12336,7 @@ function returnApparatusToStorage(id) {
     pipetteTargetApparatus = null;
   }
   // v2.14.6 — same syringe cleanup as removeToRecycleBin.
+  if (spatulaMountedContainerId === id) { spatulaMountedContainerId = null; }
   if (gasSyringeMountedContainerId === id) {
     gasSyringeMountedContainerId = null;
     isGasSyringeHeld = true;
@@ -12877,11 +12877,7 @@ function dispenseLiquidIntoContainer(item, requestedAmount = null) {
 
 // Direct Pick & Drop Action Handlers (targets liquid-capable Beakers/Flasks only)
 function executeDirectPick() {
-  // v2.15.11 — a parked dropper must not transfer to vessel B while
-  // visibly resting in vessel A (same rule right-click already used).
-  if (pipetteMountedContainerId) {
-    return;
-  }
+  // v2.35.2 — parked on a vessel: P/D act on THAT vessel exact.
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
   if (!vessels.length) {
     console.warn("[lab-pick] blocked: no liquid vessels on bench");
@@ -12896,7 +12892,8 @@ function executeDirectPick() {
     : null;
   // v2.34.2 — hovered-first: the vessel under the dropper is the user's
   // aim; a stale selection must never steal P (clicks no longer pick).
-  const target = (isPipetteHeld && hovered) || selected || hovered || vessels.find(v => v.liquid.volumeMl > 0) || vessels[0];
+  const mountedItem = pipetteMountedContainerId ? activeApparatusMap.get(pipetteMountedContainerId) : null;
+  const target = (mountedItem?.liquid ? mountedItem : null) || (isPipetteHeld && hovered) || selected || hovered || vessels.find(v => v.liquid.volumeMl > 0) || vessels[0];
 
   // v2.14.13 — instrument the Pick path so a silent Pick can never happen
   // again without a console trace (settles the v2.14.12 dock-Pick paradox).
@@ -12924,11 +12921,7 @@ function executeDirectPick() {
 }
 
 function executeDirectDrop() {
-  // v2.15.11 — a parked dropper must not transfer to vessel B while
-  // visibly resting in vessel A (same rule right-click already used).
-  if (pipetteMountedContainerId) {
-    return;
-  }
+  // v2.35.2 — parked on a vessel: P/D act on THAT vessel exact.
   const vessels = getAllActiveApparatus().filter(it => !it.deleted && it.liquid);
   if (!vessels.length) {
     return;
@@ -12948,7 +12941,10 @@ function executeDirectDrop() {
   // a no-aim Drop still prefers a different vessel. This reverses the
   // v2.14.9 regression test #129 for the AIMED case (see build notes).
   let target = null;
-  if (isPipetteHeld && hovered) { // v2.34.2 hovered aim wins for D too
+  const mountedItem = pipetteMountedContainerId ? activeApparatusMap.get(pipetteMountedContainerId) : null;
+  if (mountedItem?.liquid) {
+    target = mountedItem;
+  } else if (isPipetteHeld && hovered) { // v2.34.2 hovered aim wins for D too
     target = hovered;
   } else if (selected) {
     target = selected;
@@ -13773,6 +13769,9 @@ function executeSpatulaDrop() {
   // v2.23.0 — HOVER wins (live bug: "Drop here: Beaker" sent solid to
   // the previously selected balance pan). No hover -> selection decides,
   // so panel DROP after selecting the balance still weighs on the pan.
+  const mountedItem = spatulaMountedContainerId ? activeApparatusMap.get(spatulaMountedContainerId) : null;
+  if (mountedItem?.type === "scale") { dropSolidOnPan(mountedItem); return; }
+  if (mountedItem?.liquid) { dropSolidIntoVessel(mountedItem); return; }
   if (hovered?.type === "scale") { dropSolidOnPan(hovered); return; }
   if (hovered?.liquid) { dropSolidIntoVessel(hovered); return; }
   if (selectedItem?.type === "scale") { dropSolidOnPan(selectedItem); return; }
@@ -17552,7 +17551,7 @@ function updateRaycasterFromPointer(evt) {
   raycaster.setFromCamera(mouseCoords, camera);
 }
 
-function findApparatusUnderPointer(evt) {
+function findApparatusUnderPointer(evt, prefer = null) {
   // v2.23.0 — funnel grab assist: with the funnel panel open, a click
   // within 75 px of a funnel cone on screen grabs that funnel (seated
   // on a narrow tube it was missed repeatedly, live + probe). Screen
@@ -17601,6 +17600,17 @@ function findApparatusUnderPointer(evt) {
     }
   }
 
+  // v2.35.2 — tool-set clicks prefer their real target (liquid vessel /
+  // scale / gas chamber) over a nearer crowding item hijacking the click.
+  if (prefer && hits.length) {
+    for (const hit of hits) {
+      if (hit.distance > hits[0].distance + 3.5) break;
+      let curr = hit.object;
+      while (curr && !curr.userData.beakerId) curr = curr.parent;
+      const rec = curr?.userData.beakerId ? activeApparatusMap.get(curr.userData.beakerId) : null;
+      if (rec && prefer(rec)) return { record: rec, point: hit.point.clone(), hitObject: hit.object };
+    }
+  }
   for (const hit of hits) {
     let curr = hit.object;
     while (curr && !curr.userData.beakerId) curr = curr.parent;
@@ -17810,9 +17820,9 @@ function onPointerDown(evt) {
     if (isSpatulaToolActive && isSpatulaHeld) {
       const hit = findApparatusUnderPointer(evt);
       if (hit?.record?.type === "scale") {
-        dropSolidOnPan(hit.record);
+        dropSolidOnPan(hit.record); parkSpatulaOn(hit.record);
       } else if (hit?.record?.liquid) {
-        dropSolidIntoVessel(hit.record);
+        dropSolidIntoVessel(hit.record); parkSpatulaOn(hit.record);
       } else if (hit) {
       } else {
         const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
@@ -17907,9 +17917,8 @@ function onPointerDown(evt) {
     if (isPipetteToolActive && isPipetteHeld) {
       const hit = findApparatusUnderPointer(evt);
       if (hit?.record?.liquid) {
-        pipetteTargetApparatus = hit.record;
         selectApparatus(hit.record.id, { focus: false });
-      } else {
+        parkDropperOn(hit.record); // v2.35.2 set = stays, no dose
       }
       return;
     }
@@ -17941,8 +17950,8 @@ function onPointerDown(evt) {
           }
           syncOrbitInteractionLock();
         } else {
-          // Standard Right-click = Inject exact moles (v2.12 dropper mapping)
           injectGasIntoChamber(targetItem);
+          parkGasSyringeOn(targetItem); // v2.35.2
         }
         return;
       } else {
@@ -18026,6 +18035,7 @@ function onPointerDown(evt) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
       isSpatulaHeld = true;
+      spatulaMountedContainerId = null;
       syncOrbitInteractionLock();
       selectApparatus("spatula", { focus: false });
       const dragCap = createDragPlaneCapture(evt, spatula3DGroup.position.y, spatula3DGroup.position.x, spatula3DGroup.position.z);
@@ -18196,14 +18206,14 @@ function onPointerDown(evt) {
   // loaded click scooped back out — same accumulation bug as Pick.)
   // Stock scoop stays on P / Pick button.
   if (isSpatulaToolActive && isSpatulaHeld && !activeDragSession) {
-    const hit = findApparatusUnderPointer(evt);
+    const hit = findApparatusUnderPointer(evt, r => !!r.liquid || r.type === "scale");
     const loaded = spatulaLoad.grams > 0.001 && spatulaLoad.solidId;
     if (hit?.record?.type === "scale") {
       evt.preventDefault();
       evt.stopImmediatePropagation();
       if (loaded) dropSolidOnPan(hit.record);
       else if (hit.record.scaleState?.panSolid?.grams > 0.005) scoopSolidFromPan(hit.record);
-      else { selectApparatus(hit.record.id, { focus: false, dockSync: false }); {} }
+      parkSpatulaOn(hit.record); // v2.35.2 set = stays, pointer away no follow
       return;
     }
     if (hit?.record?.liquid) {
@@ -18211,7 +18221,7 @@ function onPointerDown(evt) {
       evt.stopImmediatePropagation();
       if (loaded) dropSolidIntoVessel(hit.record);
       else if (solidPileTotalG(hit.record) > 0.005) scoopSolidFromVessel(hit.record);
-      else { selectApparatus(hit.record.id, { focus: false, dockSync: false }); {} }
+      parkSpatulaOn(hit.record);
       return;
     }
     if (hit) {
@@ -18224,6 +18234,7 @@ function onPointerDown(evt) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
       isSpatulaHeld = false;
+      spatulaMountedContainerId = null;
       spatulaTargetApparatus = null;
       if (spatula3DGroup) {
         spatula3DGroup.position.set(hitPt.x, 0.06, hitPt.z);
@@ -18323,19 +18334,26 @@ function onPointerDown(evt) {
     // v2.35.1 — but a pointer DRAG on the apparatus must move it: aim
     // here, then fall through to the regular apparatus drag session.
     // A click without movement only aims/selects, exactly as before.
-    const hit = findApparatusUnderPointer(evt);
+    const hit = findApparatusUnderPointer(evt, r => !!r.liquid);
     if (hit?.record?.liquid) {
-      pipetteTargetApparatus = hit.record;
+      parkDropperOn(hit.record); // v2.35.2 set immediately, drag still moves vessel
     } else if (!hit) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
+      const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+      if (hitPt && pipette3DGroup) { // v2.35.2 bench click = set down there
+        isPipetteHeld = false; pipetteMountedContainerId = null; pipetteTargetApparatus = null;
+        pipette3DGroup.position.set(hitPt.x, 0.16, hitPt.z); pipette3DGroup.rotation.z = 0.25;
+        pipetteBenchPos.copy(pipette3DGroup.position); pipetteBenchRotZ = 0.25;
+        savePlacedTools(); syncOrbitInteractionLock();
+      }
       return;
     }
   }
 
   // 3b. Gas Syringe in hand: Left-click = Draw exact moles from a chamber.
   if (isGasSyringeToolActive && isGasSyringeHeld && !activeDragSession) {
-    const hit = findApparatusUnderPointer(evt);
+    const hit = findApparatusUnderPointer(evt, r => r.type === "gaschamber");
     if (hit) {
       evt.preventDefault();
       evt.stopImmediatePropagation();
@@ -18345,6 +18363,7 @@ function onPointerDown(evt) {
       if (aspirateGasFromChamber(hit.record)) {
         lastSyringeDrawFromId = hit.record.id;
       }
+      parkGasSyringeOn(hit.record); // v2.35.2 set = stays
       return;
     }
 
@@ -19014,13 +19033,13 @@ function updatePointerInteractions(evt) {
   }
 
   // 2c. Spatula passive resting pose + active follow (v2.17.0)
-  if (toolPlaced.spatula && spatula3DGroup && !isSpatulaHeld) { // v2.20.0
-    spatula3DGroup.position.copy(spatulaBenchPos);
-    spatula3DGroup.rotation.z = spatulaBenchRotZ;
-    spatula3DGroup.visible = true;
+  if (toolPlaced.spatula && spatula3DGroup && !isSpatulaHeld) {
+    const mItem = spatulaMountedContainerId ? activeApparatusMap.get(spatulaMountedContainerId) : null;
+    if (mItem && !mItem.deleted) poseSpatulaOnItem(mItem);
+    else { spatulaMountedContainerId = null; spatula3DGroup.position.copy(spatulaBenchPos); spatula3DGroup.rotation.z = spatulaBenchRotZ; spatula3DGroup.visible = true; }
   }
   if (isSpatulaToolActive && spatula3DGroup && isSpatulaHeld) {
-    const hit = findApparatusUnderPointer(evt);
+    const hit = findApparatusUnderPointer(evt, r => !!r.liquid || r.type === "scale");
     if (hit && (hit.record.liquid || hit.record.type === "scale")) {
       const targetItem = hit.record;
       spatulaTargetApparatus = targetItem;
@@ -19071,7 +19090,7 @@ function updatePointerInteractions(evt) {
 
   // 3. ACTIVE PIPETTE FOLLOW & HOVER DIP (When isPipetteHeld)
   if (isPipetteToolActive && pipette3DGroup && isPipetteHeld) {
-    const hit = findApparatusUnderPointer(evt);
+    const hit = findApparatusUnderPointer(evt, r => !!r.liquid);
     const curScale = pipette3DGroup.scale.y || 0.6;
     const tipLength = 0.38 * curScale;
 
@@ -19134,7 +19153,7 @@ function updatePointerInteractions(evt) {
 
   // 3b. ACTIVE GAS SYRINGE FOLLOW & HOVER DIP (When isGasSyringeHeld)
   if (isGasSyringeToolActive && gasSyringe3DGroup && isGasSyringeHeld) {
-    const hit = findApparatusUnderPointer(evt);
+    const hit = findApparatusUnderPointer(evt, r => r.type === "gaschamber");
     if (hit && hit.record.type === "gaschamber") {
       const targetItem = hit.record;
       gasSyringeTargetApparatus = targetItem;
@@ -19389,8 +19408,11 @@ function onPointerUp(evt) {
         scoopSolidFromVessel(hit.record);
       } else if (hit?.record?.type === "scale" && hit.record.scaleState?.panSolid?.grams > 0.005) {
         scoopSolidFromPan(hit.record);
+      } else if (hit && (hit.record.liquid || hit.record.type === "scale")) {
+        parkSpatulaOn(hit.record); // v2.35.2
       } else if (!hit && spatula3DGroup) {
         isSpatulaHeld = false;
+        spatulaMountedContainerId = null;
         spatulaTargetApparatus = null;
         spatula3DGroup.position.y = 0.06;
         spatula3DGroup.rotation.z = spatulaBenchRotZ;
@@ -19544,6 +19566,9 @@ function onPointerUp(evt) {
   const collidingId = activeDragSession.collidingWithId;
 
   const draggedItem = activeApparatusMap.get(id);
+  if (draggedItem && Math.hypot((evt?.clientX??0)-activeDragSession.startX,(evt?.clientY??0)-activeDragSession.startY) < 6 && isPipetteToolActive && isPipetteHeld && draggedItem.liquid) {
+    parkDropperOn(draggedItem); // v2.35.2 click set, drag moves apparatus
+  }
   if (draggedItem) {
     // v2.22.0 — funnel drop: seat on the previewed vessel, else bench rest.
     if (draggedItem.type === "funnel" && activeDragSession.moved) {
@@ -21068,7 +21093,7 @@ function bindEventListeners() {
     return {
       tools: {
         dropper: tool("dropper", pipette3DGroup, isPipetteToolActive, isPipetteHeld, pipetteMountedContainerId),
-        spatula: tool("spatula", spatula3DGroup, isSpatulaToolActive, isSpatulaHeld, null),
+        spatula: tool("spatula", spatula3DGroup, isSpatulaToolActive, isSpatulaHeld, spatulaMountedContainerId),
         thermometer: tool("thermometer", thermometer3DGroup, isThermometerToolActive, isThermometerHeld, thermometerMountedContainerId),
         phmeter: tool("phmeter", phMeter3DGroup, isPhMeterToolActive, isPhMeterHeld, phMeterMountedContainerId),
         gassyringe: tool("gassyringe", gasSyringe3DGroup, isGasSyringeToolActive, isGasSyringeHeld, gasSyringeMountedContainerId),
@@ -21472,12 +21497,12 @@ function bindEventListeners() {
     if ((evt.key === "p" || evt.key === "P" || evt.code === "KeyP") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
       // v2.17.0 — P follows the tool in hand: spatula scoops solid.
-      if (!evt.repeat) { if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) executeSpatulaPick(); else if (isLitmusToolActive) pickLitmusStrip(); else executeDirectPick(); } // v2.21.2
+      if (!evt.repeat) { if (isGasSyringeHeld || isGasSyringeToolActive) executeDirectDraw(); else if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) executeSpatulaPick(); else if (isLitmusToolActive) pickLitmusStrip(); else executeDirectPick(); } // v2.21.2
       return;
     }
     if ((evt.key === "d" || evt.key === "D" || evt.code === "KeyD") && !isPlacementActive && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
       evt.preventDefault();
-      if (!evt.repeat) { if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) executeSpatulaDrop(); else if (isLitmusToolActive) dipLitmusStrip(); else executeDirectDrop(); } // v2.21.2
+      if (!evt.repeat) { if (isGasSyringeHeld || isGasSyringeToolActive) executeDirectInject(); else if (isSpatulaHeld || (isSpatulaToolActive && !isLitmusHeld)) executeSpatulaDrop(); else if (isLitmusToolActive) dipLitmusStrip(); else executeDirectDrop(); } // v2.21.2
       return;
     }
 
@@ -22868,7 +22893,6 @@ function disposeLabStage() {
     asset.holderMaterial?.dispose();
     asset.labelGeometry?.dispose();
     asset.spoutGeometry?.dispose();
-    asset.spoutMaterial?.dispose();
     asset.selectionGeometry?.dispose();
     asset.glassMaterial?.dispose();
     asset.edgeMaterial?.dispose();
