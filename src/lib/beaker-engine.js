@@ -2191,16 +2191,18 @@ function createFlaskLabelStrip(rBase, rNeck, hBase, hNeck, angleOffset = 0, yMin
 function createBeakerSpoutGeometry(radius, height, angleOffset = 0) {
   const r = Math.max(0.001, Number(radius) || 0.001);
   const h = Math.max(0.001, Number(height) || 0.001);
-  const w = r * 0.18;
+  // v2.35.2 — wider, shorter, rounder pour lip. The old narrow flap reached
+  // 1.12r and read as a sharp opaque white spike from a side angle.
+  const w = r * 0.26;
   const shape = new THREE.Shape();
-  shape.moveTo(-w * 0.78, r * 0.945);
-  shape.quadraticCurveTo(-w * 0.86, r * 0.995, -w * 0.48, r * 1.045);
-  shape.quadraticCurveTo(-w * 0.22, r * 1.09, 0, r * 1.12);
-  shape.quadraticCurveTo(w * 0.22, r * 1.09, w * 0.48, r * 1.045);
-  shape.quadraticCurveTo(w * 0.86, r * 0.995, w * 0.78, r * 0.945);
-  shape.quadraticCurveTo(0, r * 0.97, -w * 0.78, r * 0.945);
+  shape.moveTo(-w * 0.78, r * 0.96);
+  shape.quadraticCurveTo(-w * 0.88, r * 1.005, -w * 0.52, r * 1.038);
+  shape.quadraticCurveTo(-w * 0.24, r * 1.058, 0, r * 1.062);
+  shape.quadraticCurveTo(w * 0.24, r * 1.058, w * 0.52, r * 1.038);
+  shape.quadraticCurveTo(w * 0.88, r * 1.005, w * 0.78, r * 0.96);
+  shape.quadraticCurveTo(0, r * 0.985, -w * 0.78, r * 0.96);
 
-  const geo = new THREE.ShapeGeometry(shape, 12);
+  const geo = new THREE.ShapeGeometry(shape, 16);
   const pos = geo.getAttribute("position");
   const s = Math.sin(angleOffset);
   const c = Math.cos(angleOffset);
@@ -2208,7 +2210,7 @@ function createBeakerSpoutGeometry(radius, height, angleOffset = 0) {
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i);
     const py = pos.getY(i);
-    const yW = h * (0.98 - THREE.MathUtils.clamp((py - r * 0.945) / (r * 0.175), 0, 1) * 0.01);
+    const yW = h * (0.985 - THREE.MathUtils.clamp((py - r * 0.96) / (r * 0.102), 0, 1) * 0.012);
     pos.setXYZ(i, s * py + c * px, yW, c * py - s * px);
   }
   geo.computeVertexNormals();
@@ -2250,7 +2252,26 @@ function createBorosilicateGlassMaterials(radius = 0.4) {
   };
   glassMat.customProgramCacheKey = () => "boro_fresnel_glass_v1";
 
-  return { glassMat, edgeMat: glassMat };
+  // v2.35.2 — the pour spout is a near-horizontal lip, so the vessel Fresnel
+  // shader (alpha up to 0.86 edge-on) made it an opaque white spike from the
+  // side. A softer plain glass material keeps it translucent like the rim.
+  const spoutMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe8fbfa,
+    metalness: 0,
+    roughness: 0.04,
+    ior: 1.474,
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    envMapIntensity: 1.4,
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.03,
+    specularIntensity: 0.6,
+    specularColor: new THREE.Color(0xffffff)
+  });
+
+  return { glassMat, edgeMat: glassMat, spoutMat };
 }
 
 function buildBeakerModelAssets(preset, camera, renderer) {
@@ -2277,7 +2298,7 @@ function buildBeakerModelAssets(preset, camera, renderer) {
   const glassGeo = new THREE.LatheGeometry(points, 72);
   glassGeo.computeVertexNormals();
 
-  const { glassMat, edgeMat } = createBorosilicateGlassMaterials(r);
+  const { glassMat, edgeMat, spoutMat } = createBorosilicateGlassMaterials(r);
 
   const camAngle = Math.atan2(camera.position.x, camera.position.z);
   const texture = createBeakerGraduationTexture(preset, renderer);
@@ -2307,6 +2328,7 @@ function buildBeakerModelAssets(preset, camera, renderer) {
       polygonOffsetUnits: -1
     }),
     spoutGeometry: spoutGeo,
+    spoutMaterial: spoutMat,
     selectionGeometry: new THREE.RingGeometry(1, 1.14, 64)
   };
 
@@ -6408,14 +6430,23 @@ function drawVesselThermalCanvas(canvas, ctx, item) {
   if (tLimBadge) {
     ctx.textAlign = "center";
     const limText = `⚠ Breaks below ${tLimBadge.minC} °C · above ${tLimBadge.burstC} °C`;
-    let limFont = 28;
+    // v2.35.2 — the old w-36 auto-fit still let both ends cross the capsule
+    // edge in the rendered badge (measured vs rendered width disagree, the
+    // warning glyph being the likely suspect). Fit against the glyph
+    // bounding box with real side padding; limit values are unchanged.
+    let limFont = 24;
     ctx.font = `700 ${limFont}px Inter, -apple-system, sans-serif`;
-    while (ctx.measureText(limText).width > w - 36 && limFont > 17) {
+    const limWidth = () => {
+      const m = ctx.measureText(limText);
+      const box = (m.actualBoundingBoxLeft || 0) + (m.actualBoundingBoxRight || 0);
+      return Math.max(m.width, box);
+    };
+    while (limWidth() > w - 96 && limFont > 16) {
       limFont -= 1;
       ctx.font = `700 ${limFont}px Inter, -apple-system, sans-serif`;
     }
     ctx.fillStyle = "#fbbf24";
-    ctx.fillText(limText, w / 2, 202); // v2.16.2 — clear of capsule bottom (226) at max 28px font
+    ctx.fillText(limText, w / 2, 200); // clear of capsule bottom (226) with padding
   }
 }
 
@@ -9662,7 +9693,7 @@ function create3DApparatusGroup(preset, id, camera, renderer, initialLiquidMl = 
 
   // 2. Integrated Pour Spout for Beakers (Crystal clear glass matching vessel)
   if (!isFlask && !isRoundFlask && !isTestTube && assets.spoutGeometry) {
-    const spoutMesh = new THREE.Mesh(assets.spoutGeometry, assets.edgeMaterial);
+    const spoutMesh = new THREE.Mesh(assets.spoutGeometry, assets.spoutMaterial || assets.edgeMaterial);
     spoutMesh.renderOrder = 3.5;
     spoutMesh.userData.beakerId = id;
     group.add(spoutMesh);
@@ -22837,6 +22868,7 @@ function disposeLabStage() {
     asset.holderMaterial?.dispose();
     asset.labelGeometry?.dispose();
     asset.spoutGeometry?.dispose();
+    asset.spoutMaterial?.dispose();
     asset.selectionGeometry?.dispose();
     asset.glassMaterial?.dispose();
     asset.edgeMaterial?.dispose();
