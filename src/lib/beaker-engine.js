@@ -467,7 +467,7 @@ function computePhFromComposition(comp, volumeMl) {
     if (f(mid) > 0) hi = mid; else lo = mid;
   }
   const ph = -Math.log10(Math.sqrt(lo * hi));
-  return Math.max(0, Math.min(14, ph));
+  return Math.max(-2, Math.min(16, ph)); // concentrated can pass 0-14
 }
 function ensureLiquidChemistry(item, initialChemId = "water") {
   const liq = item?.liquid;
@@ -501,8 +501,8 @@ function syncLiquidChemistry(item) {
 function phZoneInfo(ph) {
   if (!Number.isFinite(ph)) return { label: "NO LIQUID", colorHex: "#94a3b8" };
   if (ph < 3) return { label: "STRONG ACID", colorHex: "#ef4444" };
-  if (ph < 6.5) return { label: "ACIDIC", colorHex: "#f59e0b" };
-  if (ph <= 7.5) return { label: "NEUTRAL", colorHex: "#22c55e" };
+  if (ph < 6.95) return { label: "ACIDIC", colorHex: "#f59e0b" };
+  if (ph <= 7.05) return { label: "NEUTRAL", colorHex: "#22c55e" };
   if (ph <= 11) return { label: "ALKALINE", colorHex: "#38bdf8" };
   return { label: "STRONG BASE", colorHex: "#a78bfa" };
 }
@@ -9117,9 +9117,9 @@ function liquidFreezingPointC(item) {
   if (!comp) return { fpC: 0, label: "Water · 0.0 °C (exact)" };
   const solute = (comp.hcl || 0) + (comp.naoh || 0) + (comp.nacl || 0) + (comp.agno3 || 0) + (comp.cuso4 || 0);
   const volL = Math.max(0.001, (item.liquid.volumeMl || 0) / 1000);
-  const molality = solute / volL;
-  if (molality < 0.005) return { fpC: 0, label: "Water · 0.0 °C (exact)" };
-  const fpC = -1.86 * 2 * molality;
+  const particles = (2 * solute + (comp.sugar || 0)) / volL; // sugar i=1, salts i~2
+  if (particles < 0.01) return { fpC: 0, label: "Water · 0.0 °C (exact)" };
+  const fpC = -1.86 * particles;
   return { fpC, label: `Solution · ${fpC.toFixed(2)} °C (typical, freezing-point depression)` };
 }
 function isLiquidFrozen(item) {
@@ -11575,7 +11575,7 @@ function handleDockDragEnd(evt) {
       if (hitPt) {
         if (dockDragSession.type === "dropper") {
           togglePipetteTool(true);
-          const hitApp = findApparatusUnderPointer(evt);
+          const hitApp0 = findApparatusUnderPointer(evt); const hitApp = (hitApp0 && !isSealedStorage(hitApp0.record) && hitApp0.record.liquid) ? hitApp0 : null;
           if (hitApp) {
             isPipetteHeld = false;
             pipetteMountedContainerId = hitApp.record.id;
@@ -11604,7 +11604,7 @@ function handleDockDragEnd(evt) {
           }
         } else if (dockDragSession.type === "gassyringe") {
           toggleGasSyringeTool(true);
-          const hitApp = findApparatusUnderPointer(evt);
+          const hitApp0 = findApparatusUnderPointer(evt); const hitApp = (hitApp0 && hitApp0.record.type === "gaschamber") ? hitApp0 : null;
           if (hitApp) {
             isGasSyringeHeld = false;
             gasSyringeMountedContainerId = hitApp.record.id;
@@ -11626,7 +11626,7 @@ function handleDockDragEnd(evt) {
           }
         } else if (dockDragSession.type === "thermometer") {
           toggleThermometerTool(true);
-          const hitApp = findApparatusUnderPointer(evt);
+          const hitApp0 = findApparatusUnderPointer(evt); const hitApp = (hitApp0 && !isSealedStorage(hitApp0.record)) ? hitApp0 : null;
           if (hitApp) {
             hitApp.record = redirectThermometerHit(hitApp.record); // v2.15.10
             isThermometerHeld = false;
@@ -11679,6 +11679,8 @@ function handleDockDragEnd(evt) {
             selectApparatus(funnel.id, { focus: false });
           }
           syncFilterPanel();
+        } else if (dockDragSession.type === "spatula") { toggleSpatulaTool(true);
+        } else if (dockDragSession.type === "litmus") { toggleLitmusTool(true);
         } else {
           addApparatus(dockDragSession.type, dockDragSession.capacity, {
             position: { x: hitPt.x, z: hitPt.z },
@@ -11770,9 +11772,9 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
           substanceName: defaultScaleSettings.substanceName,
           molarMassG: defaultScaleSettings.molarMassG,
           densityGml: defaultScaleSettings.densityGml,
-          addedMassG: defaultScaleSettings.addedMassG,
-          tareOffsetG: defaultScaleSettings.tareOffsetG,
-          hold: defaultScaleSettings.hold,
+          addedMassG: 0,
+          tareOffsetG: 0,
+          hold: false,
           panSolid: null, // v2.17.0 — { solidId, grams } dropped straight on the pan
           panWorldY: group.userData?.scaleRefs?.panWorldY ?? 0.52,
           panOffsetZ: group.userData?.scaleRefs?.panOffsetZ ?? -0.22
@@ -12201,9 +12203,11 @@ function autoFrameScene({ animate = true, captureBoot = false } = {}) {
   activeCameraAnimId = requestAnimationFrame(anim);
 }
 
+function unmountVesselsFromStation(id){ for(const v of activeApparatusMap.values()){ if(v.mountedOnBurnerId===id||v.mountedOnScaleId===id||v.mountedOnStirrerId===id||v.mountedOnFreezerId===id){ v.mountedOnBurnerId=v.mountedOnScaleId=v.mountedOnStirrerId=v.mountedOnFreezerId=null; v.baseY=0; if(v.group) v.group.position.y=0; } } }
 function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
   const item = activeApparatusMap.get(id);
   if (!item) return;
+  unmountVesselsFromStation(id);
 
   if (item.type === "burner") {
     const mounted = getVesselMountedOnBurner(id);
@@ -12308,6 +12312,7 @@ function removeToRecycleBin(id, { skipAutoFrame = false } = {}) {
 function returnApparatusToStorage(id) {
   const item = activeApparatusMap.get(id);
   if (!item) return;
+  unmountVesselsFromStation(id);
 
   if (item.type === "burner") {
     const mounted = getVesselMountedOnBurner(id);
@@ -13652,7 +13657,7 @@ function loadSpatula(solidId, grams, sourceLabel) {
     return false;
   }
   spatulaLoad.solidId = solidId;
-  spatulaLoad.grams = Math.round((spatulaLoad.grams + grams) * 1000) / 1000;
+  spatulaLoad.grams = Math.min(1000, Math.round((spatulaLoad.grams + grams) * 1000) / 1000);
   updateSpatulaVisuals();
   syncSpatulaPanel();
   playLabImpactSound("tool_metal");
@@ -13715,7 +13720,10 @@ function dropSolidIntoVessel(item) {
     return false;
   }
   const solid = SOLID_STOCK[spatulaLoad.solidId];
-  const grams = Math.min(spatulaDoseG, spatulaLoad.grams);
+  const capG = scaleItem.preset?.capacityMl || 2200;
+  const roomG = Math.max(0, capG - (existing?.grams || 0));
+  if (roomG <= 0.001) return false;
+  const grams = Math.min(spatulaDoseG, spatulaLoad.grams, roomG);
   const tempC = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
   if (tempC > 200) {
     return false;
@@ -13734,7 +13742,7 @@ function dropSolidIntoVessel(item) {
   // drop, so a small vessel honestly refuses once full (use a bigger
   // vessel / Wide-Mouth Jar / Bucket for kg amounts).
   const pileBeforeG = solidPileTotalG(item);
-  if (!isStorageType(item.type) && (item.liquid.volumeMl || 0) + (pileBeforeG + grams) / 1.2 > item.capacityMl + 60) {
+  if (!isStorageType(item.type) && (item.liquid.volumeMl || 0) + (pileBeforeG + grams) / 1.2 > item.capacityMl) {
     return false;
   }
   const piles = ensureSolidPiles(item);
@@ -14118,6 +14126,7 @@ function dipLitmusStrip(targetOverride = null) {
     || [...activeApparatusMap.values()].find(i => !i.deleted && !isSealedStorage(i) && i.liquid && i.liquid.volumeMl > 0.005);
   if (!target?.liquid || isSealedStorage(target)) { {} return false; } // v2.35.3 sealed: strip cannot enter
   if (target.liquid.volumeMl <= 0.005) { {} return false; }
+  if (isLiquidFrozen(target)) { const line=$("#litmus-result-line"); if(line) line.textContent="Frozen liquid — litmus cannot test ice. Melt it first."; return false; }
   syncLiquidChemistry(target);
   const ph = target.liquid.pH;
   const before = litmusStripKind;
@@ -14785,6 +14794,7 @@ function syncStoragePanel() {
       const dst = direction === "store" ? item : vessel;
       if (mode === "solid" && dst.preset?.liquidOnly) return `${dst.id} is liquid-only (small mouth) — solid goes in Jar/Bucket`;
       const have = mode === "solid" ? solidPileTotalG(src) : (src.liquid?.volumeMl ?? 0);
+      if (mode === "liquid" && isLiquidFrozen(src)) return `${src.id} liquid is frozen — melt it first, frozen liquid cannot pour`;
       if (have <= 0.005) return `No ${mode} in ${src.id} to move`;
       const room = mode === "solid" ? solidRoomG(dst) : liquidRoomMl(dst);
       if (room <= 0.005) return `${dst.id} is full — no room for more ${mode} (liquid + solid share the space)`;
@@ -16050,9 +16060,9 @@ const _thermoGlowColor = new THREE.Color();
 
 function updateThermometerVisuals() {
   if (!thermometerLiquidColumn) return;
-  const spec = MODULE_SPECS[currentSensorModule] || MODULE_SPECS.mod_b;
-  const minT = spec.range[0];
-  const maxT = spec.range[1];
+  // v2.35.8 column must match printed stem scale -10..110, not module range
+  const minT = -10;
+  const maxT = 110;
   const span = Math.max(1, maxT - minT);
   const ratio = Math.max(0.01, Math.min(1.0, (displayTempC - minT) / span));
 
@@ -17279,7 +17289,7 @@ const EQUIPMENT_INFO = {
   dropper: ["Dropper","A tube that picks and drops exact liquid.","Moving a measured amount of liquid.","Choose liquid and dose, press P to pick, D to drop. Click only aims.","Dose 1 mL to 5 L in this lab. Freezing/breaking point: n/a — it is a tool, not a vessel.","Acid/base drops can burn skin and eyes in real life."],
   spatula: ["Spatula","A flat spoon for solid powder or crystals.","Moving exact grams of solid.","Choose solid and grams, press P to pick, D to drop.","Dose 0.1 g to 1000 g (1 kg). Freezing/breaking point: n/a — tool.","Never taste a chemical. Keep solid away from eyes."],
   thermometer: ["Thermometer","It tells how hot or cold something is.","Reading the exact temperature of liquid, air or flame.","Click a vessel to dip it. Read the display; it reads the thing it is inside.","Scale −10 °C to 110 °C on the stem; display reads the real medium. Freezing/breaking point: n/a for the tool itself.","Do not use it as a stirring rod in real life."],
-  phmeter: ["pH Meter","It tells if a liquid is acid, neutral or base.","Exact pH reading. 7 is neutral, below 7 acid, above 7 base.","Click a vessel with liquid to dip the probe. Wait for STABLE.","Range pH 0–14. Example: 0.1 M HCl reads 1.00, water 7.00, 0.1 M NaOH 13.00.","Never freeze the glass electrode; it can break below 0 °C."],
+  phmeter: ["pH Meter","It tells if a liquid is acid, neutral or base.","Exact pH reading. 7 is neutral, below 7 acid, above 7 base.","Click a vessel with liquid to dip the probe. Wait for STABLE.","Normal range pH 0–14; very concentrated liquid can read below 0 or above 14. Example: 0.1 M HCl reads 1.00, water 7.00, 0.1 M NaOH 13.00.","Never freeze the glass electrode; it can break below 0 °C."],
   litmus: ["Litmus Paper","Paper that changes colour in acid or base.","Quick acid/base test, not exact pH.","Pick a strip, dip it in liquid, see the colour.","Blue turns red below about pH 4.5. Red turns blue above about pH 8.3. No change near neutral.","One strip, one test in real life."],
   funnel: ["Filter Funnel","A cone with filter paper that separates solid from liquid.","Filtration: liquid passes, solid stays on the paper.","Drag it onto a vessel mouth, choose source, press FILTER.",`100 mL funnel. ${_th("funnel")}`,"Wet paper tears easily in real life."],
   dish: ["Evaporating Dish","A shallow porcelain bowl.","Heating liquid away so crystals/solid remain.","Put liquid in, drag it on the burner, scoop the crystals after.",`100 mL and 250 mL. ${_th("dish")}`,"It gets very hot on the burner."],
@@ -17287,9 +17297,9 @@ const EQUIPMENT_INFO = {
   roundflask: ["Round Flask","A round glass bottle with a narrow neck.","Heating liquid evenly, boiling and reactions.","Fill with dropper, place on burner or stirrer.",`Sizes 0.5 mL to 15 L. ${_th("roundflask")}`,"Round bottom cannot stand alone in real life — use a stand."],
   gaschamber: ["Gas Chamber","A sealed glass box that holds gas.","Studying and measuring gas safely inside.","Fill it from the gas cylinder with the syringe, read moles/pressure.",`Sizes 50 mL to 5 L. ${_th("gaschamber")}`,"Pressure rises when gas is heated."],
   gassyringe: ["Gas Syringe","A sealed syringe that moves exact gas.","Drawing gas from a chamber/cylinder and injecting it elsewhere.","Press P to draw, D to inject into the chamber.","Max 0.010 mol per full barrel. Freezing/breaking point: n/a — tool.","Never inject gas toward a person in real life."],
-  burner: ["Lab Burner","It makes a hot flame for heating.","Heating, boiling and evaporating.","Add it, drag a vessel on it, set flame/gas, light it. Water boils at 100 °C and stays there while boiling.","Power 800 W to 2500 W. Flame up to about 1950 °C. Freezing point: n/a — it is a heater.","Flame burns. Keep hair, paper and gas cylinders away."],
+  burner: ["Lab Burner","It makes a hot flame for heating.","Heating, boiling and evaporating.","Add it, drag a vessel on it, set flame/gas, light it. Water boils at 100 °C and stays there while boiling.","Burner models 800 W to 2500 W. Fuel can raise heat: methane flame about 1950 °C, strongest fuel in this lab 4525 °C and up to 4625 W. Freezing point: n/a — it is a heater.","Flame burns. Keep hair, paper and gas cylinders away."],
   scale: ["Digital Balance (Tarazo)","It weighs things in grams.","Exact mass of solid, liquid or a vessel.","Put the vessel/solid on the pan. Press TARE to remove vessel weight.","Models 500 g to 15 kg. Best model reads 0.0001 g. Freezing/breaking point: n/a — electronics, keep near room temperature.","Do not drop heavy things on the pan."],
-  stirrer: ["Magnetic Stirrer","A plate that spins a small magnet inside liquid.","Mixing liquid evenly without a spoon.","Put a vessel on it, switch ON, set speed.",`Speed ${STIRRER_RPM_MIN} to ${STIRRER_RPM_MAX} rpm. Freezing/breaking point: n/a — machine.`,"Very fast spinning can splash liquid out."],
+  stirrer: ["Magnetic Stirrer","A plate that spins a small magnet inside liquid.","Mixing liquid evenly without a spoon.","Put a vessel on it, switch ON, set speed.",`Speed ${STIRRER_RPM_MIN} to ${STIRRER_RPM_MAX} rpm. Freezing/breaking point: n/a — machine.`,"Bar is shown slower than real rpm so your eye can follow it. Very fast spinning makes a deep vortex."],
   freezer: ["Lab Freezer","A cold box that freezes things.","Freezing liquid/solid and studying cold behaviour.","Drag a vessel inside, choose temperature — cooling starts. Water freezes at 0 °C.","Range +10 °C down to −273.15 °C (absolute zero, the coldest possible). Presets −20, −80, −196, −269 °C.","Deep cold burns skin. Glass can crack if cooled too fast."],
   bottle: ["Reagent Bottle","A glass bottle with a screw cap for storing chemicals.","Storing liquid or a little solid, sealed.","Store from a vessel, close the cap to seal. Sealed = nothing in or out.",`250 mL liquid · 250 g solid. ${_th("bottle")}`,"Never heat a sealed bottle — pressure can burst it."],
   vial: ["Sample Vial","A very small glass bottle with a cap.","Storing a tiny sample.","Store a small amount, seal the cap.",`20 mL liquid · 25 g solid. ${_th("vial")}`,"Small glass breaks easily in real life."],
@@ -20198,17 +20208,17 @@ function bindEventListeners() {
     if (!cyl) { {} return; }
     toggleCylinderValve(cyl);
   });
-  on($("#cylinder-gas-select"), "change", () => {
+  if (!$("#cylinder-gas-select")?.dataset.bound) { const _gs=$("#cylinder-gas-select"); if(_gs) _gs.dataset.bound="1"; on(_gs, "change", () => {
     // v2.35.5: choosing a gas never transmutes a filled cylinder; it is
     // the gas for a new/empty cylinder refill. Status line explains.
     syncStoragePanel();
-  });
+  }); }
   on($("#cylinder-fill-btn"), "click", () => {
     const cyl = getSelectedStorage("cylinder");
     const chamber = activeApparatusMap.get($("#cylinder-chamber-select")?.value);
     if (!cyl) { {} return; }
     if (!chamber) { {} return; }
-    const moles = parseFloat($("#cylinder-fill-input")?.value) || 0.010;
+    const moles = parseFloat($("#cylinder-fill-input")?.value); if(!(moles>0)) return;
     fillChamberFromCylinder(cyl, chamber, moles);
     syncStoragePanel();
   });
@@ -20812,6 +20822,8 @@ function bindEventListeners() {
       updateDetailsCard({ type: "phmeter", label: "pH Meter", standard: "Glass electrode · pH 0–14", tag: "pH" }, nextShow);
     } else if (activeApparatusType === "dropper") {
       updateDetailsCard({ type: "dropper" }, nextShow);
+    } else if (["burner","scale","stirrer","freezer","bottle","vial","cylinder","jar","bucket","carboy"].includes(activeApparatusType)) {
+      addApparatus(activeApparatusType, $("#apparatus-capacity-select")?.value || getActiveCapacityForType(activeApparatusType));
     } else if (activeApparatusType === "labspec") {
       updateDetailsCard({
         type: "labspec",
@@ -21140,7 +21152,7 @@ function bindEventListeners() {
   });
   on($("#freezer-sound-chip"), "click", toggleLabSound);
   // v2.16.1 — dimmer + real lab-freezer settings.
-  const freezerLockedToast = () => 
+  const freezerLockedToast = () => {};
   on($("#freezer-power-slider"), "input", evt => {
     const fz = ensureFreezer();
     if (!fz) return;
@@ -21455,6 +21467,7 @@ function bindEventListeners() {
   // - [Shift+Space] / [D]: Quick Drop liquid into target/selected container
   // - [Delete] / [Backspace]: Kick selected apparatus to Recycle Bin
   on(window, "keydown", evt => {
+    if (evt.ctrlKey || evt.metaKey || evt.altKey) return; // never hijack browser shortcuts
     const activeEl = document.activeElement;
     const isInputActive = ["INPUT", "SELECT", "TEXTAREA"].includes(activeEl?.tagName);
 
@@ -21589,6 +21602,10 @@ function bindEventListeners() {
         removeToolFromLab("dropper"); // v2.20.0 explicit removal
         return;
       }
+      if (isGasSyringeToolActive || selectedApparatusId === "gassyringe") {
+        evt.preventDefault(); toggleGasSyringeTool(false); removeToolFromLab("gassyringe");
+        if (selectedApparatusId === "gassyringe") selectApparatus(null); return;
+      }
       if (selectedApparatusId) {
         evt.preventDefault();
         returnApparatusToStorage(selectedApparatusId);
@@ -21607,7 +21624,7 @@ function bindEventListeners() {
       // no vessel scene-selected, so a null selection must resolve through
       // lastSelectedApparatusId (refreshed by setApparatusType) instead of
       // falling through to the tool blocks below.
-      if (!deleteTargetId || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe" || deleteTargetId === "phmeter" || deleteTargetId === "spatula" || deleteTargetId === "litmus") {
+      if ((deleteTargetId && deleteTargetId !== "dropper" && false) || deleteTargetId === "dropper" || deleteTargetId === "thermometer" || deleteTargetId === "gassyringe" || deleteTargetId === "phmeter" || deleteTargetId === "spatula" || deleteTargetId === "litmus") {
         deleteTargetId = lastSelectedApparatusId && activeApparatusMap.has(lastSelectedApparatusId) ? lastSelectedApparatusId : null;
       }
       if (deleteTargetId && deleteTargetId !== "dropper" && deleteTargetId !== "thermometer" && deleteTargetId !== "gassyringe") {
@@ -22239,7 +22256,7 @@ function initTimeMachineUI() {
         <button type="button" class="tm-start" id="tm-start" title="Stop time — freeze the whole lab">⏸ STOP</button>
         <button type="button" class="tm-reset" id="tm-reset" title="Reset the lab clock to 00:00">↺ Reset clock</button>
       </div>
-      <p class="tm-hint">Heating · cooling · freezing · boiling · reactions — everything in the lab runs at this speed. Camera and rotation stay real-time.</p>
+      <p class="tm-hint"><b>What it is:</b> lab clock speed. 1× is real time; 50× makes 1 real second = 50 lab seconds. Heating · cooling · freezing · boiling · reactions — everything in the lab runs at this speed. Camera and rotation stay real-time.</p>
     </div>
     <button type="button" class="tm-chip" id="tm-chip" hidden title="Open the Timer — lab speed and clock" aria-label="Open the Timer">⏱ Timer <span id="tm-chip-speed">1×</span> <span id="tm-chip-clock">00:00</span></button>`;
   document.body.appendChild(el);
@@ -22348,7 +22365,7 @@ function renderLoop() {
   // what every chemistry system consumes; dt stays real for camera,
   // rotation, toasts and the 5 Hz dock sync.
   const simDt = dt * timeScale;
-  simTimeSec += simDt;
+  simTimeSec += Math.min(0.5, rawDt) * timeScale; // clock honest at low FPS
 
   if (controls) { // v2.29.0 target anywhere; only +-500 float-safety
     controls.target.x = clampGroundX(controls.target.x);
@@ -22393,7 +22410,7 @@ function renderLoop() {
     if (st.on && !defrosting) {
       const powerFrac = Math.max(0.1, Math.min(1, (st.powerPct ?? 100) / 100)) * (st.eco ? 0.5 : 1);
       // Reachable floor: a weak compressor cannot pull to deep setpoints.
-      const floorC = st.setpointC + (1 - powerFrac) * 60
+      const floorC = BURNER_THERMAL_MODEL.ambientC - powerFrac * 320
         + (st.lidOpen ? Math.min(10, Math.max(0, (-st.setpointC - 40) * 0.08)) : 0);
       const target = Math.min(BURNER_THERMAL_MODEL.ambientC, Math.max(st.setpointC, floorC));
       const tau = (12 / powerFrac) * (st.lidOpen ? 1.8 : 1) * (1 + (st.frostLevel ?? 0) * 1.2);
@@ -22525,6 +22542,8 @@ function renderLoop() {
         vessel.gasState.temperatureC = Math.abs(coolT - fzSt.actualC) < 0.08 ? fzSt.actualC : coolT;
       } else {
         advanceVesselPhase(vessel, fzSt.actualC, simDt);
+        const tLimCold = GLASS_THERMAL_LIMITS[vessel.type];
+        if (tLimCold && vessel.liquid.temperatureC < tLimCold.minC - 0.5) { shatterVessel(vessel, "cryo", vessel.liquid.temperatureC); continue; }
       }
       vessel.wasBurnerHeated = false;
       anyThermalChanged = true;

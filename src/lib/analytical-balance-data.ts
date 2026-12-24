@@ -488,14 +488,14 @@ export function computeBalanceTelemetry({
   const displayValue = convertMassGramsToUnit(qMassG, unit.id, effM);
   const displayFormatted = formatBalanceNumber(displayValue, unit.id, readabilityG);
 
-  const safeMolMassG = Math.max(0, qMassG);
+  const safeMolMassG = Math.max(0, sampleMassG + extraG); // contents only, never vessel glass
   const moles = safeMolMassG / effM;
   const mmol = moles * 1000;
   const weightN = (qMassG / 1000) * STD_GRAVITY;
   const molarityM = volumeMl > 0.001 ? moles / (volumeMl / 1000) : null;
 
   const primaryFormulaLine =
-    `n = m/M = ${qMassG.toFixed(2)} g / ${effM.toFixed(2)} = ${moles.toFixed(4)} mol`;
+    `n = m/M = ${safeMolMassG.toFixed(2)} g contents / ${effM.toFixed(2)} = ${moles.toFixed(4)} mol`;
   const secondaryFormulaLine =
     molarityM != null
       ? `C = n/V = ${molarityM.toFixed(3)} M · W = ${weightN.toFixed(4)} N`
