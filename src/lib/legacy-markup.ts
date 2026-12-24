@@ -109,6 +109,7 @@ export const legacyMarkup = `<main class="app-shell">
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
+          <a class="saved-lab-link" id="saved-lab-link" href="/" hidden>Open saved lab</a>
         </div>
         <!-- v2.11 — dock header quick actions: sound mute, next to collapse -->
         <button class="icon-button" id="lab-sound-toggle" type="button" aria-label="Mute lab sounds" aria-pressed="false" title="Mute lab sounds">🔊</button>
@@ -215,7 +216,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.36.3 · 2026-12-24</span>
+              <span class="version-text">v2.36.4 · 2026-12-24</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -341,7 +342,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M5 15h5M14 15h5" stroke="currentColor" stroke-width="1.4"/>
                   </svg>
                 </div>
-                <span class="card-badges"><span class="card-standard-badge">Acid / Base</span></span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Litmus Paper</strong>
@@ -438,9 +438,6 @@ export const legacyMarkup = `<main class="app-shell">
                     <path d="M12 18.5v4.5M10.5 23h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
                   </svg>
                 </div>
-                <span class="card-badges">
-                  <span class="card-standard-badge" id="gassyringe-dock-badge">0.005 mol Dose</span>
-                </span>
               </div>
               <div class="card-info">
                 <strong class="card-title">Gas Syringe</strong>
@@ -1662,6 +1659,4 @@ export const legacyMarkup = `<main class="app-shell">
       <span>Dock</span>
     </button>
 
-    <!-- v2.33.1 — empty bench must never read as a broken empty grid -->
-    <div class="empty-bench-hint" id="empty-bench-hint" hidden>Bench is empty — tap equipment in the Dock, then press its green Add button.</div>
   </main>`;

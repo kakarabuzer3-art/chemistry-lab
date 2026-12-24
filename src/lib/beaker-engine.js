@@ -10711,8 +10711,6 @@ function setSyringeDose(dose, announce = false) {
     selectedSyringeDoseMol = Math.min(GAS_SYRINGE_MAX_MOL, Math.max(0.001, num));
   }
   const doseStr = selectedSyringeDoseMol === "all" ? "All Gas" : formatMoles(selectedSyringeDoseMol);
-  const badge = $("#gassyringe-dock-badge");
-  if (badge) badge.textContent = `${doseStr} Dose`;
   const valStr = String(selectedSyringeDoseMol);
   const ensureOptionAndSelect = sel => {
     if (!sel) return;
@@ -17654,23 +17652,7 @@ function renderRecycleList() {
   `).join("");
 }
 
-// v2.33.1 — Abuzer iPhone screenshot: empty bench + collapsed dock read
-// as a broken empty grid. Show a plain beginner hint while bench empty.
-function syncEmptyBenchHint() {
-  const hint = $("#empty-bench-hint");
-  if (!hint) return;
-  const empty = getAllActiveApparatus().length === 0;
-  hint.hidden = !empty;
-  if (empty) {
-    const panelHidden = $("#control-panel")?.classList.contains("is-hidden");
-    hint.textContent = panelHidden
-      ? "Bench is empty — tap Dock, tap equipment, then press its green Add button."
-      : "Bench is empty — tap equipment in the Dock, then press its green Add button.";
-  }
-}
-
 function updateUI() {
-  syncEmptyBenchHint(); // v2.33.1
   syncPipetteCardStatus(); // v2.14.11 — card pill follows HELD vs PARKED, not only ACTIVE
   renderInventoryList();
   renderRecycleList();
@@ -21386,7 +21368,7 @@ function bindEventListeners() {
     };
   };
   // v2.21.3 probe hook (read-only): exact camera state vs boot.
-  window.__labFresh = () => ({ fresh: IS_FRESH_EXPERIMENT, benchKey: BENCH_SAVE_KEY, toolsKey: TOOLS_SAVE_KEY, items: activeApparatusMap.size, toolsPlaced: { ...toolPlaced }, banner: !!document.querySelector("#fresh-experiment-banner") });
+  window.__labFresh = () => ({ fresh: IS_FRESH_EXPERIMENT, benchKey: BENCH_SAVE_KEY, toolsKey: TOOLS_SAVE_KEY, items: activeApparatusMap.size, toolsPlaced: { ...toolPlaced }, banner: !!document.querySelector("#fresh-experiment-banner"), savedLink: !$("#saved-lab-link")?.hidden });
   window.__labCamera = () => ({
     pos: camera ? camera.position.toArray().map(v => +v.toFixed(4)) : null,
     target: controls ? controls.target.toArray().map(v => +v.toFixed(4)) : null,
@@ -21919,8 +21901,7 @@ function bindEventListeners() {
     panel?.classList.remove("is-hidden");
     document.body.classList.remove("lab-panel-hidden");
     if (reopenBtn) reopenBtn.hidden = true;
-    syncEmptyBenchHint(); // v2.33.1
-    handleResize(); // v2.27.1 scene width changed back
+      handleResize(); // v2.27.1 scene width changed back
   });
 
   // In-Lab Floating Recycle Hub Trigger
@@ -23254,12 +23235,7 @@ function initLabStage() {
     if (IS_FRESH_EXPERIMENT) {
       // Fresh experiment: empty bench, no saved tools, saved lab untouched.
       try { localStorage.removeItem(BENCH_SAVE_KEY); localStorage.removeItem(TOOLS_SAVE_KEY); } catch {}
-      const banner = document.createElement("div");
-      banner.id = "fresh-experiment-banner";
-      banner.setAttribute("role", "status");
-      banner.style.cssText = "position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:60;display:flex;gap:10px;align-items:center;padding:8px 14px;border-radius:999px;background:rgba(6,35,31,.92);color:#d7f5e8;border:1px solid rgba(125,211,192,.55);font:600 13px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.35)";
-      banner.innerHTML = '<span>Fresh experiment — empty lab</span><a href="/" style="color:#7dd3c0;text-decoration:underline">Open saved lab</a>';
-      document.body.appendChild(banner);
+      const savedLink = $("#saved-lab-link"); if (savedLink) savedLink.hidden = false;
       updateUI();
     } else if (!restoreBenchApparatus()) {
       addApparatus("beaker", 250, {
