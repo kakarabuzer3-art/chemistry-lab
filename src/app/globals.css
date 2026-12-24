@@ -2126,6 +2126,7 @@ body.is-resizing-panel * {
 }
 
 /* v2.14.14 — visible pressed state: a successful press must be seen even if the toast is missed */
+.dock-action-btn:disabled { opacity:.45; cursor:not-allowed; } /* v2.35.5 refusal visible */
 .dock-action-btn:active {
   transform: translateY(0.5px);
   filter: brightness(1.25);
