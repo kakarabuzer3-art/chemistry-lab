@@ -375,8 +375,8 @@ const CHEM_SPECIES = ["hcl", "naoh", "nacl", "agno3", "cuso4", "sugar"]; // v2.1
 const CHEM_ID_BY_SPECIES = { hcl: "acid:hcl", naoh: "base:naoh", nacl: "salt:nacl", agno3: "salt:agno3", cuso4: "cuso4", sugar: "sugar" };
 const CHEM_LABEL_BY_SPECIES = { hcl: "HCl", naoh: "NaOH", nacl: "NaCl", agno3: "AgNO₃", cuso4: "CuSO₄", sugar: "Sugar" };
 // Effective weak-acid constants chosen so 0.1 M stock reads CuSO4 ~4.2 and
-// AgNO3 ~5.5, and dilution moves both toward 7 (hydrolysis model).
-const CHEM_WEAK_ACID_KA = { cuso4: 3.98e-8, agno3: 1.0e-10 };
+// AgNO3 ~6.35, and dilution moves both toward 7 (hydrolysis model).
+const CHEM_WEAK_ACID_KA = { cuso4: 3.98e-8, agno3: 2.0e-12 };
 
 // ── v2.17.0 SOLID handling: stock solids + spatula (Abuzer directed
 // 2026-12-15 — liquid via dropper, gas via syringe, solid via spatula,
@@ -461,7 +461,7 @@ function computePhFromComposition(comp, volumeMl) {
   const Kw = 1e-14;
   // Charge balance: [H+] - Kw/[H+] - strongNet - sum(A-) = 0.
   const f = h => h - Kw / h - strongNet - weak.reduce((sum, w) => sum + (w.conc * w.ka) / (w.ka + h), 0);
-  let lo = 1e-15, hi = 10;
+  let lo = 1e-16, hi = 100; // v2.36.0 bracket matches [-2,16] clamp
   for (let i = 0; i < 90; i++) {
     const mid = Math.sqrt(lo * hi);
     if (f(mid) > 0) hi = mid; else lo = mid;
@@ -543,7 +543,7 @@ function ensureGasComponents(gs, capacityMl = 250) {
   // A missing components array becomes [], and an emptied array stays empty.
   if (!Array.isArray(gs.components)) gs.components = [];
   gs.components = gs.components
-    .filter((c) => c && c.specId && (Number(c.moles) || 0) > 0.00001)
+    .filter((c) => c && c.specId && (Number(c.moles) || 0) > 1e-12)
     .slice(0, GAS_CHAMBER_MAX_COMPONENTS);
   syncGasComponentAliases(gs);
   return gs.components;
@@ -1007,6 +1007,11 @@ function savePlacedTools() {
         dropper: pipetteMountedContainerId, thermometer: thermometerMountedContainerId,
         phmeter: phMeterMountedContainerId, gassyringe: gasSyringeMountedContainerId, spatula: spatulaMountedContainerId,
       },
+      contents: { // v2.36.0 tool contents persist (were lost on reload)
+        dropper: { volumeMl: pipetteVolumeMl, composition: pipetteChemComposition, tempC: pipetteTemperatureC, color: pipetteLiquidColor.getHex(), dose: selectedTransferDoseMl, reagent: selectedReagentChemId },
+        spatula: { load: spatulaLoad, doseG: spatulaDoseG, solidId: selectedSolidId },
+        syringe: { gas: syringeGas, doseMol: selectedSyringeDoseMol },
+      },
       litmusStrip: { kind: litmusStripKind, used: litmusStripUsed, dippedId: litmusDippedVesselId,
         after: litmusLastResult?.after ?? null,
         bench: litmusStripBenchPos ? [litmusStripBenchPos.x, litmusStripBenchPos.z] : null }, // v2.21.1
@@ -1099,6 +1104,12 @@ function parkToolResting(name) {
 // leaves the lab.
 function removeToolFromLab(name) {
   toolPlaced[name] = false;
+  if (name === "dropper") pipetteMountedContainerId = null;
+  if (name === "spatula") spatulaMountedContainerId = null;
+  if (name === "thermometer") thermometerMountedContainerId = null;
+  if (name === "phmeter") phMeterMountedContainerId = null;
+  if (name === "gassyringe") gasSyringeMountedContainerId = null;
+  if (name === "litmus") litmusDippedVesselId = null;
   parkToolResting(name); // visible=false now that placed=false
   savePlacedTools();
 }
@@ -1119,7 +1130,7 @@ function restorePlacedTools() {
   const mountOf = (name, setId) => {
     const id = saved.mounted?.[name];
     const item = id ? activeApparatusMap.get(id) : null;
-    if (item && !item.deleted) setId(id);
+    if (item && !item.deleted && toolPlaced[name]) setId(id); // v2.36.0 no resurrect
   };
   mountOf("dropper", id => { pipetteMountedContainerId = id; });
   mountOf("thermometer", id => { thermometerMountedContainerId = id; });
@@ -1138,6 +1149,10 @@ function restorePlacedTools() {
     if (litmusStripMesh && litmusStripUsed && litmusLastResult)
       litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusLastResult.after]);
   }
+  const tc = saved.contents;
+  if (tc?.dropper && toolPlaced.dropper) { pipetteVolumeMl = Math.max(0, Number(tc.dropper.volumeMl) || 0); pipetteChemComposition = cloneChemComposition(tc.dropper.composition); pipetteTemperatureC = Number(tc.dropper.tempC) || BURNER_THERMAL_MODEL.ambientC; if (Number.isFinite(tc.dropper.color)) pipetteLiquidColor.setHex(tc.dropper.color); selectedTransferDoseMl = tc.dropper.dose ?? selectedTransferDoseMl; selectedReagentChemId = tc.dropper.reagent || selectedReagentChemId; syncPipetteChemistry(); updatePipetteLiquidVisuals(); }
+  if (tc?.spatula && toolPlaced.spatula) { spatulaLoad = { solidId: SOLID_STOCK[tc.spatula.load?.solidId] ? tc.spatula.load.solidId : null, grams: Math.max(0, Math.min(1000, Number(tc.spatula.load?.grams) || 0)) }; if (!spatulaLoad.solidId) spatulaLoad.grams = 0; spatulaDoseG = Number(tc.spatula.doseG) || spatulaDoseG; selectedSolidId = SOLID_STOCK[tc.spatula.solidId] ? tc.spatula.solidId : selectedSolidId; updateSpatulaVisuals(); }
+  if (tc?.syringe && toolPlaced.gassyringe) { const g = tc.syringe.gas || {}; syringeGas = { specId: g.specId || null, moles: Math.max(0, Number(g.moles) || 0), tempC: Number(g.tempC) || BURNER_THERMAL_MODEL.ambientC }; if (!syringeGas.specId) syringeGas.moles = 0; selectedSyringeDoseMol = tc.syringe.doseMol ?? selectedSyringeDoseMol; updateGasSyringeVisuals(); }
   for (const name of Object.keys(toolPlaced)) if (toolPlaced[name]) parkToolResting(name);
   // Mounted poses snap to vessel (parkToolResting keeps mounted as-is).
   const snap = (id, group, yFn, rotZ) => {
@@ -11008,7 +11023,8 @@ function injectGasIntoChamber(item, requestedMoles = null) {
     item.gasState.temperatureC = (oldTemp * oldMoles + syringeGas.tempC * injectAmount) / (oldMoles + injectAmount);
   }
   syringeGas.moles = Math.max(0, syringeGas.moles - injectAmount);
-  if (syringeGas.moles <= 0.00001) {
+  if (syringeGas.moles <= 1e-12) {
+    syringeGas.moles = 0;
     syringeGas.specId = null;
     syringeGas.tempC = BURNER_THERMAL_MODEL.ambientC;
   }
@@ -12554,6 +12570,7 @@ function syncPipetteChemistry() {
 }
 
 function loadDropperFromStock(chemId, { announce = true } = {}) {
+  if (pipetteVolumeMl > 0.005) return false; // v2.36.0 never silently destroy held liquid; drop/flush first
   const stock = REAGENT_STOCK[chemId] || REAGENT_STOCK.water;
   selectedReagentChemId = stock.chemId;
   const select = $("#dropper-liquid-select");
@@ -13666,12 +13683,15 @@ function loadSpatula(solidId, grams, sourceLabel) {
   if (spatulaLoad.grams > 0.001 && spatulaLoad.solidId !== solidId) {
     return false;
   }
+  const beforeG = spatulaLoad.grams;
   spatulaLoad.solidId = solidId;
   spatulaLoad.grams = Math.min(1000, Math.round((spatulaLoad.grams + grams) * 1000) / 1000);
+  const addedG = Math.max(0, spatulaLoad.grams - beforeG);
+  if (addedG <= 0.001) return 0; // v2.36.0 cap: no mass destruction
   updateSpatulaVisuals();
   syncSpatulaPanel();
   playLabImpactSound("tool_metal");
-  return true;
+  return addedG;
 }
 
 function scoopSolidFromVessel(item, solidIdWanted = null) {
@@ -13682,8 +13702,9 @@ function scoopSolidFromVessel(item, solidIdWanted = null) {
     return false;
   }
   const grams = Math.min(spatulaDoseG, piles[solidId]);
-  if (!loadSpatula(solidId, grams, `from ${getApparatusDisplayName(item)} (${item.id})`)) return false;
-  piles[solidId] = Math.max(0, piles[solidId] - grams);
+  const loadedG = loadSpatula(solidId, grams, `from ${getApparatusDisplayName(item)} (${item.id})`);
+  if (!loadedG) return false;
+  piles[solidId] = Math.max(0, piles[solidId] - loadedG);
   if (piles[solidId] <= 0.005) delete piles[solidId];
   item._solidPileSig = null;
   syncSolidPileVisual(item);
@@ -13698,8 +13719,9 @@ function scoopSolidFromPan(scaleItem) {
   const panSolid = sanitizePanSolid(scaleItem);
   if (!panSolid || panSolid.grams <= 0.005) return false;
   const grams = Math.min(spatulaDoseG, panSolid.grams);
-  if (!loadSpatula(panSolid.solidId, grams, `from balance pan ${scaleItem.id}`)) return false;
-  panSolid.grams = Math.max(0, panSolid.grams - grams);
+  const loadedG = loadSpatula(panSolid.solidId, grams, `from balance pan ${scaleItem.id}`);
+  if (!loadedG) return false;
+  panSolid.grams = Math.max(0, panSolid.grams - loadedG);
   if (panSolid.grams <= 0.005) scaleItem.scaleState.panSolid = null;
   scaleItem._panSolidSig = null;
   syncPanSolidVisual(scaleItem);
@@ -13730,10 +13752,7 @@ function dropSolidIntoVessel(item) {
     return false;
   }
   const solid = SOLID_STOCK[spatulaLoad.solidId];
-  const capG = scaleItem.preset?.capacityMl || 2200;
-  const roomG = Math.max(0, capG - (existing?.grams || 0));
-  if (roomG <= 0.001) return false;
-  const grams = Math.min(spatulaDoseG, spatulaLoad.grams, roomG);
+  const grams = Math.min(spatulaDoseG, spatulaLoad.grams); // v2.36.0 crash fix: room checks below
   const tempC = item.liquid.temperatureC ?? BURNER_THERMAL_MODEL.ambientC;
   if (tempC > 200) {
     return false;
@@ -13789,7 +13808,10 @@ function dropSolidOnPan(scaleItem) {
     return false;
   }
   const solid = SOLID_STOCK[spatulaLoad.solidId];
-  const grams = Math.min(spatulaDoseG, spatulaLoad.grams);
+  const panCapG = scaleItem.preset?.capacityMl || 2200;
+  const panRoomG = Math.max(0, panCapG - (existing?.grams || 0));
+  if (panRoomG <= 0.001) return false; // v2.36.0 pan capacity
+  const grams = Math.min(spatulaDoseG, spatulaLoad.grams, panRoomG);
   scaleItem.scaleState.panSolid = { solidId: spatulaLoad.solidId, grams: (existing?.grams || 0) + grams };
   spatulaLoad.grams = Math.max(0, spatulaLoad.grams - grams);
   if (spatulaLoad.grams <= 0.001) { spatulaLoad.grams = 0; spatulaLoad.solidId = null; }
@@ -14517,9 +14539,10 @@ function scoopSeparationSolid(item, label) {
     return false;
   }
   const grams = Math.round(piles[solidId] * 1000) / 1000;
-  setSpatulaDose(Math.min(100, Math.max(0.1, grams)), false);
-  if (!loadSpatula(solidId, grams, `from ${label} (${item.id})`)) return false;
-  piles[solidId] = Math.max(0, piles[solidId] - grams);
+  const loadedG = loadSpatula(solidId, grams, `from ${label} (${item.id})`);
+  if (!loadedG) return false;
+  setSpatulaDose(Math.min(1000, Math.max(0.1, loadedG)), false);
+  piles[solidId] = Math.max(0, piles[solidId] - loadedG);
   if (piles[solidId] <= 0.005) delete piles[solidId];
   item._solidPileSig = null; item._residueSig = null;
   syncSolidPileVisual(item); syncFilterResidueVisual(item);
@@ -14579,7 +14602,9 @@ function moveStorageLiquid(from, to, amountMl = null) {
     to.liquid.color.copy(from.liquid.color);
     to.liquid.temperatureC = from.liquid.temperatureC;
   } else {
-    to.liquid.color.lerp(from.liquid.color, amt / (to.liquid.volumeMl + amt));
+    const toVol = to.liquid.volumeMl ?? 0;
+    to.liquid.temperatureC = ((to.liquid.temperatureC ?? 21.5) * toVol + (from.liquid.temperatureC ?? 21.5) * amt) / (toVol + amt); // v2.36.0 blend
+    to.liquid.color.lerp(from.liquid.color, amt / (toVol + amt));
   }
   from.liquid.volumeMl = Math.max(0, vol - amt);
   to.liquid.volumeMl = (to.liquid.volumeMl ?? 0) + amt;
@@ -15654,7 +15679,7 @@ function updatePhPanelMirror({ dipped, ph, zone, valueText, zoneText, targetText
   const hplusEl = $("#ph-panel-hplus");
   if (hplusEl) hplusEl.textContent = hplusText;
   const markerEl = $("#ph-panel-marker");
-  if (markerEl) markerEl.style.left = `${ph == null ? 50 : (ph / 14) * 100}%`;
+  if (markerEl) markerEl.style.left = `${ph == null ? 50 : Math.max(0, Math.min(100, (ph / 14) * 100))}%`;
 }
 
 // ── v2.15.6 — Smart left display (Abuzer: detail of every element, bonds
@@ -15777,7 +15802,7 @@ function layoutMeterHuds() {
   if (thVisible && window.innerWidth > 760) {
     left = `${16 + th.offsetWidth + 10}px`; top = "52px";
   } else if (thVisible) {
-    left = "12px"; top = `${52 + th.offsetHeight + 8}px`;
+    left = "12px"; top = `${th.offsetTop + th.offsetHeight + 8}px`; // v2.36.0 mobile stack
   } else { left = ""; top = ""; } // CSS single-display spot
   if (ph.style.left !== left) ph.style.left = left;
   if (ph.style.top !== top) ph.style.top = top;
@@ -15864,7 +15889,7 @@ function updatePhHud() {
       const comp = totalLiquidComposition(target);
       // v2.15.11 honesty: precipitation pairs and unmixed layers make the
       // whole-vessel pH approximate until the reaction step lands.
-      const precip = (comp.cuso4 > 1e-9 && comp.naoh > 1e-9) || (comp.agno3 > 1e-9 && comp.nacl > 1e-9) || (comp.agno3 > 1e-9 && comp.naoh > 1e-9);
+      const precip = (comp.cuso4 > 1e-9 && comp.naoh > 1e-9) || (comp.agno3 > 1e-9 && comp.nacl > 1e-9) || (comp.agno3 > 1e-9 && comp.naoh > 1e-9) || (comp.agno3 > 1e-9 && comp.hcl > 1e-9);
       const layered = !!target.liquid.layers && target.liquid.layers.volumeMl > 0.005;
       liquidEl.textContent = `${chemCompositionLabel(comp, target.liquid.volumeMl)} · ${formatVolume(target.liquid.volumeMl, false)}`
         + (precip ? " · precipitate reaction not modelled — pH approx" : layered ? " · unmixed layers — pH is whole-vessel average" : "")
@@ -15873,7 +15898,7 @@ function updatePhHud() {
       liquidEl.textContent = "Click a vessel with liquid to dip the probe";
     }
   }
-  if (markerEl) markerEl.style.left = `${ph == null ? 50 : (ph / 14) * 100}%`;
+  if (markerEl) markerEl.style.left = `${ph == null ? 50 : Math.max(0, Math.min(100, (ph / 14) * 100))}%`;
   const hplusEl = $("#ph-hplus-label");
   if (hplusEl) {
     // Exact derived point: [H+] = 10^-pH mol/L (honest, from the reading).
@@ -16866,6 +16891,7 @@ function navigateToDockPage(page) {
   const storagePage = $("#dock-page-storage"); // v2.25.0
   const title = $("#panel-main-title");
 
+  const panelContent = $(".panel-content"); if (panelContent) panelContent.scrollTop = 0; // v2.36.0
   [catPage, measPage, thermPage, heatingPage, storagePage].forEach(p => {
     p?.classList.remove("is-active");
     if (p) p.hidden = true;
@@ -17296,7 +17322,7 @@ const _th = (t) => { const l = GLASS_THERMAL_LIMITS[t]; return l ? `Breaks below
 const EQUIPMENT_INFO = {
   beaker: ["Beaker","A wide glass cup with marks.","Mixing, heating and rough measuring of liquid.","Add it, put liquid with the dropper, drag it on the burner/freezer/stirrer.",`Sizes 0.5 mL to 15 L. ${_th("beaker")}`,"Hot glass looks cold. Never heat a sealed beaker."],
   flask: ["Conical Flask","A cone glass bottle with a narrow neck.","Mixing and heating with less splashing than a beaker.","Add it, fill with dropper, swirl or heat it.",`Sizes 0.5 mL to 15 L. ${_th("flask")}`,"Do not seal it while heating."],
-  dropper: ["Dropper","A tube that picks and drops exact liquid.","Moving a measured amount of liquid.","Choose liquid and dose, press P to pick, D to drop. Click only aims.","Dose 1 mL to 5 L in this lab. Freezing/breaking point: n/a — it is a tool, not a vessel.","Acid/base drops can burn skin and eyes in real life."],
+  dropper: ["Dropper","A tube that picks and drops exact liquid.","Moving a measured amount of liquid.","Choose liquid and dose, press P to pick, D to drop. Click only aims.","Dose 0.01 mL to 15 L in this lab. Freezing/breaking point: n/a — it is a tool, not a vessel.","Acid/base drops can burn skin and eyes in real life."],
   spatula: ["Spatula","A flat spoon for solid powder or crystals.","Moving exact grams of solid.","Choose solid and grams, press P to pick, D to drop.","Dose 0.1 g to 1000 g (1 kg). Freezing/breaking point: n/a — tool.","Never taste a chemical. Keep solid away from eyes."],
   thermometer: ["Thermometer","It tells how hot or cold something is.","Reading the exact temperature of liquid, air or flame.","Click a vessel to dip it. Read the display; it reads the thing it is inside.","Scale −10 °C to 110 °C on the stem; display reads the real medium. Freezing/breaking point: n/a for the tool itself.","Do not use it as a stirring rod in real life."],
   phmeter: ["pH Meter","It tells if a liquid is acid, neutral or base.","Exact pH reading. 7 is neutral, below 7 acid, above 7 base.","Click a vessel with liquid to dip the probe. Wait for STABLE.","Normal range pH 0–14; very concentrated liquid can read below 0 or above 14. Example: 0.1 M HCl reads 1.00, water 7.00, 0.1 M NaOH 13.00.","Never freeze the glass electrode; it can break below 0 °C."],
@@ -21172,7 +21198,7 @@ function bindEventListeners() {
     syncFreezerControlRoomUI();
   });
   on($("#freezer-lid-btn"), "click", () => {
-    const fz = ensureFreezer(); if (!fz) return;
+    const fz = ensureFreezer(); if (!fz || fz.freezerState.locked) return; // v2.36.0 lock uniform
     fz.freezerState.lidOpen = !fz.freezerState.lidOpen;
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
   });
@@ -21194,7 +21220,7 @@ function bindEventListeners() {
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
   });
   on($("#freezer-display-btn"), "click", () => {
-    const fz = ensureFreezer(); if (!fz) return;
+    const fz = ensureFreezer(); if (!fz || fz.freezerState.locked) return;
     fz.freezerState.displaySample = !fz.freezerState.displaySample;
     syncFreezer3DVisuals(fz); syncFreezerControlRoomUI();
   });
@@ -21477,6 +21503,7 @@ function bindEventListeners() {
   // - [Shift+Space] / [D]: Quick Drop liquid into target/selected container
   // - [Delete] / [Backspace]: Kick selected apparatus to Recycle Bin
   on(window, "keydown", evt => {
+    if (document.querySelector(".lab-guide-backdrop")) return; // v2.36.0 modal owns keyboard
     if (evt.ctrlKey || evt.metaKey || evt.altKey) return; // never hijack browser shortcuts
     const activeEl = document.activeElement;
     const isInputActive = ["INPUT", "SELECT", "TEXTAREA"].includes(activeEl?.tagName);
@@ -21886,7 +21913,7 @@ function bindEventListeners() {
   on(window, "pointercancel", handleDockDragEnd);
   on(window, "pointerup", evt => { onPointerUp(evt); savePlacedTools(); saveBenchApparatus(); }); // v2.20.0/1 persist bench
   on(window, "keyup", () => saveBenchApparatus()); // v2.20.1 P/D/Delete contents
-  setInterval(saveBenchApparatus, 3000); // v2.20.1 contents/temp drift
+  setInterval(() => { saveBenchApparatus(); savePlacedTools(); }, 3000); // v2.36.0 tool contents too // v2.20.1 contents/temp drift
   on(window, "pointercancel", onPointerUp);
   on(window, "blur", () => {
     onPointerUp();

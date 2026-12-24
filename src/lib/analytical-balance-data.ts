@@ -195,9 +195,9 @@ export function parseChemicalFormula(raw: string): ParsedFormulaResult {
   const parts = trimmed.split(/[·.*]/).map((s) => s.trim()).filter(Boolean);
   const totalCounts: Record<string, number> = {};
 
-  for (const part of parts) {
+  for (const [partIndex, part] of parts.entries()) {
     const leadMatch = part.match(/^(\d+)\s*(.+)$/);
-    const coeff = leadMatch ? parseInt(leadMatch[1], 10) : 1;
+    const coeff = partIndex > 0 && leadMatch ? parseInt(leadMatch[1], 10) : 1; // v2.36.0 leading coeff is not molar mass; hydrate coeff counts
     const body = leadMatch ? leadMatch[2] : part;
     const parsed = parseFormulaSegment(body);
     if (!parsed.valid) {
