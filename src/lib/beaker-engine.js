@@ -3024,6 +3024,114 @@ function getWallSwirlTexture() {
   return wallSwirlTexture;
 }
 
+// ── v2.37.0 GOOEY LIQUID (Abuzer's Uiverse liquid-button codes, honestly
+// translated to Three.js 3D — not a literal CSS button): the SVG gooey
+// blur+contrast "bonds", layered rotating waves, bubbles, glossy gradient
+// and reflex highlight become one shader for EVERY liquid in the lab
+// (vessels, storage, dish, funnel receiver, dropper column, droplets).
+// Only colour + thickness (viscosity) change per liquid: thin water waves
+// fast with big amplitude, thick sugar syrup waves slow, small and damped,
+// bubbles rise slower and grow bigger. Viscosity is estimated from the
+// existing composition data (dissolved sugar thickens most, salts a little,
+// heat thins) — no invented chemicals, visual model only.
+function liquidViscosity(item) {
+  const liq = item?.liquid;
+  if (!liq || !(liq.volumeMl > 0)) return 1;
+  const comp = totalLiquidComposition(item);
+  const volL = Math.max(0.001, liq.volumeMl / 1000);
+  const sugarM = (comp.sugar || 0) / volL;
+  const saltM = ((comp.nacl || 0) + (comp.cuso4 || 0) + (comp.agno3 || 0) + (comp.hcl || 0) + (comp.naoh || 0)) / volL;
+  let visc = 1 + sugarM * 5.5 + Math.min(1.2, saltM * 0.35);
+  const tempC = liq.temperatureC ?? 21.5;
+  visc /= Math.exp(Math.max(-0.6, Math.min(1.6, (tempC - 20) / 55))); // heat thins, cold thickens
+  return Math.max(0.55, Math.min(14, visc));
+}
+function makeGooeyLiquidMaterial(colorHex, opacity = null) {
+  const col = new THREE.Color(colorHex);
+  const lum = 0.2126 * col.r + 0.7152 * col.g + 0.0722 * col.b;
+  const sat = Math.max(col.r, col.g, col.b) - Math.min(col.r, col.g, col.b);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: col },
+      uTime: { value: 0 },
+      uVisc: { value: 1 },
+      uAgitation: { value: 0 },
+      uTopY: { value: 1 },
+      uDepth: { value: 1 },
+      // Clarity: pale water stays see-through, saturated colour reads deep.
+      uOpacity: { value: opacity ?? Math.min(0.94, 0.52 + sat * 0.85 + (1 - lum) * 0.18) }
+    },
+    vertexShader: `
+      uniform float uTime; uniform float uVisc; uniform float uAgitation; uniform float uTopY;
+      varying vec3 vPos; varying vec3 vNormal; varying vec3 vView; varying float vSurf;
+      void main() {
+        vec3 p = position;
+        float ang = atan(p.z, p.x);
+        float r = length(p.xz);
+        float surf = smoothstep(uTopY - 0.05, uTopY, p.y);
+        vSurf = surf;
+        // Layered waves (Uiverse wave-1/2/3): three speeds, viscosity damps
+        // amplitude and slows the wave — thick liquid barely ripples.
+        float speed = 2.6 / pow(uVisc, 0.55);
+        float amp = (0.0035 + uAgitation * 0.016) / sqrt(uVisc);
+        float w = sin(ang * 3.0 + uTime * speed + r * 9.0)
+                + 0.6 * sin(ang * 5.0 - uTime * speed * 1.35 + r * 14.0)
+                + 0.35 * sin(ang * 8.0 + uTime * speed * 1.9);
+        p.y += w * amp * surf * smoothstep(0.0, 0.25, r + 0.25);
+        // Gooey slosh: whole surface tilts gently when agitated.
+        p.y += sin(uTime * speed * 0.8) * p.x * (0.01 + uAgitation * 0.05) / sqrt(uVisc) * surf;
+        vPos = p;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vView = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uTime; uniform float uVisc;
+      uniform float uAgitation; uniform float uTopY; uniform float uDepth; uniform float uOpacity;
+      varying vec3 vPos; varying vec3 vNormal; varying vec3 vView; varying float vSurf;
+      void main() {
+        float depthFrac = clamp((uTopY - vPos.y) / max(uDepth, 0.001), 0.0, 1.0);
+        // Glossy depth gradient: bright surface, deep saturated bottom.
+        vec3 deep = uColor * 0.52;
+        vec3 mid = uColor;
+        vec3 top = mix(uColor, vec3(1.0), 0.38);
+        vec3 col = mix(top, mid, smoothstep(0.0, 0.35, depthFrac));
+        col = mix(col, deep, smoothstep(0.35, 1.0, depthFrac));
+        // Gooey bonds: soft merging bands drift through the body (the SVG
+        // blur+contrast look), slower in thick liquid.
+        float ang = atan(vPos.z, vPos.x);
+        float speed = 1.4 / pow(uVisc, 0.5);
+        float band = sin(vPos.y * 26.0 - uTime * speed * 2.0 + sin(ang * 3.0 + uTime * speed) * 1.6);
+        float goo = smoothstep(0.25, 0.95, band) * (0.05 + uAgitation * 0.10);
+        col += goo * mix(vec3(1.0), uColor, 0.4);
+        // Reflex highlight + fresnel rim (Uiverse .reflex sweep, in 3D).
+        vec3 n = normalize(vNormal);
+        vec3 v = normalize(vView);
+        float fres = pow(1.0 - abs(dot(n, v)), 2.4);
+        vec3 lightDir = normalize(vec3(-0.45, 0.8, 0.55));
+        float spec = pow(max(dot(reflect(-lightDir, n), v), 0.0), 60.0);
+        float sweep = pow(max(0.0, sin(ang * 1.0 - uTime * speed * 0.35)), 6.0) * 0.10;
+        col += fres * 0.35 + spec * 0.85 + sweep;
+        // Surface reads brighter/clearer than the body (meniscus clarity).
+        col = mix(col, mix(col, vec3(1.0), 0.30), vSurf * 0.55);
+        float alpha = uOpacity * (0.82 + depthFrac * 0.18) + fres * 0.12;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.97));
+      }`
+  });
+  mat.color = mat.uniforms.uColor.value; // compat: old code does material.color.copy/set
+  mat.userData.isGooeyLiquid = true;
+  return mat;
+}
+function setGooeyLiquidColor(mat, colorHex) {
+  if (!mat) return;
+  if (mat.userData?.isGooeyLiquid) mat.uniforms.uColor.value.set(colorHex);
+  else if (mat.color) mat.color.set(colorHex);
+}
+
 // --- LIQUID SIMULATION & CAPILLARY CONCAVE MENISCUS GEOMETRY ---
 function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, layer = null) {
   const isFlask = preset.type === "flask";
@@ -3034,28 +3142,9 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
   const h = preset.heightMm * SCALE_FACTOR;
   const fillRatio = Math.max(0, Math.min(1.0, volumeMl / preset.capacityMl));
 
-  const liquidMat = existingMaterial || new THREE.MeshPhysicalMaterial({
-    color: colorHex,
-    roughness: 0.02,
-    ior: 1.333, // Pure Aqueous Chemistry Refractive Index
-    reflectivity: 0.98,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.012,
-    specularIntensity: 1.0,
-    specularColor: new THREE.Color(0xffffff),
-    envMapIntensity: 2.5,
-    transparent: true,
-    opacity: 0.86,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-
-  if (existingMaterial) {
-    existingMaterial.color.set(colorHex);
-    if (existingMaterial.attenuationColor) {
-      existingMaterial.attenuationColor.set(colorHex);
-    }
-  }
+  const liquidMat = (existingMaterial?.userData?.isGooeyLiquid ? existingMaterial : null)
+    || makeGooeyLiquidMaterial(colorHex);
+  setGooeyLiquidColor(liquidMat, colorHex);
 
   const liquidGroup = new THREE.Group();
   liquidGroup.name = "ApparatusLiquidGroup";
@@ -3244,21 +3333,7 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
   // colour, sitting exactly on the main body's surface. Its height is its
   // share of the vessel, so it visibly shrinks as mixing merges it down.
   if (layer && (layer.volumeMl ?? 0) > 0.005 && volumeMl > 0) {
-    const layerMat = new THREE.MeshPhysicalMaterial({
-      color: layer.colorHex,
-      roughness: 0.02,
-      ior: 1.333,
-      reflectivity: 0.98,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.012,
-      specularIntensity: 1.0,
-      specularColor: new THREE.Color(0xffffff),
-      envMapIntensity: 2.5,
-      transparent: true,
-      opacity: 0.86,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
+    const layerMat = makeGooeyLiquidMaterial(layer.colorHex);
     const layerH = Math.max(0.004, (h * 0.68) * (layer.volumeMl / preset.capacityMl));
     const rL = Math.max(0.008, layerBaseR * 0.92);
     layerTopY = layerBaseY + layerH;
@@ -3378,6 +3453,16 @@ function createLiquidMesh(preset, volumeMl, colorHex, existingMaterial = null, l
     wall.frustumCulled = false;
     liquidGroup.add(wall);
     liquidGroup.userData.wallSwirl = { mesh: wall, mat: wallMat };
+  }
+
+  // v2.37.0 — gooey shader surface/depth anchors for this build.
+  if (liquidMat.userData?.isGooeyLiquid) {
+    liquidMat.uniforms.uTopY.value = layerBaseY;
+    liquidMat.uniforms.uDepth.value = Math.max(0.02, surfH);
+  }
+  if (liquidGroup.userData.layerMaterial?.userData?.isGooeyLiquid) {
+    liquidGroup.userData.layerMaterial.uniforms.uTopY.value = layerTopY ?? layerBaseY;
+    liquidGroup.userData.layerMaterial.uniforms.uDepth.value = Math.max(0.02, (layerTopY ?? layerBaseY) - layerBaseY);
   }
 
   // v2.15.12 — meniscus contact ring + edge-shaded surface disc at the exact
@@ -6004,6 +6089,41 @@ function applyVortex(item, depth, swirlAngle = 0, swirlOpacity = 0) {
 // by the Time Machine); the magnetic stirrer runs on LAB time (simDt,
 // v2.14.22) so 50× time spins and mixes 50×, and pause freezes it.
 function tickMixing(dt, simDt = dt) {
+  // v2.37.0 — gooey liquid shader clock + per-liquid viscosity/agitation.
+  // Lab time (simTimeSec): pause freezes waves, Time Machine speeds them.
+  // Performance guard: uniform writes only, no geometry work per frame.
+  for (const item of activeApparatusMap.values()) {
+    const mat = item?.liquid?.material;
+    if (!mat?.userData?.isGooeyLiquid || !(item.liquid.volumeMl > 0)) continue;
+    const visc = liquidViscosity(item);
+    let agitation = 0;
+    if (item.isBoiling) agitation = 1;
+    else if ((item.liquid.temperatureC ?? 0) > 85) agitation = 0.35;
+    if (isShaking && shakeTargetId === item.id) agitation = Math.max(agitation, 0.8);
+    if (item.mountedOnStirrerId) {
+      const st = activeApparatusMap.get(item.mountedOnStirrerId);
+      const rpm = st?.stirrerState?.rpmCurrent ?? 0;
+      if (rpm > 25) agitation = Math.max(agitation, Math.min(1, rpm / 1200));
+    }
+    mat.uniforms.uTime.value = simTimeSec;
+    mat.uniforms.uVisc.value = visc;
+    mat.uniforms.uAgitation.value += (agitation - mat.uniforms.uAgitation.value) * Math.min(1, dt * 6 + 0.06);
+    const layerMat = item.liquid.meshGroup?.userData?.layerMaterial;
+    if (layerMat?.userData?.isGooeyLiquid) {
+      layerMat.uniforms.uTime.value = simTimeSec;
+      layerMat.uniforms.uVisc.value = visc;
+      layerMat.uniforms.uAgitation.value = mat.uniforms.uAgitation.value;
+    }
+    item.liquid._viscosity = visc; // read-only probe/definition hook
+  }
+  if (pipetteInternalLiquidMesh?.material?.userData?.isGooeyLiquid) {
+    pipetteInternalLiquidMesh.material.uniforms.uTime.value = simTimeSec;
+  }
+  if (typeof window !== "undefined" && !window.__labLiquid) {
+    window.__labLiquid = () => [...activeApparatusMap.values()]
+      .filter(i => i?.liquid?.volumeMl > 0)
+      .map(i => ({ id: i.id, type: i.type, volumeMl: i.liquid.volumeMl, viscosity: liquidViscosity(i), agitation: i.liquid.material?.uniforms?.uAgitation?.value ?? null }));
+  }
   if (isShaking && shakeTargetId) {
     const item = activeApparatusMap.get(shakeTargetId);
     if (!item || item.deleted || !item.liquid || (item.liquid.volumeMl ?? 0) <= 0 || (!item.liquid.layers && solidPileTotalG(item) <= 0.001)) {
@@ -7046,7 +7166,8 @@ function getBoilFx(vessel) {
   const bGeo = new THREE.SphereGeometry(1, 10, 8);
   // v2.13.2 — white + 0.8 alpha: the old 0xeaf6ff at 0.5 was invisible
   // inside the saturated blue liquid (bottom bubbles were 1.5–3.6 px).
-  const bMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false });
+  // v2.37.0 gooey bubbles: glossy clear spheres with reflex, not flat white balls.
+  const bMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, clearcoat: 1, transparent: true, opacity: 0.55, depthWrite: false });
   const bubbles = new THREE.InstancedMesh(bGeo, bMat, BOIL_BUBBLE_COUNT);
   bubbles.frustumCulled = false;
   bubbles.renderOrder = 2.6;
@@ -7225,12 +7346,16 @@ function syncBoilingVisuals(vessel, simDt) {
     // v2.13 — growth + acceleration: bubbles grow as vapour evaporates into
     // them, and bigger bubbles rise faster (buoorncy).
     const frac = Math.max(0, Math.min(1, (b.y - info.bottomY) / Math.max(0.001, info.surfaceY - info.bottomY)));
-    b.y += b.baseSpeed * (1 + 1.5 * frac) * dt;
-    b.size = b.baseSize * (1 + 1.5 * frac) * bubbleSizeMult; // v2.13.2 — growth 2.0× → 1.5× (bigger base)
-    if (frac > 0.9) b.size *= 1.4; // v2.13.2 — pre-surface pop: the burst reads in stills, not just in motion
-    const wob = Math.sin(b.y * 22 + b.seed) * 0.008;
+    // v2.37.0 viscosity: thick liquid bubbles rise slower, grow bigger,
+    // and stretch gooey as they merge into the surface.
+    const visc = liquidViscosity(vessel);
+    b.y += b.baseSpeed * (1 + 1.5 * frac) * dt / Math.sqrt(visc);
+    b.size = b.baseSize * (1 + 1.5 * frac) * bubbleSizeMult * (1 + Math.log10(visc) * 0.35);
+    if (frac > 0.9) b.size *= 1.4;
+    const wob = Math.sin(b.y * 22 + b.seed) * 0.008 / Math.sqrt(visc);
     _boilVec.set(b.x + wob, b.y, b.z);
-    _boilScale.set(b.size, b.size, b.size);
+    const stretch = 1 + Math.max(0, frac - 0.75) * 1.6; // gooey merge stretch near surface
+    _boilScale.set(b.size / Math.sqrt(stretch), b.size * stretch, b.size / Math.sqrt(stretch));
     _boilMatrix.compose(_boilVec, _boilQuat, _boilScale);
     fx.bubbles.setMatrixAt(i, _boilMatrix);
   }
@@ -10521,19 +10646,9 @@ function initPipette3DModel() {
   // 4. Internal Liquid Column (scales physically with drawn mL)
   const liqColumnH = 1.24;
   const liqGeo = new THREE.CylinderGeometry(stemRadius * 0.84, stemRadius * 0.84, liqColumnH, 32);
-  const liqMat = new THREE.MeshPhysicalMaterial({
-    color: CHEMICAL_BLUE,
-    roughness: 0.02,
-    ior: 1.333,
-    reflectivity: 0.96,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.015,
-    specularIntensity: 1.0,
-    envMapIntensity: 2.3,
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false
-  });
+  const liqMat = makeGooeyLiquidMaterial(CHEMICAL_BLUE, 0.88); // v2.37.0 same gooey liquid in dropper
+  liqMat.uniforms.uTopY.value = liqColumnH / 2;
+  liqMat.uniforms.uDepth.value = liqColumnH;
   pipetteInternalLiquidMesh = new THREE.Mesh(liqGeo, liqMat);
   pipetteInternalLiquidMesh.position.y = 0.14 + (liqColumnH / 2);
   pipetteInternalLiquidMesh.scale.set(1, 0.001, 1);
@@ -11106,18 +11221,10 @@ function spawnDroplet(fromPos, toY, colorHex, onHit, actualMl = null) {
   // shows far less colour than the bulk), opacity 0.5, transmission 0.9
   // (the balance-shield glass pattern) — the drop reads as water, not a bead.
   const dropColor = new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.5);
-  const dropMat = new THREE.MeshPhysicalMaterial({
-    color: dropColor.getHex(),
-    roughness: 0.02,
-    ior: 1.333,
-    reflectivity: 0.96,
-    clearcoat: 0.95,
-    clearcoatRoughness: 0.015,
-    transparent: true,
-    opacity: 0.5,
-    transmission: 0.9,
-    depthWrite: false
-  });
+  const dropMat = makeGooeyLiquidMaterial(dropColor.getHex(), 0.55); // v2.37.0 gooey droplet
+  dropMat.uniforms.uTopY.value = radius;
+  dropMat.uniforms.uDepth.value = radius * 2;
+  dropMat.uniforms.uAgitation.value = 0.6;
   const dropMesh = new THREE.Mesh(dropGeo, dropMat);
   // v2.14.15 — teardrop stretch while falling: elongated (tall, narrow),
   // not a perfect sphere. Set once at spawn; updateDroplets only moves it.
@@ -11140,6 +11247,7 @@ function updateDroplets(dtSec = 1 / 60) {
   for (let i = activeDroplets.length - 1; i >= 0; i--) {
     const d = activeDroplets[i];
     d.velocityY -= 6.5 * simDt; // gravity, world units/s²
+    if (d.mesh.material?.userData?.isGooeyLiquid) d.mesh.material.uniforms.uTime.value = simTimeSec;
     d.mesh.position.y += d.velocityY * simDt;
 
     if (d.mesh.position.y <= d.targetY) {
