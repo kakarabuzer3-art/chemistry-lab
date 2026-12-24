@@ -17330,6 +17330,44 @@ const EQUIPMENT_INFO = {
   bucket: ["Storage Bucket","A big clear glass bucket with a lid.","Storing a lot of liquid or solid; you can see inside.","Store from a vessel, seal the lid. Solid uses g/kg, liquid uses mL/L.",`5 L liquid · 5 kg solid (total fill cannot pass full). ${_th("bucket")}`,"Heavy when full. Sealed on heat can burst."],
   carboy: ["Carboy 10 L","A big bottle with a handle, for liquid only.","Storing a lot of liquid.","Store liquid from a vessel, seal the cap. Solid is refused — mouth is small.",`10 L liquid only. ${_th("carboy")}`,"10 L is heavy. Never heat it sealed."],
 };
+// v2.36.2 — Abuzer: Heating panel par Add Lab Burner button hi nahi tha,
+// tile click sirf info deta tha, drag se add hota tha. Root cause: primary
+// Add button Measuring page ke andar tha, Heating/Storage alag pages hain.
+// Ab har equipment ki info ke saath usi ka primary Add/Use button hai, aur
+// Heating details ke top par bhi — tap/click se add, info phir bhi wahi.
+const EQUIPMENT_TOOL_TYPES = ["dropper", "spatula", "thermometer", "phmeter", "litmus", "gassyringe"];
+function equipmentAddLabel(type) {
+  const name = EQUIPMENT_INFO[type]?.[0] || type;
+  return EQUIPMENT_TOOL_TYPES.includes(type) ? `Use ${name}` : `Add ${name} to Bench`;
+}
+function primaryAddEquipment(type) {
+  if (!EQUIPMENT_INFO[type]) return null;
+  if (type === "dropper") { setApparatusType("dropper"); return null; }
+  if (type === "spatula") { setApparatusType("spatula"); return null; }
+  if (type === "thermometer") { setApparatusType("thermometer"); return null; }
+  if (type === "phmeter") { setApparatusType("phmeter"); return null; }
+  if (type === "litmus") { setApparatusType("litmus"); return null; }
+  if (type === "gassyringe") { setApparatusType("gassyringe"); return null; }
+  setApparatusType(type);
+  // Exact station/storage sizes (primary handler pehle scale/stirrer/
+  // freezer/jar/bucket/carboy ko beaker capacity 250 de raha tha).
+  const stationCap = { burner: 1200, scale: 2200, stirrer: 220, freezer: 200 }[type];
+  let cap = stationCap ?? getCardCapacity(type);
+  if (["beaker", "flask", "roundflask", "gaschamber", "testtube", "dish"].includes(type)) {
+    cap = $("#apparatus-capacity-select")?.value || cap;
+  }
+  if (type === "funnel") cap = 100;
+  const added = addApparatus(type, cap);
+  if (added) selectApparatus(added.id, { focus: false });
+  if (type === "funnel") syncFilterPanel();
+  if (type === "dish") syncDishPanel();
+  if (isStorageType(type)) { showStorageDetails(type); syncStoragePanel(); }
+  if (type === "burner") syncBurnerControlRoomUI();
+  if (type === "scale") syncScaleControlRoomUI(true);
+  if (type === "freezer") syncFreezerControlRoomUI();
+  updateEquipmentInfo(type);
+  return added;
+}
 function updateEquipmentInfo(type) {
   const info = EQUIPMENT_INFO[type];
   if (!info) return;
@@ -17338,7 +17376,8 @@ function updateEquipmentInfo(type) {
     box.innerHTML = `<strong class="equipment-info-title">${title} — simple meaning</strong>`
       + `<p><b>What it is:</b> ${what}</p><p><b>Used for:</b> ${use}</p>`
       + `<p><b>How to use here:</b> ${how}</p><p><b>Exact value / limits:</b> ${exact}</p>`
-      + `<p><b>Safety:</b> ${safety}</p>`;
+      + `<p><b>Safety:</b> ${safety}</p>`
+      + `<button class="action-btn-primary equipment-add-btn" type="button" data-add-type="${type}">＋ ${equipmentAddLabel(type)}</button>`;
   });
 }
 window.__labEquipmentInfo = () => Object.keys(EQUIPMENT_INFO);
@@ -17370,6 +17409,11 @@ function setApparatusType(type, resetCapacity = true) {
   $("#card-litmus")?.classList.toggle("is-active", type === "litmus"); // v2.21.0
   $("#card-funnel")?.classList.toggle("is-active", type === "funnel");
   $("#card-dish")?.classList.toggle("is-active", type === "dish");
+  $("#card-burner")?.classList.toggle("is-active", type === "burner"); // v2.36.2
+  $("#card-balance")?.classList.toggle("is-active", type === "scale");
+  $("#card-jar")?.classList.toggle("is-active", type === "jar");
+  $("#card-bucket")?.classList.toggle("is-active", type === "bucket");
+  $("#card-carboy")?.classList.toggle("is-active", type === "carboy");
   $("#card-bottle")?.classList.toggle("is-active", type === "bottle"); // v2.25.0
   $("#card-vial")?.classList.toggle("is-active", type === "vial");
   $("#card-cylinder")?.classList.toggle("is-active", type === "cylinder");
@@ -17604,8 +17648,8 @@ function syncEmptyBenchHint() {
   if (empty) {
     const panelHidden = $("#control-panel")?.classList.contains("is-hidden");
     hint.textContent = panelHidden
-      ? "Bench is empty — tap Dock, then tap equipment to add it."
-      : "Bench is empty — tap equipment in the Dock to add it.";
+      ? "Bench is empty — tap Dock, tap equipment, then press its green Add button."
+      : "Bench is empty — tap equipment in the Dock, then press its green Add button.";
   }
 }
 
@@ -20290,10 +20334,10 @@ function bindEventListeners() {
     freezerCard?.classList.toggle("is-active", showFreezer);
     if (showFreezer) syncFreezerControlRoomUI();
   };
-  on($("#card-burner"), "click", () => toggleHeatingDetails("burner"));
-  on($("#card-balance"), "click", () => toggleHeatingDetails("balance"));
-  on($("#card-stirrer"), "click", () => toggleHeatingDetails("stirrer"));
-  on($("#card-freezer"), "click", () => toggleHeatingDetails("freezer"));
+  on($("#card-burner"), "click", () => { setApparatusType("burner"); toggleHeatingDetails("burner"); });
+  on($("#card-balance"), "click", () => { setApparatusType("scale"); toggleHeatingDetails("balance"); });
+  on($("#card-stirrer"), "click", () => { setApparatusType("stirrer"); toggleHeatingDetails("stirrer"); });
+  on($("#card-freezer"), "click", () => { setApparatusType("freezer"); toggleHeatingDetails("freezer"); });
 
   // v2.14.2 — Heating & Weighing cards work like the measuring cards:
   // double-click adds to the bench (or focuses it if already there),
@@ -20359,6 +20403,13 @@ function bindEventListeners() {
   });
 
   // Keyboard activation for accessible role="button" equipment cards
+  // v2.36.2 — primary Add/Use buttons (info box + Heating details).
+  on(document, "click", evt => {
+    const btn = evt.target?.closest?.(".equipment-add-btn");
+    if (!btn) return;
+    evt.preventDefault(); evt.stopPropagation();
+    primaryAddEquipment(btn.dataset.addType);
+  });
   document.querySelectorAll(".measuring-card[role='button']").forEach(card => {
     on(card, "click", () => updateEquipmentInfo(card.dataset.type));
     on(card, "keydown", evt => {

@@ -215,7 +215,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.36.1 · 2026-12-24</span>
+              <span class="version-text">v2.36.2 · 2026-12-24</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -223,7 +223,7 @@ export const legacyMarkup = `<main class="app-shell">
           </div>
 
           <!-- Measuring Equipment 2-by-2 Grid (Equal Margin, Equal Padding & Balanced Symmetry) -->
-          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here.</p></div>
+          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here — with a green Add button to put it on the bench.</p></div>
           <div class="measuring-grid" role="region" aria-label="Measurement equipments list">
             <!-- Card 1: Griffin Beaker -->
             <article class="measuring-card" id="card-beaker" data-type="beaker" tabindex="0" role="button" aria-label="Select Beaker (Griffin Low Form)">
@@ -999,7 +999,7 @@ export const legacyMarkup = `<main class="app-shell">
           </div>
 
           <!-- Heating & Weighing cards: click a card to open its details below -->
-          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here.</p></div>
+          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here — with a green Add button to put it on the bench.</p></div>
           <div class="measuring-grid" role="region" aria-label="Heating and weighing tools">
             <article class="measuring-card" id="card-burner" data-type="burner" tabindex="0" role="button" aria-label="Lab Burner">
               <div class="card-header-row">
@@ -1060,6 +1060,7 @@ export const legacyMarkup = `<main class="app-shell">
 
           <!-- Burner details (opens below the cards) -->
           <div id="burner-details" hidden>
+            <button class="action-btn-primary equipment-add-btn" type="button" data-add-type="burner">＋ Add Lab Burner to Bench</button>
             <div class="thermo-studio-section burner-control-studio" id="burner-controls-studio">
 
               <!-- ── Tier 1: Ignition Command & Unit Scale Header ── -->
@@ -1195,6 +1196,7 @@ export const legacyMarkup = `<main class="app-shell">
 
           <!-- Balance details (opens below the cards) -->
           <div id="balance-details" hidden>
+            <button class="action-btn-primary equipment-add-btn" type="button" data-add-type="scale">＋ Add Digital Balance (Tarazo) to Bench</button>
             <div class="thermo-studio-section balance-control-studio" id="balance-controls-studio">
               <div class="studio-section-title">
                 <span>DIGITAL BALANCE</span>
@@ -1298,6 +1300,7 @@ export const legacyMarkup = `<main class="app-shell">
           </div>
           <!-- v2.14.7 — Magnetic Stirrer details (opens below the cards) -->
           <div id="stirrer-details" hidden>
+            <button class="action-btn-primary equipment-add-btn" type="button" data-add-type="stirrer">＋ Add Magnetic Stirrer to Bench</button>
             <div class="thermo-studio-section burner-control-studio" id="stirrer-controls-studio">
               <div class="burner-header-controls">
                 <span class="burner-status-pill" id="stirrer-status">No stirrer on bench</span>
@@ -1330,6 +1333,7 @@ export const legacyMarkup = `<main class="app-shell">
           </div>
           <!-- v2.16.0 — Lab Freezer details (opens below the cards) -->
           <div id="freezer-details" hidden>
+            <button class="action-btn-primary equipment-add-btn" type="button" data-add-type="freezer">＋ Add Lab Freezer to Bench</button>
             <div class="thermo-studio-section burner-control-studio" id="freezer-controls-studio">
               <div class="studio-section-title">
                 <span>FREEZER &amp; CRYO CONTROLS</span>
@@ -1419,9 +1423,9 @@ export const legacyMarkup = `<main class="app-shell">
             </div>
             <div class="subpage-header-right"></div>
           </div>
-          <div class="dock-dropper-hint">Jar (1 kg) and Bucket (5 kg) for solid · Bottle, Vial and Carboy (10 L) for liquid · Cylinder for gas. Drag a card, double-click, or tap on mobile to add.</div>
+          <div class="dock-dropper-hint">Jar (1 kg) and Bucket (5 kg) for solid · Bottle, Vial and Carboy (10 L) for liquid · Cylinder for gas. Tap a card, then press its green Add button (drag or double-click also works).</div>
           <p class="spatula-hover-line" id="storage-hover-line" hidden></p>
-          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here.</p></div>
+          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here — with a green Add button to put it on the bench.</p></div>
           <div class="measuring-grid" role="region" aria-label="Storage equipment">
             <article class="measuring-card" id="card-bottle" data-type="bottle" tabindex="0" role="button" aria-label="Reagent Bottle 250 mL">
               <div class="card-header-row"><div class="card-type-icon bottle-accent">
@@ -1485,7 +1489,7 @@ export const legacyMarkup = `<main class="app-shell">
           <div id="bottle-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">REAGENT BOTTLE · 250 mL</span>
-              <p class="spatula-load-line" id="bottle-status-line">1 · Reagent Bottle card: drag it, double-click, or tap on mobile to bring it to the bench.</p>
+              <p class="spatula-load-line" id="bottle-status-line">1 · Press the green Add button below to bring it to the bench (drag or double-click also works).</p>
               <button class="dock-action-btn is-primary" id="bottle-add-btn" type="button">1 · Add Reagent Bottle</button>
               <button class="dock-action-btn" id="bottle-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
               <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
@@ -1510,7 +1514,7 @@ export const legacyMarkup = `<main class="app-shell">
           <div id="vial-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">SAMPLE VIAL · 20 mL</span>
-              <p class="spatula-load-line" id="vial-status-line">1 · Sample Vial card: drag it, double-click, or tap on mobile to bring it to the bench.</p>
+              <p class="spatula-load-line" id="vial-status-line">1 · Press the green Add button below to bring it to the bench (drag or double-click also works).</p>
               <button class="dock-action-btn is-primary" id="vial-add-btn" type="button">1 · Add Sample Vial</button>
               <button class="dock-action-btn" id="vial-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
               <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
@@ -1536,7 +1540,7 @@ export const legacyMarkup = `<main class="app-shell">
           <div id="jar-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">WIDE-MOUTH JAR · 1 kg SOLID / 1 L</span>
-              <p class="spatula-load-line" id="jar-status-line">1 · Drag the card, double-click, or tap on mobile to bring it to the bench.</p>
+              <p class="spatula-load-line" id="jar-status-line">1 · Press the green Add button below to bring it to the bench (drag or double-click also works).</p>
               <button class="dock-action-btn is-primary" id="jar-add-btn" type="button">1 · Add Wide-Mouth Jar</button>
               <button class="dock-action-btn" id="jar-cap-btn" type="button">2 · CLOSE Lid (seal)</button>
               <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
@@ -1561,7 +1565,7 @@ export const legacyMarkup = `<main class="app-shell">
           <div id="bucket-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">STORAGE BUCKET · 5 kg SOLID / 5 L</span>
-              <p class="spatula-load-line" id="bucket-status-line">1 · Drag the card, double-click, or tap on mobile to bring it to the bench.</p>
+              <p class="spatula-load-line" id="bucket-status-line">1 · Press the green Add button below to bring it to the bench (drag or double-click also works).</p>
               <button class="dock-action-btn is-primary" id="bucket-add-btn" type="button">1 · Add Storage Bucket</button>
               <button class="dock-action-btn" id="bucket-cap-btn" type="button">2 · CLOSE Lid (seal)</button>
               <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
@@ -1586,7 +1590,7 @@ export const legacyMarkup = `<main class="app-shell">
           <div id="carboy-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">CARBOY · 10 L LIQUID ONLY</span>
-              <p class="spatula-load-line" id="carboy-status-line">1 · Drag the card, double-click, or tap on mobile to bring it to the bench.</p>
+              <p class="spatula-load-line" id="carboy-status-line">1 · Press the green Add button below to bring it to the bench (drag or double-click also works).</p>
               <button class="dock-action-btn is-primary" id="carboy-add-btn" type="button">1 · Add Carboy</button>
               <button class="dock-action-btn" id="carboy-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
               <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
@@ -1611,7 +1615,7 @@ export const legacyMarkup = `<main class="app-shell">
           <div id="cylinder-details" hidden>
             <div class="transfer-dose-section">
               <span class="transfer-dose-label">GAS CYLINDER · 1 L</span>
-              <p class="spatula-load-line" id="cylinder-status-line">1 · Gas Cylinder card: drag it, double-click, or tap on mobile to bring it to the bench.</p>
+              <p class="spatula-load-line" id="cylinder-status-line">1 · Press the green Add button below to bring it to the bench (drag or double-click also works).</p>
               <button class="dock-action-btn is-primary" id="cylinder-add-btn" type="button">1 · Add Gas Cylinder</button>
               <label class="action-dock-field"><span>Choose a gas (new full cylinder)</span>
                 <select class="action-dock-select" id="cylinder-gas-select" aria-label="Cylinder gas">
@@ -1663,5 +1667,5 @@ export const legacyMarkup = `<main class="app-shell">
     </button>
 
     <!-- v2.33.1 — empty bench must never read as a broken empty grid -->
-    <div class="empty-bench-hint" id="empty-bench-hint" hidden>Bench is empty — tap equipment in the Dock to add it.</div>
+    <div class="empty-bench-hint" id="empty-bench-hint" hidden>Bench is empty — tap equipment in the Dock, then press its green Add button.</div>
   </main>`;
