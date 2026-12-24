@@ -4285,3 +4285,7 @@ body.is-resizing-panel * {
 .equipment-info{margin:8px 0;padding:10px 12px;border:1px solid rgba(212,175,55,.35);border-radius:12px;background:rgba(10,25,23,.72);color:#e8f0ec;font-size:12.5px;line-height:1.45}
 .equipment-info-title{display:block;color:#e6c65c;font-size:13.5px;margin-bottom:4px}
 .equipment-info p{margin:3px 0}.equipment-info b{color:#9fd8c9;font-weight:600}
+
+/* v2.36.2 primary Add buttons in info/heating details */
+.equipment-add-btn{min-height:44px;margin:8px 0;font-size:13px}
+.equipment-info .equipment-add-btn{margin-bottom:2px}
