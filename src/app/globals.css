@@ -4286,6 +4286,9 @@ body.is-resizing-panel * {
 .equipment-info-title{display:block;color:#e6c65c;font-size:13.5px;margin-bottom:4px}
 .equipment-info p{margin:3px 0}.equipment-info b{color:#9fd8c9;font-weight:600}
 
-/* v2.36.2 primary Add buttons in info/heating details */
-.equipment-add-btn{min-height:44px;margin:8px 0;font-size:13px}
+/* v2.36.3 — exactly one full-width Add/Use per equipment, never clipped:
+   long labels wrap inside the panel instead of running off its edge. */
+.equipment-add-btn,#apparatus-primary-action-btn{display:flex;width:100%;max-width:100%;min-height:44px;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;line-height:1.25;text-align:center;padding:10px}
+.equipment-add-btn{margin:8px 0;font-size:13px}
 .equipment-info .equipment-add-btn{margin-bottom:2px}
+#apparatus-primary-action-btn[hidden]{display:none}
