@@ -17269,6 +17269,48 @@ function updateApparatusActionDock(type) {
   }
 }
 
+// v2.35.6 — Abuzer: har equipment section click par simple definition,
+// use, lab mein kaise, exact value, breaking/freezing point, safety.
+// Values code constants se (presets/thermal limits), invented nahi.
+const _th = (t) => { const l = GLASS_THERMAL_LIMITS[t]; return l ? `Breaks below ${l.minC} °C · above ${l.burstC} °C (warning from ${l.warnC} °C). Sudden change over ${l.shockDeltaC} °C can crack it.` : "No thermal limit in this lab."; };
+const EQUIPMENT_INFO = {
+  beaker: ["Beaker","A wide glass cup with marks.","Mixing, heating and rough measuring of liquid.","Add it, put liquid with the dropper, drag it on the burner/freezer/stirrer.",`Sizes 0.5 mL to 15 L. ${_th("beaker")}`,"Hot glass looks cold. Never heat a sealed beaker."],
+  flask: ["Conical Flask","A cone glass bottle with a narrow neck.","Mixing and heating with less splashing than a beaker.","Add it, fill with dropper, swirl or heat it.",`Sizes 0.5 mL to 15 L. ${_th("flask")}`,"Do not seal it while heating."],
+  dropper: ["Dropper","A tube that picks and drops exact liquid.","Moving a measured amount of liquid.","Choose liquid and dose, press P to pick, D to drop. Click only aims.","Dose 1 mL to 5 L in this lab. Freezing/breaking point: n/a — it is a tool, not a vessel.","Acid/base drops can burn skin and eyes in real life."],
+  spatula: ["Spatula","A flat spoon for solid powder or crystals.","Moving exact grams of solid.","Choose solid and grams, press P to pick, D to drop.","Dose 0.1 g to 1000 g (1 kg). Freezing/breaking point: n/a — tool.","Never taste a chemical. Keep solid away from eyes."],
+  thermometer: ["Thermometer","It tells how hot or cold something is.","Reading the exact temperature of liquid, air or flame.","Click a vessel to dip it. Read the display; it reads the thing it is inside.","Scale −10 °C to 110 °C on the stem; display reads the real medium. Freezing/breaking point: n/a for the tool itself.","Do not use it as a stirring rod in real life."],
+  phmeter: ["pH Meter","It tells if a liquid is acid, neutral or base.","Exact pH reading. 7 is neutral, below 7 acid, above 7 base.","Click a vessel with liquid to dip the probe. Wait for STABLE.","Range pH 0–14. Example: 0.1 M HCl reads 1.00, water 7.00, 0.1 M NaOH 13.00.","Never freeze the glass electrode; it can break below 0 °C."],
+  litmus: ["Litmus Paper","Paper that changes colour in acid or base.","Quick acid/base test, not exact pH.","Pick a strip, dip it in liquid, see the colour.","Blue turns red below about pH 4.5. Red turns blue above about pH 8.3. No change near neutral.","One strip, one test in real life."],
+  funnel: ["Filter Funnel","A cone with filter paper that separates solid from liquid.","Filtration: liquid passes, solid stays on the paper.","Drag it onto a vessel mouth, choose source, press FILTER.",`100 mL funnel. ${_th("funnel")}`,"Wet paper tears easily in real life."],
+  dish: ["Evaporating Dish","A shallow porcelain bowl.","Heating liquid away so crystals/solid remain.","Put liquid in, drag it on the burner, scoop the crystals after.",`100 mL and 250 mL. ${_th("dish")}`,"It gets very hot on the burner."],
+  testtube: ["Test Tube","A small narrow glass tube.","Small tests with a little liquid.","Add liquid with dropper, heat or freeze the tube.",`Sizes 5 mL to 250 mL. ${_th("testtube")}`,"Point a heated tube away from people in real life."],
+  roundflask: ["Round Flask","A round glass bottle with a narrow neck.","Heating liquid evenly, boiling and reactions.","Fill with dropper, place on burner or stirrer.",`Sizes 0.5 mL to 15 L. ${_th("roundflask")}`,"Round bottom cannot stand alone in real life — use a stand."],
+  gaschamber: ["Gas Chamber","A sealed glass box that holds gas.","Studying and measuring gas safely inside.","Fill it from the gas cylinder with the syringe, read moles/pressure.",`Sizes 50 mL to 5 L. ${_th("gaschamber")}`,"Pressure rises when gas is heated."],
+  gassyringe: ["Gas Syringe","A sealed syringe that moves exact gas.","Drawing gas from a chamber/cylinder and injecting it elsewhere.","Press P to draw, D to inject into the chamber.","Max 0.010 mol per full barrel. Freezing/breaking point: n/a — tool.","Never inject gas toward a person in real life."],
+  burner: ["Lab Burner","It makes a hot flame for heating.","Heating, boiling and evaporating.","Add it, drag a vessel on it, set flame/gas, light it. Water boils at 100 °C and stays there while boiling.","Power 800 W to 2500 W. Flame up to about 1950 °C. Freezing point: n/a — it is a heater.","Flame burns. Keep hair, paper and gas cylinders away."],
+  scale: ["Digital Balance (Tarazo)","It weighs things in grams.","Exact mass of solid, liquid or a vessel.","Put the vessel/solid on the pan. Press TARE to remove vessel weight.","Models 500 g to 15 kg. Best model reads 0.0001 g. Freezing/breaking point: n/a — electronics, keep near room temperature.","Do not drop heavy things on the pan."],
+  stirrer: ["Magnetic Stirrer","A plate that spins a small magnet inside liquid.","Mixing liquid evenly without a spoon.","Put a vessel on it, switch ON, set speed.",`Speed ${STIRRER_RPM_MIN} to ${STIRRER_RPM_MAX} rpm. Freezing/breaking point: n/a — machine.`,"Very fast spinning can splash liquid out."],
+  freezer: ["Lab Freezer","A cold box that freezes things.","Freezing liquid/solid and studying cold behaviour.","Drag a vessel inside, choose temperature — cooling starts. Water freezes at 0 °C.","Range +10 °C down to −273.15 °C (absolute zero, the coldest possible). Presets −20, −80, −196, −269 °C.","Deep cold burns skin. Glass can crack if cooled too fast."],
+  bottle: ["Reagent Bottle","A glass bottle with a screw cap for storing chemicals.","Storing liquid or a little solid, sealed.","Store from a vessel, close the cap to seal. Sealed = nothing in or out.",`250 mL liquid · 250 g solid. ${_th("bottle")}`,"Never heat a sealed bottle — pressure can burst it."],
+  vial: ["Sample Vial","A very small glass bottle with a cap.","Storing a tiny sample.","Store a small amount, seal the cap.",`20 mL liquid · 25 g solid. ${_th("vial")}`,"Small glass breaks easily in real life."],
+  cylinder: ["Gas Cylinder","A strong steel bottle full of compressed gas.","Storing gas under pressure and filling chambers.","Choose gas, open valve, fill chamber/syringe, close valve.",`1 L steel cylinder. ${_th("cylinder")} Never heat it.`,"Compressed gas is dangerous. Never heat or drop a cylinder."],
+  jar: ["Wide-Mouth Jar","A glass jar with a big mouth and lid.","Storing solid easily, also liquid.","Scoop solid in with spatula or store from a vessel, seal the lid.",`1 L liquid · 1 kg solid. ${_th("jar")}`,"Sealed jar on heat can burst."],
+  bucket: ["Storage Bucket","A big clear glass bucket with a lid.","Storing a lot of liquid or solid; you can see inside.","Store from a vessel, seal the lid. Solid uses g/kg, liquid uses mL/L.",`5 L liquid · 5 kg solid (total fill cannot pass full). ${_th("bucket")}`,"Heavy when full. Sealed on heat can burst."],
+  carboy: ["Carboy 10 L","A big bottle with a handle, for liquid only.","Storing a lot of liquid.","Store liquid from a vessel, seal the cap. Solid is refused — mouth is small.",`10 L liquid only. ${_th("carboy")}`,"10 L is heavy. Never heat it sealed."],
+};
+function updateEquipmentInfo(type) {
+  const info = EQUIPMENT_INFO[type];
+  if (!info) return;
+  const [title, what, use, how, exact, safety] = info;
+  document.querySelectorAll(".equipment-info").forEach(box => {
+    box.innerHTML = `<strong class="equipment-info-title">${title} — simple meaning</strong>`
+      + `<p><b>What it is:</b> ${what}</p><p><b>Used for:</b> ${use}</p>`
+      + `<p><b>How to use here:</b> ${how}</p><p><b>Exact value / limits:</b> ${exact}</p>`
+      + `<p><b>Safety:</b> ${safety}</p>`;
+  });
+}
+window.__labEquipmentInfo = () => Object.keys(EQUIPMENT_INFO);
+
 function setApparatusType(type, resetCapacity = true) {
   activeApparatusType = type;
   const isDropper = type === "dropper";
@@ -20277,6 +20319,7 @@ function bindEventListeners() {
 
   // Keyboard activation for accessible role="button" equipment cards
   document.querySelectorAll(".measuring-card[role='button']").forEach(card => {
+    on(card, "click", () => updateEquipmentInfo(card.dataset.type));
     on(card, "keydown", evt => {
       if (evt.key === "Enter" || evt.key === " ") {
         evt.preventDefault();

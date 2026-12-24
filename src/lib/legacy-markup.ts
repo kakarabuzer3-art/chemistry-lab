@@ -215,7 +215,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.35.5 · 2026-12-24</span>
+              <span class="version-text">v2.35.6 · 2026-12-24</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -223,6 +223,7 @@ export const legacyMarkup = `<main class="app-shell">
           </div>
 
           <!-- Measuring Equipment 2-by-2 Grid (Equal Margin, Equal Padding & Balanced Symmetry) -->
+          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here.</p></div>
           <div class="measuring-grid" role="region" aria-label="Measurement equipments list">
             <!-- Card 1: Griffin Beaker -->
             <article class="measuring-card" id="card-beaker" data-type="beaker" tabindex="0" role="button" aria-label="Select Beaker (Griffin Low Form)">
@@ -998,6 +999,7 @@ export const legacyMarkup = `<main class="app-shell">
           </div>
 
           <!-- Heating & Weighing cards: click a card to open its details below -->
+          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here.</p></div>
           <div class="measuring-grid" role="region" aria-label="Heating and weighing tools">
             <article class="measuring-card" id="card-burner" data-type="burner" tabindex="0" role="button" aria-label="Lab Burner">
               <div class="card-header-row">
@@ -1419,6 +1421,7 @@ export const legacyMarkup = `<main class="app-shell">
           </div>
           <div class="dock-dropper-hint">Jar (1 kg) and Bucket (5 kg) for solid · Bottle, Vial and Carboy (10 L) for liquid · Cylinder for gas. Drag a card, double-click, or tap on mobile to add.</div>
           <p class="spatula-hover-line" id="storage-hover-line" hidden></p>
+          <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here.</p></div>
           <div class="measuring-grid" role="region" aria-label="Storage equipment">
             <article class="measuring-card" id="card-bottle" data-type="bottle" tabindex="0" role="button" aria-label="Reagent Bottle 250 mL">
               <div class="card-header-row"><div class="card-type-icon bottle-accent">
