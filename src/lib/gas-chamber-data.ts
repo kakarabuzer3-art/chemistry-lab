@@ -283,8 +283,8 @@ export function computeGasChamberState({
 }): GasChamberTelemetry {
   const spec = getGasChamberSpecById(specId);
   const safeVolL = Math.max(0.001, (Number(volumeMl) || 250) / 1000);
-  const safeMoles = Math.max(0.0001, Number(moles) || 0.0103);
-  const tempK = Math.max(0.01, (Number(tempC) || 21.5) + 273.15);
+  const safeMoles = Number.isFinite(Number(moles)) ? Math.max(0, Number(moles)) : 0.0103;
+  const tempK = Math.max(0.01, (Number.isFinite(Number(tempC)) ? Number(tempC) : 21.5) + 273.15);
 
   const mp = spec.meltingC ?? -200;
   const bp = spec.boilingC;

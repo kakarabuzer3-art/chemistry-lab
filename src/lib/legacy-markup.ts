@@ -215,7 +215,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.36.0 · 2026-12-24</span>
+              <span class="version-text">v2.36.1 · 2026-12-24</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -488,7 +488,7 @@ export const legacyMarkup = `<main class="app-shell">
                     <option value="base:naoh">0.1 M NaOH</option>
                     <option value="salt:agno3">0.1 M AgNO₃</option>
                     <option value="salt:nacl">0.1 M NaCl</option>
-                    <option value="cuso4">CuSO₄ solution</option>
+                    <option value="cuso4">0.1 M CuSO₄ solution</option>
                   </select>
                 </div>
                 <div class="dock-dropper-hint" id="dropper-liquid-hint">Select a liquid to load the dropper from stock. Pick still draws from a vessel.</div>
@@ -613,7 +613,7 @@ export const legacyMarkup = `<main class="app-shell">
 
               <!-- Evaporating Dish Controls (v2.21.0) -->
               <div class="transfer-dose-section" id="dish-dock" hidden>
-                <div class="dose-subheading">Evaporation — dissolved solid wapas crystals</div>
+                <div class="dose-subheading">Evaporation — dissolved solid back to crystals</div>
                 <div class="spatula-load-line" id="dish-status-line">Dish is empty — add solution with the dropper, place the dish on the burner and heat gently.</div>
                 <button class="dock-action-btn pick-btn spatula-big-btn" id="dish-on-burner-btn" type="button">Place dish on burner</button>
                 <button class="dock-action-btn flush-btn" id="dish-scoop-btn" type="button">Scoop crystals with spatula</button>

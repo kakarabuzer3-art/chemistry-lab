@@ -11454,27 +11454,7 @@ function handleDockDragMove(evt) {
       const title = $("#drag-ghost-title");
       if (icon) icon.innerHTML = getApparatusSVGIcon(dockDragSession.type);
       if (title) {
-        title.textContent = dockDragSession.type === "dropper"
-          ? "Dropper Tool"
-          : (dockDragSession.type === "thermometer"
-            ? "Lab Thermometer"
-            : (dockDragSession.type === "gassyringe"
-              ? "Gas Syringe Tool"
-                : (dockDragSession.type === "burner"
-                  ? `${dockDragSession.capacity} W Electric Burner`
-                  : (dockDragSession.type === "scale"
-                    ? `${dockDragSession.capacity >= 1000 ? (dockDragSession.capacity / 1000) + " kg" : dockDragSession.capacity + " g"} Digital Balance`
-                    : (dockDragSession.type === "bottle"
-                      ? "250 mL Reagent Bottle — place on the bench"
-                      : (dockDragSession.type === "vial"
-                        ? "20 mL Sample Vial — place on the bench"
-                        : (dockDragSession.type === "cylinder"
-                          ? "1 L Gas Cylinder — place on the bench"
-                    : (dockDragSession.type === "funnel"
-                      ? "Filter Funnel + Paper — place on the vessel mouth"
-                      : (dockDragSession.type === "gaschamber"
-                      ? `${dockDragSession.capacity} mL Gas Chamber`
-                      : `${dockDragSession.capacity} mL ${dockDragSession.type === "flask" ? "Flask" : (dockDragSession.type === "roundflask" ? "Round Flask" : (dockDragSession.type === "testtube" ? "Test Tube" : "Beaker"))}`)))))))));
+        title.textContent = ({dropper:"Dropper Tool",thermometer:"Lab Thermometer",gassyringe:"Gas Syringe Tool",spatula:"Spatula Tool",litmus:"Litmus Paper",phmeter:"pH Meter",jar:"Wide-Mouth Jar 1 kg / 1 L",bucket:"Glass Storage Bucket 5 kg / 5 L",carboy:"Carboy 10 L liquid",stirrer:"Magnetic Stirrer",freezer:"Lab Freezer",bottle:"250 mL Reagent Bottle",vial:"20 mL Sample Vial",cylinder:"1 L Gas Cylinder",funnel:"Filter Funnel + Paper"}[dockDragSession.type] || (dockDragSession.type==="burner" ? dockDragSession.capacity+" W Electric Burner" : dockDragSession.type==="scale" ? "Digital Balance" : dockDragSession.capacity+" mL "+({flask:"Flask",roundflask:"Round Flask",testtube:"Test Tube",gaschamber:"Gas Chamber",dish:"Evaporating Dish"}[dockDragSession.type]||"Beaker")));
       }
     }
   }
@@ -13907,6 +13887,8 @@ function tickDissolving(simDt) {
           if (dg <= 1e-6) continue;
           liq.temperatureC = 1.5; // meltwater is near 0 °C, not room temperature
         }
+        dg = Math.min(dg, Math.max(0, item.capacityMl - liq.volumeMl));
+        if (dg <= 1e-6) continue;
         piles[solidId] = Math.max(0, pileG - dg);
         liq.volumeMl = Math.min(item.capacityMl, liq.volumeMl + dg); // 1 g ice ≈ 1 mL water
         changed = true; volumeChanged = true;
@@ -14420,6 +14402,10 @@ function runFiltration() {
   if (filtrateMl > 0.005 && receiver.liquid.volumeMl <= 0.005) {
     receiver.liquid.color.copy(source.liquid.color);
     receiver.liquid.temperatureC = source.liquid.temperatureC;
+  } else if (filtrateMl > 0.005) {
+    const rv = receiver.liquid.volumeMl, tot = rv + filtrateMl;
+    receiver.liquid.temperatureC = ((receiver.liquid.temperatureC ?? 21.5) * rv + (source.liquid.temperatureC ?? 21.5) * filtrateMl) / tot;
+    receiver.liquid.color.lerp(source.liquid.color, filtrateMl / tot);
   }
   filtrationAnim = {
     funnel, source, receiver,
@@ -14961,6 +14947,7 @@ function tickCrystallisation(item) {
     liq.chemComposition[species] = Math.max(0, liq.chemComposition[species] - moles);
     const piles = ensureSolidPiles(item);
     piles[solidId] = (piles[solidId] || 0) + excessG;
+    if (solid.waterFraction) liq.volumeMl = Math.max(0, liq.volumeMl - excessG * solid.waterFraction);
     changed = true;
     if (!item._crystalToastShown) {
       item._crystalToastShown = true;
@@ -17225,8 +17212,6 @@ function updateApparatusActionDock(type) {
     if (selectElem) {
       selectElem.innerHTML = `
         <option value="full" selected>pH 0–14 (Full Range)</option>
-        <option value="acid">Acid focus (pH 0–7)</option>
-        <option value="base">Base focus (pH 7–14)</option>
       `;
       selectElem.value = "full";
     }
@@ -17281,11 +17266,12 @@ function updateApparatusActionDock(type) {
     if (labelElem) labelElem.textContent = "Dish Size:";
     if (primaryLabel) primaryLabel.textContent = "Add Evaporating Dish to Bench";
     if (selectElem) {
+      const prevDishCap = selectElem.value === "250" ? "250" : (window.__dishCap === "250" ? "250" : "100");
       selectElem.innerHTML = `
-        <option value="100" selected>100 mL Dish (90 mm)</option>
+        <option value="100">100 mL Dish (90 mm)</option>
         <option value="250">250 mL Dish (120 mm)</option>
       `;
-      selectElem.value = "100";
+      selectElem.value = prevDishCap; window.__dishCap = prevDishCap;
     }
     syncDishPanel();
   } else if (isStorageType(type)) { // v2.30.0
@@ -19762,6 +19748,15 @@ function onPointerUp(evt) {
   const collidingId = activeDragSession.collidingWithId;
 
   const draggedItem = activeApparatusMap.get(id);
+  if (draggedItem && isCancelOrBlur) { // v2.36.1 cancel never commits transfer/seat
+    draggedItem.position.x = activeDragSession.startItemX ?? draggedItem.position.x;
+    draggedItem.position.z = activeDragSession.startItemZ ?? draggedItem.position.z;
+    draggedItem.baseY = activeDragSession.startBaseY || 0;
+    if (activeDragSession.startMounts) { draggedItem.mountedOnBurnerId=activeDragSession.startMounts.burner??null; draggedItem.mountedOnScaleId=activeDragSession.startMounts.scale??null; draggedItem.mountedOnStirrerId=activeDragSession.startMounts.stirrer??null; draggedItem.mountedOnFreezerId=activeDragSession.startMounts.freezer??null; }
+    draggedItem.group?.position.set(draggedItem.position.x, getVesselBaseY(draggedItem), draggedItem.position.z);
+    activeDragSession.moved=false; activeDragSession.filterFunnelId=null; activeDragSession.storageStoreId=null; activeDragSession.storagePourId=null; activeDragSession.cylinderFillId=null; activeDragSession.funnelSeatVesselId=null;
+    updateFilterHoverLine(null); updateStorageHoverLine(null);
+  }
   if (draggedItem && Math.hypot((evt?.clientX??0)-activeDragSession.startX,(evt?.clientY??0)-activeDragSession.startY) < 6 && isPipetteToolActive && isPipetteHeld && draggedItem.liquid) {
     parkDropperOn(draggedItem); // v2.35.2 click set, drag moves apparatus
   }
@@ -20482,7 +20477,7 @@ function bindEventListeners() {
     startDockDrag(evt, "funnel", 100);
   });
   on($("#card-dish"), "click", () => setApparatusType("dish"));
-  on($("#card-dish"), "dblclick", () => { setApparatusType("dish"); addApparatus("dish", 100); syncDishPanel(); });
+  on($("#card-dish"), "dblclick", () => { setApparatusType("dish"); addApparatus("dish", window.__dishCap || 100); syncDishPanel(); });
   on($("#card-dish"), "pointerdown", evt => {
     if (evt.target.tagName === "SELECT" || evt.target.tagName === "BUTTON") return;
     startDockDrag(evt, "dish", 100);
@@ -20567,6 +20562,7 @@ function bindEventListeners() {
       // gas. The chamber stays empty; the "Vent" wording now matches the action.
       target.gasState.coldTargetC = null;
       target.gasState.temperatureC = BURNER_THERMAL_MODEL.ambientC;
+      target.gasState.moles = 0; target.gasState.components = []; target.gasState.hvIonizerOn = false; defaultGasChamberSettings.hvIonizerOn = false;
       target.wasBurnerHeated = false;
       target.thermalStressWarned = false;
       target.ventWarned = false;
@@ -20858,8 +20854,8 @@ function bindEventListeners() {
       updateDetailsCard({ type: "phmeter", label: "pH Meter", standard: "Glass electrode · pH 0–14", tag: "pH" }, nextShow);
     } else if (activeApparatusType === "dropper") {
       updateDetailsCard({ type: "dropper" }, nextShow);
-    } else if (["burner","scale","stirrer","freezer","bottle","vial","cylinder","jar","bucket","carboy"].includes(activeApparatusType)) {
-      addApparatus(activeApparatusType, $("#apparatus-capacity-select")?.value || getActiveCapacityForType(activeApparatusType));
+    } else if (["burner","scale","stirrer","freezer","bottle","vial","cylinder","jar","bucket","carboy","funnel","dish","spatula","litmus"].includes(activeApparatusType)) {
+      updateDetailsCard({ type: activeApparatusType, label: EQUIPMENT_INFO[activeApparatusType]?.[0] || activeApparatusType, standard: EQUIPMENT_INFO[activeApparatusType]?.[4] || "", tag: "INFO" }, nextShow);
     } else if (activeApparatusType === "labspec") {
       updateDetailsCard({
         type: "labspec",
@@ -20916,6 +20912,8 @@ function bindEventListeners() {
       togglePhMeterTool(!(isPhMeterToolActive && phMeterMountedContainerId));
     } else if (activeApparatusType === "labspec") {
       showActiveApparatusSpecs();
+    } else if (["burner","scale","stirrer","freezer","bottle","vial","cylinder","jar","bucket","carboy"].includes(activeApparatusType)) {
+      addApparatus(activeApparatusType, getActiveCapacityForType(activeApparatusType));
     }
   });
 
@@ -20926,6 +20924,7 @@ function bindEventListeners() {
 
   on($("#apparatus-capacity-select"), "change", evt => {
     const val = evt.target.value;
+    if (activeApparatusType === "dish") window.__dishCap = val;
     if (activeApparatusType === "beaker") {
       const bSel = $("#beaker-capacity-select");
       if (bSel) bSel.value = val;
