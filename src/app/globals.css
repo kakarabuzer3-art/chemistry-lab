@@ -4376,3 +4376,16 @@ input[type="range"]{width:100%;min-width:0;margin:0}
  .subpage-title-text{font-size:11px;letter-spacing:.06em}
 }
 @media (width<=760px){.card-badges{display:none}.panel-header{flex:none}}
+
+/* v2.38.0 Reverse Time */
+.tm-reverse { border-top: 1px solid rgba(255,255,255,.12); margin-top: 8px; padding-top: 8px; }
+.tm-rev-head { display:flex; justify-content:space-between; align-items:center; font-size:10px; font-weight:800; letter-spacing:.12em; color:#7dd3fc; margin-bottom:6px; }
+#tm-rev-status { color:#e2e8f0; letter-spacing:0; font-size:11px; }
+#tm-rev-scrub { width:100%; accent-color:#38bdf8; margin:0 0 6px; }
+.tm-rev-row { display:flex; gap:6px; margin-bottom:6px; }
+.tm-rev-row button { flex:1; min-height:28px; border-radius:8px; border:1px solid rgba(125,211,252,.45); background:rgba(56,189,248,.12); color:#e0f2fe; font-size:12px; font-weight:700; cursor:pointer; padding:4px 6px; }
+.tm-rev-row button:hover { border-color:#7dd3fc; }
+.tm-rev-speeds button.is-active { background:rgba(56,189,248,.35); border-color:#38bdf8; color:#fff; }
+.tm-rev-play { flex:2 !important; }
+.tm-rev-restore { border-color:rgba(251,191,36,.6) !important; background:rgba(251,191,36,.14) !important; color:#fde68a !important; }
+.tm-rev-hint { font-size:10px; line-height:1.45; color:#cbd5e1; margin:0 0 6px; text-align:center; }
