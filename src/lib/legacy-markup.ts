@@ -215,7 +215,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.35.4 · 2026-12-23</span>
+              <span class="version-text">v2.35.5 · 2026-12-24</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -1485,20 +1485,21 @@ export const legacyMarkup = `<main class="app-shell">
               <p class="spatula-load-line" id="bottle-status-line">1 · Reagent Bottle card: drag it, double-click, or tap on mobile to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="bottle-add-btn" type="button">1 · Add Reagent Bottle</button>
               <button class="dock-action-btn" id="bottle-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
-              <label class="action-dock-field"><span>3 · Choose a vessel</span>
+              <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
                 <select class="action-dock-select" id="bottle-vessel-select" aria-label="Vessel for bottle store or pour"></select>
               </label>
               <label class="action-dock-field"><span>What to move</span>
-                <select class="action-dock-select" id="bottle-mode-select" aria-label="Liquid or solid">
-                  <option value="liquid">Liquid (mL)</option>
-                  <option value="solid">Solid (g)</option>
-                </select>
+                <select class="action-dock-select" id="bottle-mode-select" aria-label="Liquid or solid"></select>
               </label>
               <label class="action-dock-field"><span>Amount (blank = all)</span>
-                <input class="action-dock-select" id="bottle-amount-input" type="number" min="0" step="any" placeholder="e.g. 40" aria-label="Amount in mL or grams, blank means all">
+                <input class="action-dock-select" id="bottle-amount-input" type="number" min="0" step="any" placeholder="blank = all" aria-label="Amount in mL or grams, blank means all">
+              </label>
+              <label class="action-dock-field"><span>Unit</span>
+                <select class="action-dock-select" id="bottle-unit-select" aria-label="Amount unit"></select>
               </label>
               <button class="dock-action-btn is-primary" id="bottle-store-btn" type="button">4 · STORE — vessel into bottle</button>
               <button class="dock-action-btn" id="bottle-pour-btn" type="button">POUR — bottle into vessel</button>
+              <p class="spatula-load-line" id="bottle-transfer-reason" role="status"></p>
               <div class="dock-dropper-hint">Dragging also works: vessel onto bottle = store · bottle onto vessel = pour. Click the cap to open/close. A closed cap is sealed — nothing goes in or out.</div>
             </div>
           </div>
@@ -1509,20 +1510,21 @@ export const legacyMarkup = `<main class="app-shell">
               <p class="spatula-load-line" id="vial-status-line">1 · Sample Vial card: drag it, double-click, or tap on mobile to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="vial-add-btn" type="button">1 · Add Sample Vial</button>
               <button class="dock-action-btn" id="vial-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
-              <label class="action-dock-field"><span>3 · Choose a vessel</span>
+              <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
                 <select class="action-dock-select" id="vial-vessel-select" aria-label="Vessel for vial store or pour"></select>
               </label>
               <label class="action-dock-field"><span>What to move</span>
-                <select class="action-dock-select" id="vial-mode-select" aria-label="Liquid or solid">
-                  <option value="liquid">Liquid (mL)</option>
-                  <option value="solid">Solid (g)</option>
-                </select>
+                <select class="action-dock-select" id="vial-mode-select" aria-label="Liquid or solid"></select>
               </label>
               <label class="action-dock-field"><span>Amount (blank = all)</span>
-                <input class="action-dock-select" id="vial-amount-input" type="number" min="0" step="any" placeholder="e.g. 5" aria-label="Amount in mL or grams, blank means all">
+                <input class="action-dock-select" id="vial-amount-input" type="number" min="0" step="any" placeholder="blank = all" aria-label="Amount in mL or grams, blank means all">
+              </label>
+              <label class="action-dock-field"><span>Unit</span>
+                <select class="action-dock-select" id="vial-unit-select" aria-label="Amount unit"></select>
               </label>
               <button class="dock-action-btn is-primary" id="vial-store-btn" type="button">4 · STORE — vessel into vial</button>
               <button class="dock-action-btn" id="vial-pour-btn" type="button">POUR — vial into vessel</button>
+              <p class="spatula-load-line" id="vial-transfer-reason" role="status"></p>
               <div class="dock-dropper-hint">For small samples and crystals. Drag: vessel → vial = store · vial → vessel = pour. Click the cap to open/close.</div>
             </div>
           </div>
@@ -1534,23 +1536,21 @@ export const legacyMarkup = `<main class="app-shell">
               <p class="spatula-load-line" id="jar-status-line">1 · Drag the card, double-click, or tap on mobile to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="jar-add-btn" type="button">1 · Add Wide-Mouth Jar</button>
               <button class="dock-action-btn" id="jar-cap-btn" type="button">2 · CLOSE Lid (seal)</button>
-              <label class="action-dock-field"><span>3 · Choose a vessel</span>
+              <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
                 <select class="action-dock-select" id="jar-vessel-select" aria-label="Vessel for store or pour"></select>
               </label>
               <label class="action-dock-field"><span>What to move</span>
-                <select class="action-dock-select" id="jar-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid</option><option value="solid">Solid</option></select>
+                <select class="action-dock-select" id="jar-mode-select" aria-label="Liquid or solid"></select>
               </label>
               <label class="action-dock-field"><span>Amount (blank = all)</span>
-                <input class="action-dock-select" id="jar-amount-input" type="number" min="0" step="any" placeholder="e.g. 1 (kg) or 1000 (g)" aria-label="Amount, blank means all">
+                <input class="action-dock-select" id="jar-amount-input" type="number" min="0" step="any" placeholder="blank = all" aria-label="Amount, blank means all">
               </label>
               <label class="action-dock-field"><span>Unit</span>
-                <select class="action-dock-select" id="jar-unit-select" aria-label="Amount unit">
-                  <option value="g">g (gram)</option><option value="kg">kg (kilogram)</option>
-                  <option value="mL">mL</option><option value="L">L (litre)</option>
-                </select>
+                <select class="action-dock-select" id="jar-unit-select" aria-label="Amount unit"></select>
               </label>
               <button class="dock-action-btn is-primary" id="jar-store-btn" type="button">4 · STORE — from vessel into this vessel</button>
               <button class="dock-action-btn" id="jar-pour-btn" type="button">POUR / SCOOP — from this vessel into a vessel</button>
+              <p class="spatula-load-line" id="jar-transfer-reason" role="status"></p>
               <div class="dock-dropper-hint">Wide mouth — 1 kg solid fits easily; spatula can scoop/drop here. Drag: vessel → jar = store · jar → vessel = pour. Click lid to open/close.</div>
             </div>
           </div>
@@ -1561,23 +1561,21 @@ export const legacyMarkup = `<main class="app-shell">
               <p class="spatula-load-line" id="bucket-status-line">1 · Drag the card, double-click, or tap on mobile to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="bucket-add-btn" type="button">1 · Add Storage Bucket</button>
               <button class="dock-action-btn" id="bucket-cap-btn" type="button">2 · CLOSE Lid (seal)</button>
-              <label class="action-dock-field"><span>3 · Choose a vessel</span>
+              <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
                 <select class="action-dock-select" id="bucket-vessel-select" aria-label="Vessel for store or pour"></select>
               </label>
               <label class="action-dock-field"><span>What to move</span>
-                <select class="action-dock-select" id="bucket-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid</option><option value="solid">Solid</option></select>
+                <select class="action-dock-select" id="bucket-mode-select" aria-label="Liquid or solid"></select>
               </label>
               <label class="action-dock-field"><span>Amount (blank = all)</span>
-                <input class="action-dock-select" id="bucket-amount-input" type="number" min="0" step="any" placeholder="e.g. 3 (kg) or 2 (L)" aria-label="Amount, blank means all">
+                <input class="action-dock-select" id="bucket-amount-input" type="number" min="0" step="any" placeholder="blank = all" aria-label="Amount, blank means all">
               </label>
               <label class="action-dock-field"><span>Unit</span>
-                <select class="action-dock-select" id="bucket-unit-select" aria-label="Amount unit">
-                  <option value="g">g (gram)</option><option value="kg">kg (kilogram)</option>
-                  <option value="mL">mL</option><option value="L">L (litre)</option>
-                </select>
+                <select class="action-dock-select" id="bucket-unit-select" aria-label="Amount unit"></select>
               </label>
               <button class="dock-action-btn is-primary" id="bucket-store-btn" type="button">4 · STORE — from vessel into this vessel</button>
               <button class="dock-action-btn" id="bucket-pour-btn" type="button">POUR / SCOOP — from this vessel into a vessel</button>
+              <p class="spatula-load-line" id="bucket-transfer-reason" role="status"></p>
               <div class="dock-dropper-hint">Clear glass storage bucket — see liquid/solid inside — with lid and litre marks. Spatula for solid, dropper for liquid. Drag: vessel → bucket = store · bucket → vessel = pour. Click the lid to open/close.</div>
             </div>
           </div>
@@ -1588,23 +1586,21 @@ export const legacyMarkup = `<main class="app-shell">
               <p class="spatula-load-line" id="carboy-status-line">1 · Drag the card, double-click, or tap on mobile to bring it to the bench.</p>
               <button class="dock-action-btn is-primary" id="carboy-add-btn" type="button">1 · Add Carboy</button>
               <button class="dock-action-btn" id="carboy-cap-btn" type="button">2 · CLOSE Cap (seal)</button>
-              <label class="action-dock-field"><span>3 · Choose a vessel</span>
+              <label class="action-dock-field"><span>3 · Other vessel (not this one)</span>
                 <select class="action-dock-select" id="carboy-vessel-select" aria-label="Vessel for store or pour"></select>
               </label>
               <label class="action-dock-field"><span>What to move</span>
-                <select class="action-dock-select" id="carboy-mode-select" aria-label="Liquid or solid"><option value="liquid">Liquid (no solid — small mouth)</option><option value="solid">Solid (will be refused — use Jar/Bucket)</option></select>
+                <select class="action-dock-select" id="carboy-mode-select" aria-label="Liquid or solid"></select>
               </label>
               <label class="action-dock-field"><span>Amount (blank = all)</span>
-                <input class="action-dock-select" id="carboy-amount-input" type="number" min="0" step="any" placeholder="e.g. 5 (L)" aria-label="Amount, blank means all">
+                <input class="action-dock-select" id="carboy-amount-input" type="number" min="0" step="any" placeholder="blank = all" aria-label="Amount, blank means all">
               </label>
               <label class="action-dock-field"><span>Unit</span>
-                <select class="action-dock-select" id="carboy-unit-select" aria-label="Amount unit">
-                  <option value="g">g (gram)</option><option value="kg">kg (kilogram)</option>
-                  <option value="mL">mL</option><option value="L">L (litre)</option>
-                </select>
+                <select class="action-dock-select" id="carboy-unit-select" aria-label="Amount unit"></select>
               </label>
               <button class="dock-action-btn is-primary" id="carboy-store-btn" type="button">4 · STORE — from vessel into this vessel</button>
               <button class="dock-action-btn" id="carboy-pour-btn" type="button">POUR / SCOOP — from this vessel into a vessel</button>
+              <p class="spatula-load-line" id="carboy-transfer-reason" role="status"></p>
               <div class="dock-dropper-hint">Liquid only — the mouth is small, so solid is refused (use Jar/Bucket for solid). Handle, cap and litre marks. Drag: vessel → carboy = store · carboy → vessel = pour. Click the cap to open/close.</div>
             </div>
           </div>
