@@ -4241,15 +4241,6 @@ body.is-resizing-panel * {
    too big (measuring page 56% of viewport height) — compact bottom
    sheet, scene is the hero. */
 .panel-reopen { bottom: auto; height: 40px; }
-.empty-bench-hint {
-  position: absolute; z-index: 8; pointer-events: none;
-  left: 50%; top: 36%; transform: translate(-50%, -50%);
-  max-width: min(320px, calc(100vw - 32px)); text-align: center;
-  background: rgba(13, 14, 19, 0.88); color: #e8edf4;
-  border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 12px;
-  padding: 10px 14px; font-size: 13px; line-height: 1.45;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
-}
 @media (width <= 760px) {
   .panel-reopen { top: 56px; bottom: auto; height: 40px; min-height: 40px; padding: 0 12px; font-size: 12px; }
   /* Compact bottom sheet: at most ~42% of the phone height. */
@@ -4278,7 +4269,6 @@ body.is-resizing-panel * {
   .card-badges { display: none; }
   .subpage-nav-bar { margin-bottom: 4px; }
   .subpage-header { margin-bottom: 4px; padding: 4px 6px; }
-  .empty-bench-hint { top: 30%; font-size: 12.5px; }
 }
 
 /* v2.35.6 equipment definitions */
@@ -4292,3 +4282,97 @@ body.is-resizing-panel * {
 .equipment-add-btn{margin:8px 0;font-size:13px}
 .equipment-info .equipment-add-btn{margin-bottom:2px}
 #apparatus-primary-action-btn[hidden]{display:none}
+
+/* v2.36.4 — Abuzer circled removals + whole-lab CSS margin system.
+   One spacing scale everywhere: 12px dock padding, 8px gaps, 10px card
+   padding, 12px radius. No element may escape its card/panel. */
+:root{--dock-pad:12px;--dock-gap:8px;--card-pad:10px;--card-radius:12px}
+.saved-lab-link{display:inline-block;margin-top:3px;font-size:10px;font-weight:650;color:#7dd3c0;text-decoration:underline;text-underline-offset:2px}
+.saved-lab-link[hidden]{display:none}
+.panel-header{gap:var(--dock-gap);padding:10px var(--dock-pad)}
+.panel-heading{min-width:0;flex:1}
+.panel-heading h1,.panel-heading h2,.bench-status{overflow-wrap:anywhere}
+.panel-content{padding:var(--dock-pad);overflow-x:hidden;scrollbar-gutter:stable}
+.dock-page{gap:var(--dock-gap);min-width:0}
+.dock-page>*{margin-top:0;margin-bottom:0;min-width:0;max-width:100%}
+.category-list-header,.subpage-header{padding:0;margin:0}
+.category-cards-stack{gap:var(--dock-gap);margin:0}
+.category-nav-card{padding:var(--card-pad) 12px;min-height:54px;gap:var(--dock-gap)}
+.cat-card-left{gap:10px}.cat-card-right{margin-left:0}
+.subpage-nav-bar{margin:0}
+.subpage-back-button{padding:6px 10px;min-height:32px;max-width:100%}
+.subpage-header{flex-wrap:wrap;gap:6px var(--dock-gap)}
+.subpage-header-left{flex:1 1 auto}
+.subpage-header-right{margin-left:auto}
+.equipment-info{margin:0;padding:12px}
+.equipment-info p{margin:4px 0 0}
+.measuring-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--dock-gap);margin:0}
+.measuring-card{padding:var(--card-pad);min-height:72px;gap:var(--dock-gap);min-width:0;border-radius:var(--card-radius)}
+.card-header-row{margin:0;gap:var(--dock-gap);min-height:26px;min-width:0}
+.card-badges{margin-left:auto;min-width:0;display:flex;justify-content:flex-end}
+.card-standard-badge{display:inline-flex;align-items:center;justify-content:center;min-height:20px;padding:2px 7px;max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+.card-info{margin:0;min-width:0}
+.card-title{line-height:1.25;overflow-wrap:anywhere}
+.apparatus-action-dock,.details-card,.burner-control-studio,.balance-control-studio,.gaschamber-control-dock,.thermo-studio-section{padding:12px;margin:0;gap:10px;min-width:0;max-width:100%;border-radius:var(--card-radius)}
+#burner-details,#balance-details,#stirrer-details,#freezer-details,#bottle-details,#vial-details,#cylinder-details,#jar-details,#bucket-details,#carboy-details{margin:0;min-width:0;max-width:100%}
+.action-dock-header{gap:4px var(--dock-gap);padding-bottom:8px}
+.action-dock-tag,.action-dock-sub{min-width:0;overflow-wrap:anywhere}
+.action-dock-controls,.action-dock-field{gap:6px;min-width:0}
+.control-panel button,.control-panel select,.control-panel input{max-width:100%;min-width:0;box-sizing:border-box}
+.control-panel select,.control-panel input[type="text"],.control-panel input[type="number"]{width:100%}
+.control-panel button{line-height:1.3;overflow-wrap:anywhere}
+.action-dock-select,.burner-search-input,.burner-element-select,.element-phase-select,.capacity-select,.balance-formula-input{padding:8px 10px;min-height:38px}
+.transfer-dose-section{gap:var(--dock-gap);margin:0;padding-top:10px;min-width:0}
+.transfer-dose-label-row,.custom-dose-row,.dock-dropper-hint{gap:6px;min-width:0}
+.dose-pills-grid{gap:6px}
+.dose-pill,.syringe-dose-pill{padding:6px 4px;min-width:0;min-height:32px}
+.custom-dose-input{flex:1 1 auto}
+.custom-dose-apply{flex:none;padding:6px 12px;min-height:36px}
+.dock-transfer-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--dock-gap)}
+.dock-action-btn{width:100%;min-height:40px;padding:8px 10px;white-space:normal}
+.dock-action-btn.spatula-big-btn{grid-column:1/-1}
+.details-grid,.balance-metrics-grid,.gc-live-grid,.probe-module-cards-grid,.thermal-quick-grid{gap:var(--dock-gap)}
+.details-grid>*,.balance-metrics-grid>*,.gc-live-grid>*,.probe-module-cards-grid>*,.thermal-quick-grid>*,.burner-maxtemp-card>*,.burner-limits-strip>*{min-width:0;overflow-wrap:anywhere}
+.burner-preset-row,.burner-gas-chips,.balance-action-row,.balance-unit-chips,.balance-step-row,.gaschamber-actions-row,.gaschamber-freeze-row,.recycle-item-actions{gap:6px;flex-wrap:wrap}
+.burner-preset-btn,.burner-gas-chip,.balance-key-btn,.balance-step-btn,.thermal-action-btn,.module-tab-btn,.probe-card-btn{padding:7px 9px;min-height:34px}
+.burner-slider-row,.burner-power-row,.balance-field-head,.balance-formula-row,.gc-live-head,.drawer-header,.recycle-item-top{gap:var(--dock-gap);min-width:0}
+input[type="range"]{width:100%;min-width:0;margin:0}
+.thermometer-telemetry-chassis.thermometer-floating-hud,.ph-floating-hud{left:12px;top:56px;padding:12px;max-width:calc(100vw - 24px);box-sizing:border-box}
+.telemetry-screen-bezel{gap:var(--dock-gap)}
+.ph-hero-row{margin:8px 0}
+.ph-meter-row{margin:0 0 8px}
+.lab-recycle-hub{left:12px;bottom:12px}
+.lab-recycle-drawer{left:12px;bottom:64px;width:min(300px,calc(100vw - 24px));padding:14px;gap:var(--dock-gap);box-sizing:border-box}
+.drawer-caption{margin:0}
+.recycle-list{gap:var(--dock-gap)}
+.recycle-item{padding:10px;border-radius:10px}
+.recycle-item-actions{margin-top:8px}
+.restore-button,.delete-forever-button,.empty-bin-button{min-height:32px;padding:6px 10px}
+.empty-bin-button{margin:0}
+.lab-guide-dialog{margin:12px;max-width:calc(100vw - 24px);box-sizing:border-box}
+.lab-guide-header,.lab-guide-body{padding:14px}
+@media (width<=760px){
+ :root{--dock-pad:8px;--dock-gap:6px;--card-pad:8px}
+ .panel-header{padding:8px}
+ .panel-content{padding:8px}
+ .control-panel .measuring-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+ .control-panel .measuring-card{min-height:62px;padding:8px;gap:6px}
+ .category-cards-stack{gap:6px;margin:0}
+ .control-panel .category-nav-card{padding:8px 4px;min-height:64px}
+ .equipment-info{padding:10px}
+ .apparatus-action-dock,.details-card{padding:10px}
+ .thermometer-telemetry-chassis.thermometer-floating-hud,.ph-floating-hud{left:12px;top:104px;width:min(280px,calc(100vw - 24px))}
+ .lab-recycle-drawer{left:12px;right:12px;width:auto}
+}
+/* v2.36.4 follow-up geometry fixes from probe */
+.burner-rocker-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;min-width:0}
+.burner-rocker-btn>*{min-width:0;overflow-wrap:anywhere}
+.burner-led{flex:none}
+.subpage-title-text{font-size:10px;letter-spacing:.03em}
+.version-text{font-size:8.5px}
+@media (width<=760px){
+ .lab-recycle-hub{top:56px;bottom:auto;left:12px}
+ .lab-recycle-drawer{top:104px;bottom:auto}
+ .subpage-title-text{font-size:11px;letter-spacing:.06em}
+}
+@media (width<=760px){.card-badges{display:none}.panel-header{flex:none}}
