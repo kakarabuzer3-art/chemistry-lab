@@ -991,9 +991,8 @@ const toolPlaced = { dropper: false, spatula: false, thermometer: false, phmeter
 const IS_FRESH_EXPERIMENT = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fresh") === "1";
 const TOOLS_SAVE_KEY = IS_FRESH_EXPERIMENT ? "lab_tools_fresh_v1" : "lab_tools_placed_v1";
 
-function savePlacedTools() {
-  try {
-    localStorage.setItem(TOOLS_SAVE_KEY, JSON.stringify({
+function serializePlacedTools() {
+  return {
       placed: toolPlaced,
       bench: {
         dropper: [pipetteBenchPos.x, pipetteBenchPos.z],
@@ -1015,8 +1014,11 @@ function savePlacedTools() {
       litmusStrip: { kind: litmusStripKind, used: litmusStripUsed, dippedId: litmusDippedVesselId,
         after: litmusLastResult?.after ?? null,
         bench: litmusStripBenchPos ? [litmusStripBenchPos.x, litmusStripBenchPos.z] : null }, // v2.21.1
-    }));
-  } catch {}
+  };
+}
+function savePlacedTools() {
+  if (typeof historyPreviewActive !== "undefined" && historyPreviewActive) return; // v2.38.0 preview never overwrites saved lab
+  try { localStorage.setItem(TOOLS_SAVE_KEY, JSON.stringify(serializePlacedTools())); } catch {}
 }
 
 // v2.35.2 — set on equipment = PARKED there. Held tools followed the
@@ -1232,7 +1234,7 @@ function serializeBenchApparatus() {
 }
 
 function saveBenchApparatus() {
-  if (benchRestoreInProgress || !isSceneBooted) return;
+  if (benchRestoreInProgress || !isSceneBooted || (typeof historyPreviewActive !== "undefined" && historyPreviewActive)) return; // v2.38.0
   try { localStorage.setItem(BENCH_SAVE_KEY, JSON.stringify({ v: 1, items: serializeBenchApparatus() })); } catch {}
 }
 
@@ -17716,7 +17718,7 @@ function getApparatusSVGIcon(type) {
 // All 5 remaining call sites (reactions, recycle, gas/burner changes) now
 // just refresh that line. Rotation still works via the R key (10728+).
 function renderInventoryList() {
-  const items = getAllActiveApparatus();
+  const items = getAllActiveApparatus().filter(it => it.group?.visible !== false); // v2.38.0 reverse preview count honest
   const el = $("#bench-status");
   if (!el) return;
   const onBurner = items.filter(it => it.mountedOnBurnerId).length;
@@ -22448,6 +22450,25 @@ function initTimeMachineUI() {
         <button type="button" class="tm-start" id="tm-start" title="Stop time — freeze the whole lab">⏸ STOP</button>
         <button type="button" class="tm-reset" id="tm-reset" title="Reset the lab clock to 00:00">↺ Reset clock</button>
       </div>
+      <div class="tm-reverse" id="tm-reverse">
+        <div class="tm-rev-head"><span>⏪ REVERSE TIME</span><span id="tm-rev-status">Live</span></div>
+        <input type="range" id="tm-rev-scrub" min="0" max="1000" value="1000" step="1" aria-label="Scrub lab history" title="Drag to go back or forward in lab history">
+        <div class="tm-rev-row">
+          <button type="button" id="tm-rev-step-back" title="Step one saved moment back">⏮</button>
+          <button type="button" id="tm-rev-play" class="tm-rev-play" title="Play the lab backwards in slow motion">⏪ Reverse</button>
+          <button type="button" id="tm-rev-step-fwd" title="Step one saved moment forward">⏭</button>
+        </div>
+        <div class="tm-rev-row tm-rev-speeds" role="group" aria-label="Reverse speed">
+          <button type="button" data-rev-speed="0.25" title="Reverse at quarter speed">¼×</button>
+          <button type="button" data-rev-speed="0.5" class="is-active" title="Reverse at half speed">½×</button>
+          <button type="button" data-rev-speed="1" title="Reverse at real speed">1×</button>
+        </div>
+        <div class="tm-rev-row">
+          <button type="button" id="tm-rev-live" title="Leave reverse and return to the live lab">▶ Resume live</button>
+          <button type="button" id="tm-rev-restore" class="tm-rev-restore" title="Make this past moment the real lab now — later moments are removed">↩ Restore this point</button>
+        </div>
+        <p class="tm-rev-hint">Watch a reaction backwards from any angle — drag to orbit while it replays. History is saved about every half second, so replay steps between saved moments. Restore makes that moment real again.</p>
+      </div>
       <p class="tm-hint"><b>What it is:</b> lab clock speed. 1× is real time; 50× makes 1 real second = 50 lab seconds. Heating · cooling · freezing · boiling · reactions — everything in the lab runs at this speed. Camera and rotation stay real-time.</p>
     </div>
     <button type="button" class="tm-chip" id="tm-chip" hidden title="Open the Timer — lab speed and clock" aria-label="Open the Timer">⏱ Timer <span id="tm-chip-speed">1×</span> <span id="tm-chip-clock">00:00</span></button>`;
@@ -22530,11 +22551,289 @@ function initTimeMachineUI() {
     el.classList.add("is-collapsed");
     timeMachineChipEl.hidden = false;
   }
+  initHistoryReverseUI(el);
   syncTimeMachineUI();
   syncTimeMachineClock();
   if (restoredExtremeTimeScale != null) {
     restoredExtremeTimeScale = null;
   }
+}
+
+
+// ── REVERSE TIME (v2.38.0) ───────────────────────────────────────────
+// Honest snapshot history: the bench + hand tools are recorded about
+// every half second (same serializer as persistence) into a capped ring
+// buffer. Reverse plays those saved moments backwards in slow motion;
+// liquid volume/temperature/position interpolate between moments, other
+// state steps. Camera orbit stays free. Preview never writes the saved
+// bench; Restore this point makes a past moment the real lab.
+const HISTORY_MAX_SNAPSHOTS = 360; // ~3 minutes at 2/sec
+const HISTORY_MAX_BYTES = 8 * 1024 * 1024;
+const HISTORY_INTERVAL_MS = 500;
+let historySnapshots = [];
+let historyBytes = 0;
+let historyLastSig = "";
+let historyPreviewActive = false;
+let historyPlaying = false;
+let historySpeed = 0.5;
+let historyPreviewTime = 0;
+let historyLiveSnapshot = null;
+let historyLiveSimTime = 0;
+let historyAppliedIndex = -1;
+const historyHiddenIds = new Set();
+
+function captureHistorySnapshot(force = false) {
+  if (!isSceneBooted || historyPreviewActive) return null;
+  const items = serializeBenchApparatus();
+  const tools = serializePlacedTools();
+  const sig = JSON.stringify(items) + JSON.stringify(tools);
+  if (!force && sig === historyLastSig && timeScale === 0) return null;
+  if (!force && sig === historyLastSig && historySnapshots.length &&
+      simTimeSec - historySnapshots[historySnapshots.length - 1].t < 2) return null;
+  historyLastSig = sig;
+  const snap = { t: simTimeSec, wall: Date.now(), items, tools, bytes: sig.length };
+  historySnapshots.push(snap);
+  historyBytes += snap.bytes;
+  while (historySnapshots.length > HISTORY_MAX_SNAPSHOTS || historyBytes > HISTORY_MAX_BYTES) {
+    const dropped = historySnapshots.shift();
+    if (!dropped) break;
+    historyBytes -= dropped.bytes;
+  }
+  syncReverseUI();
+  return snap;
+}
+function historyRange() {
+  if (!historySnapshots.length) return { start: simTimeSec, end: simTimeSec };
+  return { start: historySnapshots[0].t, end: historySnapshots[historySnapshots.length - 1].t };
+}
+function applyHistoryTools(tools) {
+  if (!tools?.placed) return;
+  const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos, litmus: litmusBenchPos };
+  for (const name of Object.keys(toolPlaced)) {
+    toolPlaced[name] = !!tools.placed[name];
+    const b = tools.bench?.[name];
+    if (Array.isArray(b) && b.every(Number.isFinite)) { benchOf[name].x = b[0]; benchOf[name].z = b[1]; }
+  }
+  const mount = (name, set) => { const id = tools.mounted?.[name]; set(id && activeApparatusMap.has(id) && !historyHiddenIds.has(id) && toolPlaced[name] ? id : null); };
+  mount("dropper", id => { pipetteMountedContainerId = id; });
+  mount("thermometer", id => { thermometerMountedContainerId = id; });
+  mount("phmeter", id => { phMeterMountedContainerId = id; });
+  mount("gassyringe", id => { gasSyringeMountedContainerId = id; });
+  mount("spatula", id => { spatulaMountedContainerId = id; });
+  const tc = tools.contents;
+  if (tc?.dropper) { pipetteVolumeMl = Math.max(0, Number(tc.dropper.volumeMl) || 0); pipetteChemComposition = cloneChemComposition(tc.dropper.composition); pipetteTemperatureC = Number(tc.dropper.tempC) || BURNER_THERMAL_MODEL.ambientC; if (Number.isFinite(tc.dropper.color)) pipetteLiquidColor.setHex(tc.dropper.color); syncPipetteChemistry(); updatePipetteLiquidVisuals(); }
+  if (tc?.spatula) { spatulaLoad = { solidId: SOLID_STOCK[tc.spatula.load?.solidId] ? tc.spatula.load.solidId : null, grams: Math.max(0, Math.min(1000, Number(tc.spatula.load?.grams) || 0)) }; if (!spatulaLoad.solidId) spatulaLoad.grams = 0; updateSpatulaVisuals(); }
+  if (tc?.syringe) { const g = tc.syringe.gas || {}; syringeGas = { specId: g.specId || null, moles: Math.max(0, Number(g.moles) || 0), tempC: Number(g.tempC) || BURNER_THERMAL_MODEL.ambientC }; if (!syringeGas.specId) syringeGas.moles = 0; updateGasSyringeVisuals(); }
+  isPipetteHeld = isSpatulaHeld = isThermometerHeld = isPhMeterHeld = isGasSyringeHeld = isLitmusHeld = false;
+  for (const name of Object.keys(toolPlaced)) parkToolResting(name);
+  const snapPose = (id, group, yFn, rotZ) => { const item = id ? activeApparatusMap.get(id) : null; if (item && group) { group.position.set(item.position.x, yFn(item), item.position.z); group.rotation.z = rotZ; group.visible = true; } };
+  snapPose(pipetteMountedContainerId, pipette3DGroup, getMountedPipetteY, 0);
+  snapPose(thermometerMountedContainerId, thermometer3DGroup, getMountedThermometerY, 0.12);
+  snapPose(phMeterMountedContainerId, phMeter3DGroup, getMountedThermometerY, 0.12);
+  snapPose(gasSyringeMountedContainerId, gasSyringe3DGroup, getMountedSyringeY, 0);
+  updatePhHud(); updateThermometerHud();
+}
+const _lerp = (a, b, f) => a + (b - a) * f;
+function applyHistorySnapshot(snap, nextSnap = null, f = 0) {
+  if (!snap) return;
+  const nextById = new Map((nextSnap?.items || []).map(i => [i.id, i]));
+  const wanted = new Set(snap.items.map(i => i.id));
+  for (const item of activeApparatusMap.values()) {
+    if (!wanted.has(item.id)) { item.group.visible = false; historyHiddenIds.add(item.id); }
+  }
+  benchRestoreInProgress = true;
+  try {
+    const ordered = [...snap.items].sort((a, b) =>
+      (["burner","scale","stirrer","freezer"].includes(b.type) ? 1 : 0) -
+      (["burner","scale","stirrer","freezer"].includes(a.type) ? 1 : 0));
+    for (const saved of ordered) {
+      let item = activeApparatusMap.get(saved.id);
+      if (!item) {
+        addApparatus(saved.type, saved.capacityMl || 250, {
+          forceId: saved.id, position: { x: saved.position.x, z: saved.position.z },
+          exactPosition: true, baseY: _num(saved.baseY), frame: false,
+          liquidMl: saved.liquid ? _num(saved.liquid.volumeMl) : 0,
+          chemId: saved.liquid?.chemId ?? "water",
+          temperatureC: saved.liquid?.temperatureC ?? 21.5, restored: saved,
+        });
+        item = activeApparatusMap.get(saved.id);
+        if (!item) continue;
+      }
+      item.group.visible = true;
+      historyHiddenIds.delete(saved.id);
+      const nxt = f > 0 ? nextById.get(saved.id) : null;
+      const px = nxt ? _lerp(saved.position.x, nxt.position.x, f) : saved.position.x;
+      const pz = nxt ? _lerp(saved.position.z, nxt.position.z, f) : saved.position.z;
+      item.position.x = px; item.position.z = pz;
+      item.baseY = nxt ? _lerp(_num(saved.baseY), _num(nxt.baseY), f) : _num(saved.baseY);
+      item.group.position.set(px, item.baseY, pz);
+      applyRestoredApparatusState(item, saved);
+      if (nxt && item.liquid && saved.liquid && nxt.liquid) {
+        item.liquid.volumeMl = _lerp(_num(saved.liquid.volumeMl), _num(nxt.liquid.volumeMl), f);
+        item.liquid.temperatureC = _lerp(_num(saved.liquid.temperatureC, 21.5), _num(nxt.liquid.temperatureC, 21.5), f);
+        item.liquid.frozenFraction = _lerp(_num(saved.liquid.frozenFraction), _num(nxt.liquid.frozenFraction), f);
+        if (Number.isFinite(saved.liquid.colorHex) && Number.isFinite(nxt.liquid.colorHex))
+          item.liquid.color = new THREE.Color(saved.liquid.colorHex).lerp(new THREE.Color(nxt.liquid.colorHex), f);
+      }
+      if (nxt && saved.solidPiles && nxt.solidPiles) {
+        for (const k of Object.keys(item.solidPiles || {}))
+          item.solidPiles[k] = _lerp(_num(saved.solidPiles[k]), _num(nxt.solidPiles[k]), f);
+      }
+      if (nxt && item.freezerState && saved.freezerState && nxt.freezerState)
+        item.freezerState.actualC = _lerp(_num(saved.freezerState.actualC), _num(nxt.freezerState.actualC), f);
+      if (item.liquid) updateApparatusLiquid(item);
+      if (isStorageType(item.type)) syncStorageVisuals(item);
+      syncStirBarForVessel(item);
+    }
+  } finally { benchRestoreInProgress = false; }
+  if (selectedApparatusId && historyHiddenIds.has(selectedApparatusId)) selectedApparatusId = null;
+  applyHistoryTools(snap.tools);
+  updateUI();
+  markShadowMapDirty();
+}
+function historyIndexAt(time) {
+  let idx = 0;
+  for (let i = 0; i < historySnapshots.length; i++) {
+    if (historySnapshots[i].t <= time) idx = i; else break;
+  }
+  return idx;
+}
+function showHistoryAt(time) {
+  if (!historySnapshots.length) return;
+  const { start, end } = historyRange();
+  historyPreviewTime = Math.max(start, Math.min(end, time));
+  const idx = historyIndexAt(historyPreviewTime);
+  const snap = historySnapshots[idx];
+  const next = historySnapshots[idx + 1] || null;
+  const f = next && next.t > snap.t ? Math.max(0, Math.min(1, (historyPreviewTime - snap.t) / (next.t - snap.t))) : 0;
+  applyHistorySnapshot(snap, next, f);
+  historyAppliedIndex = idx;
+  simTimeSec = historyPreviewTime;
+  lastTimeMachineClockStr = "";
+  syncTimeMachineClock();
+  syncReverseUI();
+}
+function enterHistoryPreview() {
+  if (historyPreviewActive || !historySnapshots.length) return false;
+  captureHistorySnapshot(true);
+  historyLiveSnapshot = historySnapshots[historySnapshots.length - 1];
+  historyLiveSimTime = simTimeSec;
+  historyPreviewActive = true;
+  historyPreviewTime = historyLiveSnapshot.t;
+  return true;
+}
+function exitHistoryPreview(restoreLive) {
+  historyPlaying = false;
+  if (restoreLive && historyLiveSnapshot) {
+    historyPreviewActive = false; // allow apply + saves again after
+    applyHistorySnapshot(historyLiveSnapshot);
+    simTimeSec = historyLiveSimTime;
+  }
+  historyPreviewActive = false;
+  historyLiveSnapshot = null;
+  historyAppliedIndex = -1;
+  lastTimeMachineClockStr = "";
+  syncTimeMachineClock();
+  syncReverseUI();
+}
+function restoreHistoryPoint() {
+  if (!historyPreviewActive) return;
+  const idx = historyIndexAt(historyPreviewTime);
+  // Past moment becomes real: items that did not exist then are removed
+  // for good (not recycled), later history is dropped.
+  for (const id of [...historyHiddenIds]) {
+    const item = activeApparatusMap.get(id);
+    if (item) { scene.remove(item.group); item.deleted = true; activeApparatusMap.delete(id); }
+  }
+  historyHiddenIds.clear();
+  historySnapshots = historySnapshots.slice(0, idx + 1);
+  historyBytes = historySnapshots.reduce((a, s2) => a + s2.bytes, 0);
+  const restoredTime = historyPreviewTime;
+  historyPlaying = false;
+  historyPreviewActive = false;
+  historyLiveSnapshot = null;
+  simTimeSec = restoredTime;
+  historyLastSig = "";
+  saveBenchApparatus(); savePlacedTools();
+  captureHistorySnapshot(true);
+  lastTimeMachineClockStr = "";
+  syncTimeMachineClock();
+  syncReverseUI();
+  updateUI();
+}
+function syncReverseUI() {
+  const status = document.getElementById("tm-rev-status");
+  const scrub = document.getElementById("tm-rev-scrub");
+  const play = document.getElementById("tm-rev-play");
+  if (!status || !scrub) return;
+  const { start, end } = historyRange();
+  if (historyPreviewActive) {
+    status.textContent = `⏪ ${formatLabClock(historyPreviewTime)} / ${formatLabClock(end)}`;
+    scrub.value = end > start ? String(Math.round(((historyPreviewTime - start) / (end - start)) * 1000)) : "1000";
+  } else {
+    status.textContent = historySnapshots.length > 1 ? `Live · ${formatLabClock(end - start)} saved` : "Live";
+    scrub.value = "1000";
+  }
+  if (play) play.textContent = historyPlaying ? "⏸ Pause" : "⏪ Reverse";
+  const chipSpeed = document.getElementById("tm-chip-speed");
+  if (chipSpeed && historyPreviewActive) chipSpeed.textContent = "⏪";
+  else if (chipSpeed) chipSpeed.textContent = formatTimeScaleLabel(timeScale);
+}
+function tickHistoryReverse(rawDt) {
+  if (!historyPreviewActive || !historyPlaying) return;
+  const { start } = historyRange();
+  const next = historyPreviewTime - rawDt * historySpeed;
+  if (next <= start) { showHistoryAt(start); historyPlaying = false; syncReverseUI(); return; }
+  showHistoryAt(next);
+}
+function initHistoryReverseUI(el) {
+  const scrub = el.querySelector("#tm-rev-scrub");
+  const play = el.querySelector("#tm-rev-play");
+  play?.addEventListener("click", () => {
+    if (historyPlaying) { historyPlaying = false; syncReverseUI(); return; }
+    if (!enterHistoryPreview() && !historyPreviewActive) return;
+    const { start, end } = historyRange();
+    if (historyPreviewTime <= start + 0.001) historyPreviewTime = end;
+    historyPlaying = true;
+    showHistoryAt(historyPreviewTime);
+  });
+  scrub?.addEventListener("input", () => {
+    const frac = Number(scrub.value) / 1000; // read first: entering preview re-syncs the slider
+    if (!enterHistoryPreview() && !historyPreviewActive) return;
+    historyPlaying = false;
+    const { start, end } = historyRange();
+    showHistoryAt(start + frac * (end - start));
+  });
+  el.querySelector("#tm-rev-step-back")?.addEventListener("click", () => {
+    if (!enterHistoryPreview() && !historyPreviewActive) return;
+    historyPlaying = false;
+    const idx = Math.max(0, historyIndexAt(historyPreviewTime - 0.001) - (historyPreviewTime > historySnapshots[historyIndexAt(historyPreviewTime)]?.t + 0.001 ? 0 : 1));
+    showHistoryAt(historySnapshots[Math.max(0, idx)]?.t ?? historyPreviewTime);
+  });
+  el.querySelector("#tm-rev-step-fwd")?.addEventListener("click", () => {
+    if (!historyPreviewActive) return;
+    historyPlaying = false;
+    const idx = Math.min(historySnapshots.length - 1, historyIndexAt(historyPreviewTime) + 1);
+    showHistoryAt(historySnapshots[idx]?.t ?? historyPreviewTime);
+  });
+  el.querySelectorAll("[data-rev-speed]").forEach(btn => btn.addEventListener("click", () => {
+    historySpeed = Number(btn.dataset.revSpeed) || 0.5;
+    el.querySelectorAll("[data-rev-speed]").forEach(b => b.classList.toggle("is-active", b === btn));
+  }));
+  el.querySelector("#tm-rev-live")?.addEventListener("click", () => exitHistoryPreview(true));
+  el.querySelector("#tm-rev-restore")?.addEventListener("click", () => restoreHistoryPoint());
+  setInterval(() => captureHistorySnapshot(), HISTORY_INTERVAL_MS);
+  syncReverseUI();
+}
+if (typeof window !== "undefined") {
+  window.__labHistory = () => ({
+    snapshots: historySnapshots.length, bytes: historyBytes,
+    preview: historyPreviewActive, playing: historyPlaying, speed: historySpeed,
+    previewTime: historyPreviewTime, range: historyRange(),
+    items: [...activeApparatusMap.values()].filter(i => i.group.visible).map(i => ({
+      id: i.id, type: i.type, volumeMl: i.liquid?.volumeMl ?? null, tempC: i.liquid?.temperatureC ?? null,
+    })),
+  });
 }
 
 function renderLoop() {
@@ -22556,8 +22855,9 @@ function renderLoop() {
   // Time Machine (v2.6): lab time runs at timeScale × real time. simDt is
   // what every chemistry system consumes; dt stays real for camera,
   // rotation, toasts and the 5 Hz dock sync.
-  const simDt = dt * timeScale;
-  simTimeSec += Math.min(0.5, rawDt) * timeScale; // clock honest at low FPS
+  const simDt = historyPreviewActive ? 0 : dt * timeScale; // v2.38.0 reverse preview freezes live chemistry
+  if (!historyPreviewActive) simTimeSec += Math.min(0.5, rawDt) * timeScale; // clock honest at low FPS
+  tickHistoryReverse(rawDt);
 
   if (controls) { // v2.29.0 target anywhere; only +-500 float-safety
     controls.target.x = clampGroundX(controls.target.x);
