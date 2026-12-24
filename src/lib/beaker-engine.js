@@ -16980,6 +16980,10 @@ function updateApparatusActionDock(type) {
   const labelElem = $("#action-field-label");
   const selectElem = $("#apparatus-capacity-select");
   const primaryLabel = $("#primary-btn-label");
+  // v2.36.3 — exactly ONE visible Add/Use per equipment: Measuring uses
+  // this primary dock button; Heating/Storage use their info-box button.
+  const primaryBtn = $("#apparatus-primary-action-btn");
+  if (primaryBtn) primaryBtn.hidden = ["burner", "scale", "stirrer", "freezer"].includes(type) || isStorageType(type);
   // v2.19.1 — spatula steps already carry the dose; the shared select
   // above them was a duplicate that pushed PICK/DROP below the fold.
   const capField = selectElem?.closest(".action-dock-field");
@@ -17337,6 +17341,7 @@ const EQUIPMENT_INFO = {
 // Heating details ke top par bhi — tap/click se add, info phir bhi wahi.
 const EQUIPMENT_TOOL_TYPES = ["dropper", "spatula", "thermometer", "phmeter", "litmus", "gassyringe"];
 function equipmentAddLabel(type) {
+  if (type === "scale") return "Add Digital Balance to Bench";
   const name = EQUIPMENT_INFO[type]?.[0] || type;
   return EQUIPMENT_TOOL_TYPES.includes(type) ? `Use ${name}` : `Add ${name} to Bench`;
 }
@@ -17372,12 +17377,23 @@ function updateEquipmentInfo(type) {
   const info = EQUIPMENT_INFO[type];
   if (!info) return;
   const [title, what, use, how, exact, safety] = info;
+  // v2.36.3 — live v2.36.2 showed TWO Add buttons for balance/freezer
+  // (info box + details panel, one clipped). Exactly one now: the info
+  // box on the equipment's OWN page for Heating/Storage, and the primary
+  // dock button (below the size/dose controls) for Measuring equipment.
+  // Other pages reset to the tap prompt so no stale duplicate survives.
+  const pageId = ["burner", "scale", "stirrer", "freezer"].includes(type)
+    ? "#dock-page-heating"
+    : isStorageType(type) ? "#dock-page-storage" : "#dock-page-measuring";
+  const prompt = `<strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here. Press the green Add button for the selected equipment.</p>`;
   document.querySelectorAll(".equipment-info").forEach(box => {
+    if (!box.closest(pageId)) { box.innerHTML = prompt; return; }
+    const addBtn = pageId === "#dock-page-measuring" ? ""
+      : `<button class="action-btn-primary equipment-add-btn" type="button" data-add-type="${type}">＋ ${equipmentAddLabel(type)}</button>`;
     box.innerHTML = `<strong class="equipment-info-title">${title} — simple meaning</strong>`
       + `<p><b>What it is:</b> ${what}</p><p><b>Used for:</b> ${use}</p>`
       + `<p><b>How to use here:</b> ${how}</p><p><b>Exact value / limits:</b> ${exact}</p>`
-      + `<p><b>Safety:</b> ${safety}</p>`
-      + `<button class="action-btn-primary equipment-add-btn" type="button" data-add-type="${type}">＋ ${equipmentAddLabel(type)}</button>`;
+      + `<p><b>Safety:</b> ${safety}</p>` + addBtn;
   });
 }
 window.__labEquipmentInfo = () => Object.keys(EQUIPMENT_INFO);
