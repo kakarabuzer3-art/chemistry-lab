@@ -370,6 +370,8 @@ export interface BalanceTelemetry {
   densityGml: number;
   vesselMassG: number;
   sampleMassG: number;
+  contentsMassG: number;
+  displayBasis: "net" | "contents";
   addedMassG: number;
   grossMassG: number;
   tareOffsetG: number;
@@ -407,6 +409,7 @@ export function computeBalanceTelemetry({
   tareOffsetG = 0,
   addedMassG = 0,
   mountedVessel = null,
+  contentsMolesOverride = null,
 }: {
   maxCapacityG?: number;
   readabilityG?: number;
@@ -417,6 +420,7 @@ export function computeBalanceTelemetry({
   densityGml?: number;
   tareOffsetG?: number;
   addedMassG?: number;
+  contentsMolesOverride?: number | null;
   mountedVessel?: {
     type?: string;
     capacityMl?: number;
@@ -485,21 +489,36 @@ export function computeBalanceTelemetry({
 
   // Quantize to real balance readability step
   const qMassG = Math.round(netMassG / readabilityG) * readabilityG;
-  const displayValue = convertMassGramsToUnit(qMassG, unit.id, effM);
-  const displayFormatted = formatBalanceNumber(displayValue, unit.id, readabilityG);
-
-  const safeMolMassG = Math.max(0, sampleMassG + extraG); // contents only, never vessel glass
-  const moles = safeMolMassG / effM;
+  // v2.35.9 — chemical amount is CONTENTS ONLY. The main readout used to
+  // convert net mass (glass included, no tare) to mol, so an empty beaker
+  // read 6.2187 mol while the breakdown correctly said 0. Mass/force units
+  // stay net (gross - tare) like a real balance; mol/mmol/µmol/particles/Da
+  // never count vessel glass.
+  const contentsMassG = Math.max(0, sampleMassG + extraG);
+  const moles = contentsMolesOverride != null
+    ? Math.max(0, Number(contentsMolesOverride) || 0)
+    : contentsMassG / effM;
   const mmol = moles * 1000;
+  const chemicalUnit = ["mol", "mmol", "umol", "molecules", "u"].includes(unit.id);
+  const displayValue = unit.id === "mol" ? moles
+    : unit.id === "mmol" ? mmol
+    : unit.id === "umol" ? moles * 1e6
+    : unit.id === "molecules" ? moles * AVOGADRO
+    : unit.id === "u" ? contentsMassG * AVOGADRO
+    : convertMassGramsToUnit(qMassG, unit.id, effM);
+  const displayFormatted = formatBalanceNumber(displayValue, unit.id, readabilityG);
   const weightN = (qMassG / 1000) * STD_GRAVITY;
-  const molarityM = volumeMl > 0.001 ? moles / (volumeMl / 1000) : null;
+  // Molarity only for a real solute/gas amount — pure water is not "55 M".
+  const molarityM = volumeMl > 0.001 && (contentsMolesOverride != null || mountedVessel?.type === "gaschamber")
+    ? moles / (volumeMl / 1000) : null;
 
-  const primaryFormulaLine =
-    `n = m/M = ${safeMolMassG.toFixed(2)} g contents / ${effM.toFixed(2)} = ${moles.toFixed(4)} mol`;
+  const primaryFormulaLine = contentsMolesOverride != null
+    ? `n = ${moles.toFixed(4)} mol in contents · glass not counted`
+    : `n = m/M = ${contentsMassG.toFixed(2)} g contents / ${effM.toFixed(2)} = ${moles.toFixed(4)} mol`;
   const secondaryFormulaLine =
     molarityM != null
-      ? `C = n/V = ${molarityM.toFixed(3)} M · W = ${weightN.toFixed(4)} N`
-      : `W = m·g = ${weightN.toFixed(4)} N · N = ${formatSciValue(moles * AVOGADRO)}`;
+      ? `C = n/V = ${molarityM.toFixed(3)} M · W(net) = ${weightN.toFixed(4)} N`
+      : `W(net) = m·g = ${weightN.toFixed(4)} N · particles(contents) = ${formatSciValue(moles * AVOGADRO)}`;
 
   return {
     unit,
@@ -508,7 +527,9 @@ export function computeBalanceTelemetry({
     molarMassG: effM,
     densityGml: effDensity,
     vesselMassG: Number(vesselMassG.toFixed(2)),
-    sampleMassG: Number((sampleMassG + extraG).toFixed(3)),
+    sampleMassG: Number(contentsMassG.toFixed(3)),
+    contentsMassG: Number(contentsMassG.toFixed(3)),
+    displayBasis: chemicalUnit ? "contents" : "net",
     addedMassG: Number(extraG.toFixed(3)),
     grossMassG: Number(grossMassG.toFixed(3)),
     tareOffsetG: Number((Number(tareOffsetG) || 0).toFixed(3)),
@@ -523,7 +544,7 @@ export function computeBalanceTelemetry({
     mmol,
     moleculesFormatted: formatSciValue(moles * AVOGADRO),
     weightN,
-    daltonsFormatted: formatSciValue(Math.max(0, qMassG) * AVOGADRO, "Da"),
+    daltonsFormatted: formatSciValue(contentsMassG * AVOGADRO, "Da"), // contents only, like mol
     ounces: qMassG / 28.349523125,
     pounds: qMassG / 453.59237,
     volumeMl,

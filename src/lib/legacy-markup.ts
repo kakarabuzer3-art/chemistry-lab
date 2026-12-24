@@ -215,7 +215,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.35.8 · 2026-12-24</span>
+              <span class="version-text">v2.35.9 · 2026-12-24</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -1278,16 +1278,16 @@ export const legacyMarkup = `<main class="app-shell">
               <!-- All-Quantity Live Telemetry & Formula Substitution -->
               <div class="balance-telemetry-card" id="balance-telemetry-card">
                 <div class="balance-metrics-grid">
-                  <div><span>Grams (g)</span><strong id="bal-val-g">0.000 g</strong></div>
-                  <div><span>Kilograms (kg)</span><strong id="bal-val-kg">0.00000 kg</strong></div>
-                  <div><span>Milligrams (mg)</span><strong id="bal-val-mg">0.00 mg</strong></div>
-                  <div><span>Micrograms (µg)</span><strong id="bal-val-ug">0 µg</strong></div>
-                  <div><span>Moles (n = m/M)</span><strong id="bal-val-mol">0.0000 mol</strong></div>
-                  <div><span>Millimoles (mmol)</span><strong id="bal-val-mmol">0.00 mmol</strong></div>
-                  <div><span>Particles (N = n·Nₐ)</span><strong id="bal-val-molecules">0</strong></div>
-                  <div><span>Weight (W = m·g)</span><strong id="bal-val-force">0.000 N</strong></div>
+                  <div><span>Grams — net (g)</span><strong id="bal-val-g">0.000 g</strong></div>
+                  <div><span>Kilograms — net (kg)</span><strong id="bal-val-kg">0.00000 kg</strong></div>
+                  <div><span>Milligrams — net (mg)</span><strong id="bal-val-mg">0.00 mg</strong></div>
+                  <div><span>Micrograms — net (µg)</span><strong id="bal-val-ug">0 µg</strong></div>
+                  <div><span>Moles — contents (n = m/M)</span><strong id="bal-val-mol">0.0000 mol</strong></div>
+                  <div><span>Millimoles — contents (mmol)</span><strong id="bal-val-mmol">0.00 mmol</strong></div>
+                  <div><span>Particles — contents (N = n·Nₐ)</span><strong id="bal-val-molecules">0</strong></div>
+                  <div><span>Weight — net (W = m·g)</span><strong id="bal-val-force">0.000 N</strong></div>
                   <div><span>Molarity (C = n/V)</span><strong id="bal-val-molarity">—</strong></div>
-                  <div><span>Imperial (oz / lb)</span><strong id="bal-val-imperial">0.000 oz</strong></div>
+                  <div><span>Imperial — net (oz / lb)</span><strong id="bal-val-imperial">0.000 oz</strong></div>
                 </div>
                 <div class="balance-formula-equations">
                   <code id="bal-formula-line-1">n = m/M = 0.00 g / 18.02 = 0.0000 mol</code>

@@ -8011,6 +8011,18 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
     formula = SOLID_STOCK[dominantSolidId(mounted)]?.formula || formula;
     molarMassG = SOLID_STOCK[dominantSolidId(mounted)]?.molarMassG || molarMassG;
   }
+  // v2.35.9 — exact known-component moles: solute + undissolved piles + pan
+  // solid, each with its own molar mass (mixed piles no longer use only the
+  // dominant solid). Pure liquid keeps contents/M inside telemetry.
+  let contentsMolesOverride = soluteMoles;
+  const pileMoles = mounted ? Object.entries(mounted.solidPiles || {})
+    .reduce((s, [id, g]) => s + Math.max(0, Number(g) || 0) / (SOLID_STOCK[id]?.molarMassG || 58.44), 0) : 0;
+  const panMoles = panSolidG > 0
+    ? panSolidG / (SOLID_STOCK[scaleItem?.scaleState?.panSolid?.solidId]?.molarMassG || molarMassG) : 0;
+  if (pileMoles > 0 || panMoles > 0) {
+    contentsMolesOverride = (contentsMolesOverride || 0) + pileMoles + panMoles
+      + (st.addedMassG || 0) / molarMassG;
+  }
   const tel = computeBalanceTelemetry({
     maxCapacityG: capG,
     readabilityG: readG,
@@ -8018,15 +8030,9 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
     formula, substanceName, molarMassG, densityGml,
     tareOffsetG: st.tareOffsetG || 0,
     addedMassG: (st.addedMassG || 0) + panSolidG + pileOnlyG,
-    mountedVessel: mounted
+    mountedVessel: mounted,
+    contentsMolesOverride
   });
-  if (soluteMoles != null && mounted?.liquid?.volumeMl > 0) {
-    tel.moles = soluteMoles;
-    tel.mmol = soluteMoles * 1000;
-    tel.molarityM = soluteMoles / (mounted.liquid.volumeMl / 1000);
-    tel.primaryFormulaLine = `n = ${soluteMoles.toFixed(4)} mol solute in vessel`;
-    tel.secondaryFormulaLine = `C = n/V = ${tel.molarityM.toFixed(3)} M · W = ${tel.weightN.toFixed(4)} N`;
-  }
   // v2.15.11 — HOLD snapshots the reading; panel + LCD render the snapshot
   // until released (it used to only change the label).
   const holdKey = scaleItem?.id || "default";
@@ -8064,9 +8070,11 @@ function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
     ? { text: "OVERLOAD", bg: "#dc2626" }
     : st?.hold
       ? { text: "HOLD", bg: "#d97706" }
-      : (tel.tareOffsetG > 0
-        ? { text: "NET · TARE", bg: "#0284c7" }
-        : { text: "STABLE", bg: "#059669" });
+      : tel.displayBasis === "contents"
+        ? { text: "CONTENTS", bg: "#7c3aed" }
+        : (tel.tareOffsetG > 0
+          ? { text: "NET · TARE", bg: "#0284c7" }
+          : { text: "GROSS", bg: "#059669" });
   ctx.font = "bold 22px ui-monospace, monospace";
   const pillW = ctx.measureText(status.text).width + 28;
   ctx.fillStyle = status.bg;
@@ -8110,7 +8118,7 @@ function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
   ctx.fillStyle = "#6ee7b7";
   ctx.font = "18px ui-monospace, monospace";
   ctx.fillText(mounted
-    ? `Vessel ${tel.vesselMassG.toFixed(2)} g + Sample ${tel.sampleMassG.toFixed(2)} g = ${tel.grossMassG.toFixed(2)} g`
+    ? `Glass ${tel.vesselMassG.toFixed(2)} g + Contents ${tel.contentsMassG.toFixed(2)} g = Gross ${tel.grossMassG.toFixed(2)} g · Net ${tel.netMassG.toFixed(2)} g`
     : `n=${tel.moles.toFixed(4)} mol | ${tel.massKg.toFixed(4)} kg | W=${tel.weightN.toFixed(3)} N`, 20, 216);
 
   // Footer line 2: plain-language hint — the display teaches the next step,
@@ -8119,10 +8127,12 @@ function renderScaleLcdCanvas(canvas, ctx, scaleItem, tel, mounted) {
     ? "Over capacity — remove weight from the pan"
     : st?.hold
       ? "Reading frozen — press HOLD again to release"
-      : tel.tareOffsetG > 0
-        ? "NET weight — vessel zeroed by TARE"
-        : mounted
-          ? "Press TARE to zero the vessel · UNIT to change unit"
+      : tel.displayBasis === "contents"
+        ? "Chemical amount = contents only · glass not counted"
+        : tel.tareOffsetG > 0
+          ? "NET weight — vessel zeroed by TARE"
+          : mounted
+            ? "GROSS includes glass · press TARE to zero the vessel"
           : "Place a vessel on the pan to weigh it";
   ctx.fillStyle = "#7dd3fc";
   ctx.font = "17px ui-monospace, monospace";
@@ -8600,7 +8610,7 @@ function syncScaleControlRoomUI(force = false) {
 
   const scaleItem = getPrimaryScale();
   const { st, tel, mounted } = getActiveScaleTelemetry(scaleItem);
-  const sig = `${scaleItem?.id || "virt"}|${tel.displayFormatted}|${tel.unit.id}|${tel.formula}|${tel.molarMassG}|${tel.tareOffsetG}|${tel.addedMassG}|${tel.overload}|${st.hold}|${mounted?.id || "none"}`;
+  const sig = `${scaleItem?.id || "virt"}|${tel.displayFormatted}|${tel.unit.id}|${tel.formula}|${tel.molarMassG}|${tel.tareOffsetG}|${tel.addedMassG}|${tel.sampleMassG}|${tel.moles}|${tel.netMassG}|${tel.overload}|${st.hold}|${mounted?.id || "none"}`;
   if (!force && sig === lastScaleUiSig) return;
   lastScaleUiSig = sig;
 
@@ -8612,7 +8622,7 @@ function syncScaleControlRoomUI(force = false) {
 
   const pill = $("#balance-status-pill");
   if (pill) {
-    pill.textContent = tel.overload ? "OVERLOAD" : (st.hold ? "HOLD" : (tel.tareOffsetG > 0 ? "NET (TARE)" : "STABLE"));
+    pill.textContent = tel.overload ? "OVERLOAD" : (st.hold ? "HOLD" : (tel.displayBasis === "contents" ? "CONTENTS ONLY" : (tel.tareOffsetG > 0 ? "NET (TARE)" : "GROSS")));
     pill.classList.remove("is-overload", "is-hold");
     if (tel.overload) pill.classList.add("is-overload");
     else if (st.hold) pill.classList.add("is-hold");
@@ -8629,7 +8639,7 @@ function syncScaleControlRoomUI(force = false) {
   if (metaEl) {
     const capTxt = tel.maxCapacityG >= 1000 ? `${tel.maxCapacityG / 1000} kg` : `${tel.maxCapacityG} g`;
     // Itemised breakdown: every vessel's own weight + its contents, then the total.
-    metaEl.textContent = `Vessel ${tel.vesselMassG.toFixed(2)} g + Sample ${tel.sampleMassG.toFixed(2)} g = Gross ${tel.grossMassG.toFixed(2)} g · Tare ${tel.tareOffsetG.toFixed(2)} g · Max ${capTxt} (d = ${tel.readabilityG} g)`;
+    metaEl.textContent = `Glass ${tel.vesselMassG.toFixed(2)} g + Contents ${tel.contentsMassG.toFixed(2)} g = Gross ${tel.grossMassG.toFixed(2)} g · Tare ${tel.tareOffsetG.toFixed(2)} g · Net ${tel.netMassG.toFixed(2)} g · Max ${capTxt} (d = ${tel.readabilityG} g)`;
   }
 
   const holdBtn = $("#balance-hold-btn");
@@ -21345,7 +21355,7 @@ function bindEventListeners() {
       const { tel, mounted } = getActiveScaleTelemetry(sc);
       return { id: sc.id, mountedId: mounted?.id ?? null, panSolid: sc.scaleState?.panSolid ?? null,
         screen: (() => { if (!sc.group || !camera || !renderer) return null; const v = sc.group.position.clone(); v.y += 0.5; v.project(camera); const el = renderer.domElement; const rect = el.getBoundingClientRect(); return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * el.clientWidth), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * el.clientHeight) }; })(),
-        grossMassG: tel.grossMassG, netMassG: tel.netMassG, tareOffsetG: tel.tareOffsetG };
+        grossMassG: tel.grossMassG, netMassG: tel.netMassG, tareOffsetG: tel.tareOffsetG, vesselMassG: tel.vesselMassG, contentsMassG: tel.contentsMassG, moles: tel.moles, display: tel.displayFormatted, unit: tel.unit.id, basis: tel.displayBasis, particles: tel.moleculesFormatted, molarityM: tel.molarityM };
     }),
     toast: document.querySelector("#toast")?.textContent ?? "",
   });
