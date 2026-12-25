@@ -124,7 +124,7 @@ export const legacyMarkup = `<main class="app-shell">
     <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
       <header class="panel-header">
         <div class="panel-heading">
-          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.42.0</span></span>
+          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.43.0</span></span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
@@ -235,7 +235,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.42.0 · 2026-12-25</span>
+              <span class="version-text">v2.43.0 · 2026-12-25</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -368,7 +368,7 @@ export const legacyMarkup = `<main class="app-shell">
             </article>
 
 
-            <!-- Card: Smell Nose (v2.42.0) -->
+            <!-- Card: Smell Nose (v2.43.0) -->
             <article class="measuring-card" id="card-nose" data-type="nose" tabindex="0" role="button" aria-label="Select Smell Nose">
               <div class="card-header-row">
                 <div class="card-type-icon">
@@ -620,12 +620,12 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
 
 
-              <!-- Smell Nose Controls (v2.42.0) -->
+              <!-- Smell Nose Controls (v2.43.0) -->
               <div class="transfer-dose-section" id="nose-dock" hidden>
-                <div class="dose-subheading">Smell Nose — waft, never sniff directly</div>
-                <div class="spatula-load-line" id="nose-result-line" role="status">Select or click a vessel, then press WAFT. The screen cannot make a real smell — this describes the real scent of what is inside.</div>
+                <div class="dose-subheading">Smell Nose — pick it, dip over the mouth, it recognises</div>
+                <div class="spatula-load-line" id="nose-result-line" role="status">Pick the nose and move it over a beaker/equipment mouth — the nose recognises the smell, what is added inside, and real-world benefit/harm. Click vessel to park it at the rim, click bench to rest it. The screen cannot make a real smell — this describes the real scent.</div>
                 <div style="height:8px;background:rgba(255,255,255,.14);border-radius:99px;overflow:hidden;margin:8px 0"><div id="nose-intensity-bar" style="height:100%;width:0%;background:#d8b978;transition:width .35s"></div></div>
-                <button class="dock-action-btn pick-btn spatula-big-btn" id="nose-waft-btn" type="button">👃 WAFT — smell selected vessel</button>
+                <button class="dock-action-btn pick-btn spatula-big-btn" id="nose-waft-btn" type="button">👃 WAFT — nose recognises selected vessel</button>
                 <div class="dock-dropper-hint">Sealed cap/valve = no smell escapes. Empty = no smell. Dangerous gas = warning, do not sniff. In a real lab, waft air toward your nose with your hand — never put your nose over a chemical.</div>
               </div>
 

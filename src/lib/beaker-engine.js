@@ -977,6 +977,12 @@ let spatulaMountedContainerId = null; // v2.35.2 set on vessel/scale = stays the
 // --- LITMUS PAPER STATE (v2.21.0) ---
 let isLitmusToolActive = false;
 let isNoseToolActive = false; // v2.40.0 Smell Nose
+let isNoseHeld = false; // v2.43.0 physical nose in hand
+let nose3DGroup = null;
+let noseBenchPos = new THREE.Vector3(-1.6, 0.06, 2.45);
+let noseMountedContainerId = null;
+let noseTargetApparatus = null;
+let noseLastRecognizedId = null;
 let litmusBenchPos = new THREE.Vector3(1.35, 0.06, 2.45);
 let litmus3DGroup = null;
 let litmusStripMesh = null;      // the fresh strip in hand / resting
@@ -997,7 +1003,7 @@ const activeSolidStreams = [];       // falling grain-stream visuals
 // (the one tool in hand). Switching/Escape/card-off PARKS the tool resting
 // on the bench (or stays dipped/mounted in its vessel); only Backspace
 // (return to storage) removes a tool. Clicking a resting tool picks it up.
-const toolPlaced = { dropper: false, spatula: false, thermometer: false, phmeter: false, gassyringe: false, litmus: false };
+const toolPlaced = { dropper: false, spatula: false, thermometer: false, phmeter: false, gassyringe: false, litmus: false, nose: false };
 // v2.34.4 — ?fresh=1 = completely empty fresh experiment. It never reads
 // or writes the saved bench/tools keys, so the normal link always brings
 // the saved lab back untouched. Fresh work saves only to fresh keys.
@@ -1013,11 +1019,11 @@ function serializePlacedTools() {
         thermometer: [thermometerBenchPos.x, thermometerBenchPos.z],
         phmeter: [phMeterBenchPos.x, phMeterBenchPos.z],
         gassyringe: [gasSyringeBenchPos.x, gasSyringeBenchPos.z],
-  litmus: [litmusBenchPos.x, litmusBenchPos.z],
+  litmus: [litmusBenchPos.x, litmusBenchPos.z], nose: [noseBenchPos.x, noseBenchPos.z],
       },
       mounted: {
         dropper: pipetteMountedContainerId, thermometer: thermometerMountedContainerId,
-        phmeter: phMeterMountedContainerId, gassyringe: gasSyringeMountedContainerId, spatula: spatulaMountedContainerId,
+        phmeter: phMeterMountedContainerId, gassyringe: gasSyringeMountedContainerId, spatula: spatulaMountedContainerId, nose: noseMountedContainerId,
       },
       contents: { // v2.36.0 tool contents persist (were lost on reload)
         dropper: { volumeMl: pipetteVolumeMl, composition: pipetteChemComposition, tempC: pipetteTemperatureC, color: pipetteLiquidColor.getHex(), dose: selectedTransferDoseMl, reagent: selectedReagentChemId },
@@ -1111,6 +1117,14 @@ function parkToolResting(name) {
       else if (litmusDippedVesselId) poseLitmusStripInVessel(activeApparatusMap.get(litmusDippedVesselId));
       else if (litmusStripBenchPos) poseLitmusStripOnBench(litmusStripBenchPos);
     }
+  } else if (name === "nose") {
+    isNoseHeld = false; noseTargetApparatus = null;
+    if (nose3DGroup) {
+      const mItem = noseMountedContainerId ? activeApparatusMap.get(noseMountedContainerId) : null;
+      if (mItem && !mItem.deleted) poseNoseOnItem(mItem);
+      else { noseMountedContainerId = null; nose3DGroup.position.copy(noseBenchPos); nose3DGroup.rotation.set(0,0,0); }
+      nose3DGroup.visible = toolPlaced.nose;
+    }
   }
   savePlacedTools();
 }
@@ -1125,6 +1139,7 @@ function removeToolFromLab(name) {
   if (name === "phmeter") phMeterMountedContainerId = null;
   if (name === "gassyringe") gasSyringeMountedContainerId = null;
   if (name === "litmus") litmusDippedVesselId = null;
+  if (name === "nose") noseMountedContainerId = null;
   parkToolResting(name); // visible=false now that placed=false
   savePlacedTools();
 }
@@ -1135,7 +1150,7 @@ function restorePlacedTools() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(TOOLS_SAVE_KEY) || "null"); } catch {}
   if (!saved?.placed) return;
-  const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos, litmus: litmusBenchPos };
+  const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos, litmus: litmusBenchPos, nose: noseBenchPos };
   for (const name of Object.keys(toolPlaced)) {
     if (!saved.placed[name]) continue;
     toolPlaced[name] = true;
@@ -1152,6 +1167,7 @@ function restorePlacedTools() {
   mountOf("phmeter", id => { phMeterMountedContainerId = id; });
   mountOf("gassyringe", id => { gasSyringeMountedContainerId = id; });
   mountOf("spatula", id => { spatulaMountedContainerId = id; });
+  mountOf("nose", id => { noseMountedContainerId = id; });
   const ls = saved.litmusStrip; // v2.21.1 used strip restores with colour
   if (ls && toolPlaced.litmus) {
     litmusStripKind = ls.kind === "red" ? "red" : "blue";
@@ -12204,7 +12220,7 @@ function cancelCameraAnimation() {
 function syncOrbitInteractionLock() {
   if (!controls) return;
   controls.enabled = true;
-  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld || isPhMeterHeld || isSpatulaHeld || isLitmusHeld; // v2.21.1
+  const isPointerLocked = Boolean(activeDragSession) || isPipetteHeld || isThermometerHeld || isGasSyringeHeld || isPhMeterHeld || isSpatulaHeld || isLitmusHeld || isNoseHeld; // v2.43.0
   controls.enableRotate = !isPointerLocked;
   controls.enablePan = !isPointerLocked;
   // Always allow mouse-wheel zoom unless actively mid-drag on a 3D apparatus
@@ -17592,15 +17608,96 @@ function spawnScentParticles(item, intensity, danger) {
   }
   setTimeout(() => { layer.innerHTML = ""; }, 1900);
 }
-function waftSmellNose() {
-  isNoseToolActive = true;
-  const item = noseTargetItem();
+// v2.43.0 physical nose: nose recognises smell (smell does not chase nose)
+function noseCompositionText(item) {
+  if (!item) return "Nothing added yet.";
+  const parts = [];
+  const vol = item.liquid?.volumeMl ?? 0;
+  if (vol > 0.005) {
+    const comp = totalLiquidComposition(item);
+    const present = [...CHEM_SPECIES, "agcl", "cuoh2", "ag2o"].filter(k => comp[k] > 1e-12);
+    if (!present.length) parts.push(`Water ${vol.toFixed(0)} mL`);
+    for (const k of present) parts.push(`${CHEM_LABEL_BY_SPECIES[k] || k.toUpperCase()} ${(comp[k] / Math.max(0.001, vol / 1000)).toFixed(3)} mol/L in ${vol.toFixed(0)} mL`);
+    if (item.liquid?.pH != null) parts.push(`pH ${Number(item.liquid.pH).toFixed(2)}`);
+    parts.push(`${(item.liquid?.temperatureC ?? 21.5).toFixed(1)} °C`);
+  }
+  for (const [id, g] of Object.entries(item.solidPiles || {})) if (g > 0.001) parts.push(`${SOLID_STOCK[id]?.formula || id} solid ${g.toFixed(1)} g`);
+  if (item.gasState) { const comps = ensureGasComponents(item.gasState, item.preset?.capacityMl); for (const c of comps) { const sp = getGasChamberSpecById(c.specId); parts.push(`${sp.symbol} ${sp.name} gas`); } }
+  if (item.type === "cylinder") { const sp = getGasChamberSpecById(item.storageState?.specId); if (sp) parts.push(`${sp.symbol} ${sp.name} cylinder gas`); }
+  return parts.length ? "What is added: " + parts.join(" · ") + "." : "What is added: nothing — empty.";
+}
+function noseBenefitHarm(r) {
+  if (r.danger >= 2) return "Real-world harm: do NOT smell this directly — it can burn nose/throat/lungs or poison you. Benefit of smell here is only a warning; leave it and ventilate.";
+  if (r.danger === 1) return "Real-world: waft only, never nose over it. Smell helps you recognise it, but breathing it can irritate nose/throat; skin/eyes may burn.";
+  if (r.intensity > 0) return "Real-world: a gentle waft is enough to recognise it. Smelling gives no health benefit — it only tells you what it is.";
+  return "Real-world: no smell to gain from. No smell does not prove safe — check the label/pH, never taste or sniff unknown chemicals.";
+}
+function recognizeWithNose(item) {
   const r = computeScent(item);
+  r.composition = noseCompositionText(item);
+  r.benefitHarm = noseBenefitHarm(r);
+  r.note = [r.composition, r.benefitHarm, r.note].filter(Boolean).join(" ");
   syncNosePanel(r);
   spawnScentParticles(item, r.intensity, r.danger);
   return r;
 }
-window.__labNose = () => { const item = noseTargetItem(); return { active: isNoseToolActive, target: item?.id || null, scent: computeScent(item) }; };
+function initNose3DModel() {
+  if (nose3DGroup || !scene) return;
+  const group = new THREE.Group(); group.name = "SmellNose";
+  const skin = new THREE.MeshStandardMaterial({ color: 0xa96f45, roughness: 0.65 });
+  const skinDark = new THREE.MeshStandardMaterial({ color: 0x8f5a36, roughness: 0.7 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x3a2418, roughness: 0.9 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.3, metalness: 0.9 });
+  // stand so it rests like equipment on the bench
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.4, 0.07, 28), new THREE.MeshStandardMaterial({ color: 0x232a34, roughness: 0.5, metalness: 0.4 }));
+  base.position.y = 0.035; base.castShadow = true; group.add(base);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.42, 16), gold);
+  stem.position.set(0, 0.28, -0.18); group.add(stem);
+  // human nose: bridge sloping down to tip, nostril wings + dark nostrils
+  const bridge = new THREE.Mesh(new THREE.SphereGeometry(0.3, 24, 18), skin);
+  bridge.scale.set(0.55, 1.05, 0.6); bridge.position.set(0, 0.62, -0.08); bridge.rotation.x = 0.55; bridge.castShadow = true; group.add(bridge);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.21, 24, 18), skin);
+  tip.scale.set(1.15, 0.85, 1.05); tip.position.set(0, 0.4, 0.2); tip.castShadow = true; group.add(tip);
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.13, 18, 14), skinDark);
+    wing.scale.set(1, 0.75, 0.9); wing.position.set(side * 0.19, 0.36, 0.12); wing.castShadow = true; group.add(wing);
+    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 10), dark);
+    nostril.scale.set(1, 0.55, 1); nostril.position.set(side * 0.1, 0.3, 0.24); group.add(nostril);
+  }
+  group.position.copy(noseBenchPos);
+  group.visible = toolPlaced.nose;
+  group.traverse(c => { if (c.isMesh) c.frustumCulled = false; });
+  scene.add(group); nose3DGroup = group;
+}
+function poseNoseOnItem(item) {
+  if (!nose3DGroup || !item) return;
+  const hW = (item.preset?.heightMm || 120) * SCALE_FACTOR;
+  // nostrils just above the rim — dip to the mouth, never into liquid
+  nose3DGroup.position.set(item.position.x + 0.62, getVesselBaseY(item) + hW - 0.05, item.position.z);
+  nose3DGroup.rotation.set(0.35, -0.7, 0);
+  nose3DGroup.visible = true;
+}
+function toggleNoseTool(forceState) {
+  isNoseToolActive = typeof forceState === "boolean" ? forceState : !isNoseToolActive;
+  if (isNoseToolActive) {
+    toolPlaced.nose = true; isNoseHeld = true; noseMountedContainerId = null; noseLastRecognizedId = null;
+    initNose3DModel();
+    if (nose3DGroup) { nose3DGroup.visible = true; nose3DGroup.rotation.set(0.5, 0, 0); }
+    savePlacedTools();
+    const line = $("#nose-result-line");
+    if (line) line.textContent = "Nose is in your hand — move it over a beaker/equipment mouth. The nose will recognise the smell. Click vessel to park it there, click bench to rest it.";
+  } else { parkToolResting("nose"); }
+  $("#card-nose")?.classList.toggle("is-active", isNoseToolActive);
+  syncOrbitInteractionLock();
+  updateApparatusActionDock(activeApparatusType);
+}
+function waftSmellNose() {
+  if (!isNoseToolActive) toggleNoseTool(true);
+  const item = noseTargetItem();
+  if (item) { noseMountedContainerId = item.id; isNoseHeld = false; poseNoseOnItem(item); savePlacedTools(); }
+  return recognizeWithNose(item);
+}
+window.__labNose = () => { const item = noseTargetItem(); return { active: isNoseToolActive, held: isNoseHeld, placed: toolPlaced.nose, mounted: noseMountedContainerId, groupVisible: !!nose3DGroup?.visible, target: item?.id || null, scent: computeScent(item), composition: noseCompositionText(item) }; };
 
 // ── v2.42.0 ATOM FILTER LENS FULL LAYER (Abuzer) ──
 // Counts from actual composition/volume/moles. Boiling: whole H2O
@@ -17778,7 +17875,7 @@ const EQUIPMENT_INFO = {
   spatula: ["Spatula","A flat spoon for solid powder or crystals.","Moving exact grams of solid.","Choose solid and grams, press P to pick, D to drop.","Dose 0.1 g to 1000 g (1 kg). Freezing/breaking point: n/a — tool.","Never taste a chemical. Keep solid away from eyes."],
   thermometer: ["Thermometer","It tells how hot or cold something is.","Reading the exact temperature of liquid, air or flame.","Click a vessel to dip it. Read the display; it reads the thing it is inside.","Scale −10 °C to 110 °C on the stem; display reads the real medium. Freezing/breaking point: n/a for the tool itself.","Do not use it as a stirring rod in real life."],
   phmeter: ["pH Meter","It tells if a liquid is acid, neutral or base.","Exact pH reading. 7 is neutral, below 7 acid, above 7 base.","Click a vessel with liquid to dip the probe. Wait for STABLE.","Normal range pH 0–14; very concentrated liquid can read below 0 or above 14. Example: 0.1 M HCl reads 1.00, water 7.00, 0.1 M NaOH 13.00.","Never freeze the glass electrode; it can break below 0 °C."],
-  nose: ["Smell Nose","A nose that describes the scent of a chemical by wafting.","Learning what acids, bases, elements and gases smell like — safely.","Select a vessel, press WAFT. Scent particles rise and the panel describes the smell and how strong it is.","Intensity 0–5. Sealed cap/valve = 0, nothing escapes. Empty = 0. A screen cannot make a real smell — the words simulate the real scent.","Never sniff a chemical directly in real life. Waft only. Toxic or unknown gas: do not smell at all."],
+  nose: ["Smell Nose","A physical nose equipment that recognises a chemical by its smell.","Learning what acids, bases, elements and gases smell like — safely, and what is added inside.","Pick the nose, move it over a beaker/equipment mouth — it recognises the smell, what is added, and real-world benefit/harm. Click vessel to park it at the rim, click bench to rest it. WAFT button also works.","Intensity 0–5. Sealed cap/valve = 0, nothing escapes. Empty = 0. A screen cannot make a real smell — the words simulate the real scent.","Never sniff a chemical directly in real life. Waft only. Toxic or unknown gas: do not smell at all. No smell does not mean safe."],
   litmus: ["Litmus Paper","Paper that changes colour in acid or base.","Quick acid/base test, not exact pH.","Pick a strip, dip it in liquid, see the colour.","Blue turns red below about pH 4.5. Red turns blue above about pH 8.3. No change near neutral.","One strip, one test in real life."],
   funnel: ["Filter Funnel","A cone with filter paper that separates solid from liquid.","Filtration: liquid passes, solid stays on the paper.","Drag it onto a vessel mouth, choose source, press FILTER.",`100 mL funnel. ${_th("funnel")}`,"Wet paper tears easily in real life."],
   dish: ["Evaporating Dish","A shallow porcelain bowl.","Heating liquid away so crystals/solid remain.","Put liquid in, drag it on the burner, scoop the crystals after.",`100 mL and 250 mL. ${_th("dish")}`,"It gets very hot on the burner."],
@@ -17865,7 +17962,7 @@ window.__labEquipmentInfo = () => Object.keys(EQUIPMENT_INFO);
 
 function setApparatusType(type, resetCapacity = true) {
   activeApparatusType = type;
-  if (type !== "nose") isNoseToolActive = false; // v2.40.0
+  if (type !== "nose" && isNoseToolActive) toggleNoseTool(false); // v2.43.0 park, never despawn
   const isDropper = type === "dropper";
   const isThermometer = type === "thermometer";
   const isPhMeter = type === "phmeter";
@@ -17920,10 +18017,9 @@ function setApparatusType(type, resetCapacity = true) {
   } else if (type === "litmus") { // v2.21.0
     toggleLitmusTool(true);
     selectApparatus("litmus", { focus: false, render: false });
-  } else if (type === "nose") { // v2.40.0 — keep vessel selection as smell target
-    isNoseToolActive = true;
+  } else if (type === "nose") { // v2.43.0 physical nose in hand
+    toggleNoseTool(true);
     updateApparatusActionDock("nose");
-    syncNosePanel();
   } else if (isGasSyringe) {
     toggleGasSyringeTool(true);
     selectApparatus("gassyringe", { focus: false, render: false });
@@ -18682,7 +18778,7 @@ function onPointerDown(evt) {
   // pH probe dipped in the beaker you click) must not steal it and park
   // the held tool. Resting pickup only when hand is empty. Hit area is the
   // tool bounding box padded — thin stems/flat spatula are hard to click.
-  const anyToolHeld = isSpatulaHeld || isPhMeterHeld || isThermometerHeld || isPipetteHeld || isGasSyringeHeld || isLitmusHeld; // v2.21.1
+  const anyToolHeld = isSpatulaHeld || isPhMeterHeld || isThermometerHeld || isPipetteHeld || isGasSyringeHeld || isLitmusHeld || isNoseHeld; // v2.43.0
   const toolHit = (group) => {
     if (!group?.visible) return false;
     const hits = raycaster.intersectObject(group, true);
@@ -18701,6 +18797,26 @@ function onPointerDown(evt) {
     return true;
   };
 
+  // 0a-nose. Held nose: click vessel = park at rim + recognise; click bench = rest there. Resting nose click = pick up.
+  updateRaycasterFromPointer(evt);
+  if (isNoseToolActive && isNoseHeld && !activeDragSession) {
+    const hit = findApparatusUnderPointer(evt);
+    evt.preventDefault(); evt.stopImmediatePropagation();
+    if (hit?.record) {
+      selectApparatus(hit.record.id, { focus: false });
+      noseMountedContainerId = hit.record.id; isNoseHeld = false;
+      poseNoseOnItem(hit.record); recognizeWithNose(hit.record); savePlacedTools(); syncOrbitInteractionLock();
+    } else {
+      const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+      if (hitPt) { noseBenchPos.set(clampGroundX(hitPt.x), 0.06, clampGroundZ(hitPt.z)); noseMountedContainerId = null; isNoseHeld = false; parkToolResting("nose"); syncOrbitInteractionLock(); }
+    }
+    return;
+  }
+  if (!anyToolHeld && toolPlaced.nose && !isNoseHeld && nose3DGroup && nose3DGroup.visible && toolHit(nose3DGroup)) {
+    evt.preventDefault(); evt.stopImmediatePropagation();
+    toggleNoseTool(true);
+    return;
+  }
   // 0a-litmus. RESTING litmus tray/strip click = pick fresh strip (v2.21.1)
   updateRaycasterFromPointer(evt);
   if (!anyToolHeld && toolPlaced.litmus && !isLitmusHeld && litmus3DGroup && litmus3DGroup.visible
@@ -19698,6 +19814,24 @@ function updatePointerInteractions(evt) {
       if (v && !v.deleted) poseLitmusStripInVessel(v); else litmusDippedVesselId = null;
     } else if (litmusStripUsed && litmusStripBenchPos) poseLitmusStripOnBench(litmusStripBenchPos);
     if (litmus3DGroup) { litmus3DGroup.position.copy(litmusBenchPos); litmus3DGroup.visible = true; }
+  }
+  if (toolPlaced.nose && nose3DGroup && !isNoseHeld) {
+    const mItem = noseMountedContainerId ? activeApparatusMap.get(noseMountedContainerId) : null;
+    if (mItem && !mItem.deleted) poseNoseOnItem(mItem);
+    else { noseMountedContainerId = null; nose3DGroup.position.copy(noseBenchPos); nose3DGroup.rotation.set(0,0,0); nose3DGroup.visible = true; }
+  }
+  if (isNoseToolActive && nose3DGroup && isNoseHeld) {
+    const hit = findApparatusUnderPointer(evt);
+    if (hit?.record) {
+      noseTargetApparatus = hit.record;
+      poseNoseOnItem(hit.record);
+      if (noseLastRecognizedId !== hit.record.id) { noseLastRecognizedId = hit.record.id; recognizeWithNose(hit.record); }
+    } else {
+      noseTargetApparatus = null; noseLastRecognizedId = null;
+      const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55));
+      if (hitPt) { nose3DGroup.position.set(clampGroundX(hitPt.x), 0.35, clampGroundZ(hitPt.z)); nose3DGroup.rotation.set(0.5, 0, 0); nose3DGroup.visible = true; }
+    }
+    return;
   }
   if (isLitmusToolActive && litmusStripMesh && isLitmusHeld) {
     const hit = findApparatusUnderPointer(evt);
@@ -22141,6 +22275,11 @@ function bindEventListeners() {
         if (selectedApparatusId === "litmus") selectApparatus(null);
         return;
       }
+      if (isNoseToolActive || selectedApparatusId === "nose") {
+        evt.preventDefault(); toggleNoseTool(false); removeToolFromLab("nose");
+        if (selectedApparatusId === "nose") selectApparatus(null);
+        return;
+      }
       if (isPhMeterToolActive || selectedApparatusId === "phmeter") {
         evt.preventDefault();
         togglePhMeterTool(false);
@@ -22647,6 +22786,7 @@ function initScene() {
   initPipette3DModel();
   initSpatula3DModel(); // v2.17.0
   initLitmus3DModel(); // v2.21.0
+  initNose3DModel(); // v2.43.0
   initThermometer3DModel();
   initPhMeter3DModel();
   initGasSyringe3DModel();
