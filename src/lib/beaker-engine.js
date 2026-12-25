@@ -360,7 +360,7 @@ const CHEMICAL_PINK = 0xe11d48;  // Phenolphthalein / KMnO4
 // hydrolysis + water autoionisation) gives [H+]. Stock basis:
 //   Water pH 7.00; 0.1 M HCl pH 1.00; 0.1 M NaOH pH 13.00;
 //   0.1 M NaCl neutral; 0.1 M CuSO4 acidic (~pH 4.2, Cu2+ hydrolysis,
-//   effective Ka below); 0.1 M AgNO3 slightly acidic (~pH 5.5, effective
+//   effective Ka below); 0.1 M AgNO3 slightly acidic (~pH 6.35, effective
 //   Ka below). CuSO4/AgNO3 pH values are standard school-lab approximations,
 //   not a claim of analytical measurement.
 const REAGENT_STOCK = Object.freeze({
@@ -391,12 +391,12 @@ const SOLID_STOCK = Object.freeze({
 });
 
 function emptyChemComposition() {
-  return { hcl: 0, naoh: 0, nacl: 0, agno3: 0, cuso4: 0, sugar: 0 };
+  return { hcl: 0, naoh: 0, nacl: 0, agno3: 0, cuso4: 0, sugar: 0, agcl: 0, cuoh2: 0, ag2o: 0 }; // last three: precipitate solids (mol)
 }
 function cloneChemComposition(comp) {
   const out = emptyChemComposition();
   if (!comp) return out;
-  for (const key of CHEM_SPECIES) out[key] = Math.max(0, Number(comp[key]) || 0);
+  for (const key of [...CHEM_SPECIES, "agcl", "cuoh2", "ag2o"]) out[key] = Math.max(0, Number(comp[key]) || 0);
   return out;
 }
 function normalizeChemComposition(comp) {
@@ -407,20 +407,31 @@ function normalizeChemComposition(comp) {
     out.naoh -= neutralised;
     out.nacl += neutralised; // HCl + NaOH -> NaCl + H2O (foundation bookkeeping; no reaction FX yet)
   }
-  for (const key of CHEM_SPECIES) if (out[key] < 1e-15) out[key] = 0;
+  // Precipitation (v2.39.0): AgNO3+NaCl->AgCl(s), AgNO3+HCl->AgCl(s),
+  // CuSO4+2NaOH->Cu(OH)2(s), 2AgNO3+2NaOH->Ag2O(s). Soluble by-products
+  // (NaNO3/Na2SO4/HNO3 bookkeeping) stay in solution species where tracked.
+  let ppt = Math.min(out.agno3, out.nacl);
+  if (ppt > 0) { out.agno3 -= ppt; out.nacl -= ppt; out.agcl += ppt; }
+  ppt = Math.min(out.agno3, out.hcl);
+  if (ppt > 0) { out.agno3 -= ppt; out.hcl -= ppt; out.agcl += ppt; }
+  ppt = Math.min(out.cuso4, out.naoh / 2);
+  if (ppt > 0) { out.cuso4 -= ppt; out.naoh -= 2 * ppt; out.cuoh2 += ppt; }
+  ppt = Math.min(out.agno3, out.naoh) / 2;
+  if (ppt > 0) { out.agno3 -= 2 * ppt; out.naoh -= 2 * ppt; out.ag2o += ppt; }
+  for (const key of [...CHEM_SPECIES, "agcl", "cuoh2", "ag2o"]) if (out[key] < 1e-15) out[key] = 0;
   return out;
 }
 function addChemComposition(target, source, scale = 1) {
   const out = cloneChemComposition(target);
   if (!source) return normalizeChemComposition(out);
-  for (const key of CHEM_SPECIES) out[key] += Math.max(0, Number(source[key]) || 0) * scale;
+  for (const key of [...CHEM_SPECIES, "agcl", "cuoh2", "ag2o"]) out[key] += Math.max(0, Number(source[key]) || 0) * scale;
   return normalizeChemComposition(out);
 }
 function takeChemComposition(comp, fraction) {
   const f = Math.max(0, Math.min(1, Number(fraction) || 0));
   const taken = emptyChemComposition();
   if (!comp || f <= 0) return taken;
-  for (const key of CHEM_SPECIES) {
+  for (const key of [...CHEM_SPECIES, "agcl", "cuoh2", "ag2o"]) {
     taken[key] = Math.max(0, Number(comp[key]) || 0) * f;
     comp[key] = Math.max(0, (Number(comp[key]) || 0) - taken[key]);
   }
@@ -447,8 +458,9 @@ function deriveChemId(comp, volumeMl) {
 function chemCompositionLabel(comp, volumeMl) {
   const c = normalizeChemComposition(comp);
   const present = CHEM_SPECIES.filter(key => c[key] > 1e-12);
-  if (!present.length || !(volumeMl > 0)) return "Water";
-  return present.sort((a, b) => c[b] - c[a]).map(key => CHEM_LABEL_BY_SPECIES[key]).join(" + ");
+  const ppt = [["agcl", "AgCl precipitate"], ["cuoh2", "Cu(OH)₂ precipitate"], ["ag2o", "Ag₂O precipitate"]].filter(([k]) => c[k] > 1e-12).map(([, l]) => l);
+  if (!present.length && !ppt.length) return "Water";
+  return [...present.sort((a, b) => c[b] - c[a]).map(key => CHEM_LABEL_BY_SPECIES[key]), ...ppt].join(" + ") || "Water";
 }
 function computePhFromComposition(comp, volumeMl) {
   const volL = Math.max(0, Number(volumeMl) || 0) / 1000;
@@ -660,7 +672,7 @@ function checkGasMixtureReactions(chamber) {
       const c = find(r.id);
       return c ? (Number(c.moles) || 0) / r.coeff : 0;
     }));
-    if (!(extent > 0.0005)) return false;
+    if (!(extent > 1e-9)) return false;
     for (const r of reactants) {
       const c = find(r.id);
       if (c) c.moles = Math.max(0, (Number(c.moles) || 0) - r.coeff * extent);
@@ -1152,7 +1164,7 @@ function restorePlacedTools() {
       litmusStripMesh.material.color.setHex(LITMUS_COLORS[litmusLastResult.after]);
   }
   const tc = saved.contents;
-  if (tc?.dropper && toolPlaced.dropper) { pipetteVolumeMl = Math.max(0, Number(tc.dropper.volumeMl) || 0); pipetteChemComposition = cloneChemComposition(tc.dropper.composition); pipetteTemperatureC = Number(tc.dropper.tempC) || BURNER_THERMAL_MODEL.ambientC; if (Number.isFinite(tc.dropper.color)) pipetteLiquidColor.setHex(tc.dropper.color); selectedTransferDoseMl = tc.dropper.dose ?? selectedTransferDoseMl; selectedReagentChemId = tc.dropper.reagent || selectedReagentChemId; syncPipetteChemistry(); updatePipetteLiquidVisuals(); }
+  if (tc?.dropper && toolPlaced.dropper) { pipetteVolumeMl = Math.max(0, Number(tc.dropper.volumeMl) || 0); pipetteChemComposition = cloneChemComposition(tc.dropper.composition); pipetteTemperatureC = Number(tc.dropper.tempC) || BURNER_THERMAL_MODEL.ambientC; if (Number.isFinite(tc.dropper.color)) pipetteLiquidColor.setHex(tc.dropper.color); selectedTransferDoseMl = tc.dropper.dose ?? selectedTransferDoseMl; pipetteMaxCapacityMl = Math.max(pipetteMaxCapacityMl, pipetteVolumeMl, Number(selectedTransferDoseMl) || 0); selectedReagentChemId = tc.dropper.reagent || selectedReagentChemId; syncPipetteChemistry(); updatePipetteLiquidVisuals(); }
   if (tc?.spatula && toolPlaced.spatula) { spatulaLoad = { solidId: SOLID_STOCK[tc.spatula.load?.solidId] ? tc.spatula.load.solidId : null, grams: Math.max(0, Math.min(1000, Number(tc.spatula.load?.grams) || 0)) }; if (!spatulaLoad.solidId) spatulaLoad.grams = 0; spatulaDoseG = Number(tc.spatula.doseG) || spatulaDoseG; selectedSolidId = SOLID_STOCK[tc.spatula.solidId] ? tc.spatula.solidId : selectedSolidId; updateSpatulaVisuals(); }
   if (tc?.syringe && toolPlaced.gassyringe) { const g = tc.syringe.gas || {}; syringeGas = { specId: g.specId || null, moles: Math.max(0, Number(g.moles) || 0), tempC: Number(g.tempC) || BURNER_THERMAL_MODEL.ambientC }; if (!syringeGas.specId) syringeGas.moles = 0; selectedSyringeDoseMol = tc.syringe.doseMol ?? selectedSyringeDoseMol; updateGasSyringeVisuals(); }
   for (const name of Object.keys(toolPlaced)) if (toolPlaced[name]) parkToolResting(name);
@@ -1221,6 +1233,7 @@ function serializeBenchApparatus() {
       frozenFraction: _num(i.liquid.frozenFraction), chemId: i.liquid.chemId ?? "water",
       colorHex: i.liquid.color?.getHex?.() ?? null,
       chemComposition: { ...(i.liquid.chemComposition || {}) },
+      layers: i.liquid.layers ? { volumeMl: _num(i.liquid.layers.volumeMl), colorHex: i.liquid.layers.color?.getHex?.() ?? null, chemComposition: { ...(i.liquid.layers.chemComposition || {}) } } : null,
       indicator: i.liquid.indicator ?? null,
     } : null,
     solidPiles: { ...(i.solidPiles || {}) },
@@ -1255,6 +1268,11 @@ function applyRestoredApparatusState(record, saved) {
         record.liquid.chemComposition = normalizeChemComposition(saved.liquid.chemComposition);
       }
       record.liquid.indicator = saved.liquid.indicator ?? null;
+      if (saved.liquid.layers && _num(saved.liquid.layers.volumeMl) > 0) {
+        record.liquid.layers = { volumeMl: Math.min(record.liquid.volumeMl, _num(saved.liquid.layers.volumeMl)),
+          color: new THREE.Color(Number.isFinite(saved.liquid.layers.colorHex) ? saved.liquid.layers.colorHex : 0xbae6fd),
+          chemComposition: normalizeChemComposition(saved.liquid.layers.chemComposition || {}) };
+      } else record.liquid.layers = null;
     }
     if (saved.solidPiles && typeof saved.solidPiles === "object") {
       record.solidPiles = {};
@@ -6389,6 +6407,7 @@ function updateApparatusLiquid(item) {
     oldGroup.userData.layerMaterial.dispose?.();
   }
   oldGroup?.userData?.swirl?.mat?.dispose?.();
+  oldGroup?.userData?.wallSwirl?.mat?.dispose?.(); // shared texture kept
   const layerVol = liquid.layers?.volumeMl ?? 0;
   const mainVol = Math.max(0, liquid.volumeMl - layerVol);
   const layerArg = liquid.layers ? { colorHex: liquid.layers.color.getHex(), volumeMl: layerVol } : null;
@@ -8126,9 +8145,9 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
   let soluteMoles = null;
   if (mounted?.liquid && mounted.liquid.volumeMl > 0) {
     const comp = totalLiquidComposition(mounted);
-    const MOLAR = { hcl: 36.46, naoh: 40.0, nacl: 58.44, agno3: 169.87, cuso4: 159.61, sugar: 342.30 };
+    const MOLAR = { hcl: 36.46, naoh: 40.0, nacl: 58.44, agno3: 169.87, cuso4: 159.61, sugar: 342.30, agcl: 143.32, cuoh2: 97.56, ag2o: 231.74 };
     let soluteMassG = 0; soluteMoles = 0; let dominant = null;
-    for (const k of CHEM_SPECIES) {
+    for (const k of [...CHEM_SPECIES, "agcl", "cuoh2", "ag2o"]) {
       soluteMassG += (comp[k] || 0) * MOLAR[k];
       soluteMoles += comp[k] || 0;
       if (!dominant || comp[k] > comp[dominant]) dominant = k;
@@ -11962,7 +11981,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
         }
       : null,
     storageState: preset.type === "cylinder"
-      ? { specId: "gas:oxygen", moles: CYLINDER_FULL_MOLES, valveOpen: false } // v2.25.0 full 1 L @ 10 atm
+      ? { specId: (typeof document !== "undefined" && document.querySelector("#cylinder-gas-select")?.value) || "gas:oxygen", moles: CYLINDER_FULL_MOLES, valveOpen: false }
       : isCapStorageType(preset.type)
         ? { capClosed: false } // born open, ready to store; user seals it
         : null
@@ -13990,7 +14009,8 @@ function tickDissolving(simDt) {
           if (dg <= 1e-6) continue;
           liq.temperatureC = Math.max(0, tempC - (dg * 334) / (liq.volumeMl * 4.18));
         } else {
-          // Ice alone in a vessel melts slowly from room warmth.
+          // Ice alone melts only above 0 °C (never inside a cold freezer).
+          if (tempC <= 0.01) continue;
           dg = Math.min(pileG, 0.03 * simDt * (tempC > 1 ? 1 : 0.25));
           if (dg <= 1e-6) continue;
           liq.temperatureC = 1.5; // meltwater is near 0 °C, not room temperature
@@ -15358,7 +15378,7 @@ const PH_CURATED = {
       ["Liquid", "Boric acid", "H₃BO₃", "0.1 M in water", "~5.1", "typical", "A very weak acid — only a few molecules give H⁺."],
       ["Liquid", "Borax solution", "Na₂B₄O₇", "0.1 M in water", "~9.2", "typical", "Borate takes H⁺ from water, so the solution is alkaline. Used as a pH buffer."]],
   C: [["Solid", "Graphite / diamond", "C", "pure solid, insoluble", "Not applicable", "na", "Carbon does not dissolve in water, so no pH."],
-      ["Gas", "Carbon dioxide in water", "CO₂", "gas dissolved, saturated", "~3.9", "typical", "CO₂ + water makes weak carbonic acid. This is why rain is slightly acidic."],
+      ["Gas", "Carbon dioxide in water", "CO₂", "gas dissolved, saturated", "~3.9", "typical", "CO₂ + water makes weak carbonic acid. Saturated at 1 atm CO₂; rain in air equilibrium is ~pH 5.6."],
       ["Liquid", "Sodium carbonate", "Na₂CO₃", "0.1 M in water", "~11.6", "typical", "Carbonate takes H⁺ from water — a clear alkaline solution."],
       ["Liquid", "Ethanoic acid (vinegar acid)", "CH₃COOH", "0.1 M in water", "~2.9", "typical", "Weak acid: only about 1 in 75 molecules gives H⁺."]],
   N: [["Gas", "Nitrogen gas", "N₂", "pure gas", "Not applicable", "na", "N₂ does not react with water, so it cannot change pH."],
@@ -15396,7 +15416,7 @@ const PH_CURATED = {
       ["Liquid", "Potassium nitrate", "KNO₃", "0.1 M in water", "7.00", "exact", "Salt of strong acid + strong base — neutral."]],
   Ca: [["Solid", "Calcium metal", "Ca", "pure solid", "Not applicable", "na", "The metal has no pH; with water it makes Ca(OH)₂."],
        ["Liquid", "Calcium hydroxide (limewater)", "Ca(OH)₂", "saturated solution", "~12.4", "typical", "Only a little dissolves, but it is a strong base — limewater turns milky with CO₂."],
-       ["Solid", "Calcium carbonate (chalk/limestone)", "CaCO₃", "solid in water", "Not applicable", "na", "Almost insoluble — the solid itself has no pH. It neutralises acids instead."]],
+       ["Solid", "Calcium carbonate (chalk/limestone)", "CaCO₃", "saturated solution", "~9–10", "typical", "Almost insoluble, but the saturated solution is alkaline. It neutralises acids."]],
   Ti: [["Solid", "Titanium metal / oxide", "Ti / TiO₂", "pure solid, insoluble", "Not applicable", "na", "TiO₂ is the white pigment in paint — it does not dissolve."],
        ["Liquid", "Titanium(IV) chloride", "TiCl₄", "mixed with water", "~1–2", "typical", "It hydrolyses violently, releasing HCl — strongly acidic fumes."]],
   V: [["Solid", "Vanadium metal", "V", "pure solid, insoluble", "Not applicable", "na", "The metal does not dissolve in water."],
@@ -15427,7 +15447,7 @@ const PH_CURATED = {
   Sr: [["Solid", "Strontium metal", "Sr", "pure solid", "Not applicable", "na", "The metal has no pH; with water it makes Sr(OH)₂."],
        ["Liquid", "Strontium hydroxide", "Sr(OH)₂", "saturated solution", "~12.7", "typical", "A strong base, but only a little dissolves."]],
   Ag: [["Solid", "Silver metal", "Ag", "pure solid", "Not applicable", "na", "Silver does not react with plain water."],
-       ["Liquid", "Silver nitrate", "AgNO₃", "0.1 M in water", "~5.5", "typical", "Ag⁺ hydrolyses weakly — mildly acidic. Same as this lab's AgNO₃."]],
+       ["Liquid", "Silver nitrate", "AgNO₃", "0.1 M in water", "~6.35", "typical", "Ag⁺ hydrolyses weakly — mildly acidic. Same as this lab's AgNO₃."]],
   Cd: [["Solid", "Cadmium metal", "Cd", "pure solid", "Not applicable", "na", "The metal has no pH — and it is poisonous."],
        ["Liquid", "Cadmium sulfate", "CdSO₄", "0.1 M in water", "~5–6", "typical", "Cd²⁺ hydrolyses weakly — mildly acidic."]],
   Sn: [["Solid", "Tin metal", "Sn", "pure solid", "Not applicable", "na", "Tin coats food cans because water does not attack it."],
@@ -15984,10 +16004,10 @@ function updatePhHud() {
       const comp = totalLiquidComposition(target);
       // v2.15.11 honesty: precipitation pairs and unmixed layers make the
       // whole-vessel pH approximate until the reaction step lands.
-      const precip = (comp.cuso4 > 1e-9 && comp.naoh > 1e-9) || (comp.agno3 > 1e-9 && comp.nacl > 1e-9) || (comp.agno3 > 1e-9 && comp.naoh > 1e-9) || (comp.agno3 > 1e-9 && comp.hcl > 1e-9);
+      const precip = comp.agcl > 1e-9 || comp.cuoh2 > 1e-9 || comp.ag2o > 1e-9;
       const layered = !!target.liquid.layers && target.liquid.layers.volumeMl > 0.005;
       liquidEl.textContent = `${chemCompositionLabel(comp, target.liquid.volumeMl)} · ${formatVolume(target.liquid.volumeMl, false)}`
-        + (precip ? " · precipitate reaction not modelled — pH approx" : layered ? " · unmixed layers — pH is whole-vessel average" : "")
+        + (precip ? " · precipitate formed — pH of remaining solution" : layered ? " · unmixed layers — pH is whole-vessel average" : "")
         + (phProbeAtRisk ? " · ⚠ below 0 °C — pH bulb can crack, remove probe" : "");
     } else {
       liquidEl.textContent = "Click a vessel with liquid to dip the probe";
@@ -17454,6 +17474,7 @@ function equipmentAddLabel(type) {
   return EQUIPMENT_TOOL_TYPES.includes(type) ? `Use ${name}` : `Add ${name} to Bench`;
 }
 function primaryAddEquipment(type) {
+  if (typeof historyPreviewActive !== "undefined" && historyPreviewActive) { const st = document.getElementById("tm-rev-status"); if (st) st.textContent = "Reverse preview — Resume live to add"; return; }
   if (!EQUIPMENT_INFO[type]) return null;
   if (type === "dropper") { setApparatusType("dropper"); return null; }
   if (type === "spatula") { setApparatusType("spatula"); return null; }
@@ -21752,6 +21773,8 @@ function bindEventListeners() {
 
     // 1. Backspace: RETURN TO STORAGE DOCK / SHELF (Wapis lab se hat kar apni jagah par wapis chala jaye)
     if (evt.key === "Backspace" || evt.code === "Backspace") {
+      if (evt.repeat) return;
+      if (typeof historyPreviewActive !== "undefined" && historyPreviewActive) { const st = document.getElementById("tm-rev-status"); if (st) st.textContent = "Reverse preview — Resume live to change"; return; }
       if (isSpatulaToolActive || selectedApparatusId === "spatula") { // v2.17.0
         evt.preventDefault();
         toggleSpatulaTool(false);
@@ -21810,6 +21833,8 @@ function bindEventListeners() {
 
     // 2. Delete: PERMANENTLY REMOVE / SEND TO RECYCLE BIN (Khatam / Delete ho jaye)
     if (evt.key === "Delete" || evt.code === "Delete") {
+      if (evt.repeat) return;
+      if (typeof historyPreviewActive !== "undefined" && historyPreviewActive) { const st = document.getElementById("tm-rev-status"); if (st) st.textContent = "Reverse preview — Resume live to change"; return; }
       // v2.14.11 — Delete on a selected TOOL falls back to the last selected
       // vessel: one stem-click must not turn Delete into "remove the
       // dropper and flush its contents". (lastSelectedApparatusId is only
@@ -21930,6 +21955,8 @@ function bindEventListeners() {
     }
 
     if (evt.key === "+" || evt.key === "=") {
+      if (evt.repeat) return;
+      if (typeof historyPreviewActive !== "undefined" && historyPreviewActive) return;
       evt.preventDefault();
       if (activeApparatusType === "phmeter") {
         return;
@@ -22405,8 +22432,9 @@ function toggleTimeMachineRunning() {
   setTimeScale(timeScale === 0 ? (timeScaleBeforePause > 0 ? timeScaleBeforePause : 1) : 0);
 }
 function resetTimeMachineClock() {
-  // A fresh experiment starts at Lab 00:00 — only the clock resets, nothing else.
+  if (typeof historyPreviewActive !== "undefined" && historyPreviewActive) return; // Resume live first
   simTimeSec = 0;
+  try { historySnapshots = []; historyBytes = 0; historyLastSig = ""; captureHistorySnapshot(true); } catch {}
   lastTimeMachineClockStr = "";
   syncTimeMachineClock();
 }
@@ -22459,16 +22487,22 @@ function initTimeMachineUI() {
           <button type="button" id="tm-rev-step-back" title="Step one saved moment back">⏮</button>
           <button type="button" id="tm-rev-play" class="tm-rev-play" title="Play the lab backwards in slow motion">⏪ Reverse</button>
           <button type="button" id="tm-rev-step-fwd" title="Step one saved moment forward">⏭</button>
+        </div>
+        <div class="tm-rev-row tm-rev-speed-row">
           <span class="tm-rev-speeds" role="group" aria-label="Reverse speed">
           <button type="button" data-rev-speed="0.25" title="Reverse at quarter speed">¼×</button>
           <button type="button" data-rev-speed="0.5" class="is-active" title="Reverse at half speed">½×</button>
-          <button type="button" data-rev-speed="1" title="Reverse at real speed">1×</button></span>
+          <button type="button" data-rev-speed="1" title="Reverse at real speed">1×</button>
+          <button type="button" data-rev-speed="2" title="Reverse 2 times faster">2×</button>
+          <button type="button" data-rev-speed="3" title="Reverse 3 times faster">3×</button>
+          <button type="button" data-rev-speed="4" title="Reverse 4 times faster">4×</button>
+          <button type="button" data-rev-speed="5" title="Reverse 5 times faster">5×</button></span>
         </div>
         <div class="tm-rev-row">
           <button type="button" id="tm-rev-live" title="Leave reverse and return to the live lab">▶ Resume</button>
           <button type="button" id="tm-rev-restore" class="tm-rev-restore" title="Make this past moment the real lab now — later moments are removed">↩ Restore</button>
         </div>
-        <p class="tm-rev-hint">Orbit freely while it replays · saved every ½ sec</p>
+        <p class="tm-rev-hint">Orbit freely · this session only, last ~3 min · bin/shards not replayed</p>
       </div>
       <p class="tm-hint"><b>What it is:</b> lab clock speed. 1× is real time; 50× makes 1 real second = 50 lab seconds. Heating · cooling · freezing · boiling · reactions — everything in the lab runs at this speed. Camera and rotation stay real-time.</p>
     </div>
@@ -22576,7 +22610,8 @@ let historyBytes = 0;
 let historyLastSig = "";
 let historyPreviewActive = false;
 let historyPlaying = false;
-let historySpeed = 0.5;
+let historySpeed = (() => { try { const v = Number(localStorage.getItem("lab_rev_speed")); return [0.25,0.5,1,2,3,4,5].includes(v) ? v : 0.5; } catch { return 0.5; } })();
+let historyRestoreArmedUntil = 0;
 let historyPreviewTime = 0;
 let historyLiveSnapshot = null;
 let historyLiveSimTime = 0;
@@ -22793,8 +22828,8 @@ function initHistoryReverseUI(el) {
   play?.addEventListener("click", () => {
     if (historyPlaying) { historyPlaying = false; syncReverseUI(); return; }
     if (!enterHistoryPreview() && !historyPreviewActive) return;
-    const { start, end } = historyRange();
-    if (historyPreviewTime <= start + 0.001) historyPreviewTime = end;
+    const { start } = historyRange();
+    if (historyPreviewTime <= start + 0.001) { const st = el.querySelector("#tm-rev-status"); if (st) st.textContent = "At the start — scrub forward or Resume"; return; }
     historyPlaying = true;
     showHistoryAt(historyPreviewTime);
   });
@@ -22812,17 +22847,23 @@ function initHistoryReverseUI(el) {
     showHistoryAt(historySnapshots[Math.max(0, idx)]?.t ?? historyPreviewTime);
   });
   el.querySelector("#tm-rev-step-fwd")?.addEventListener("click", () => {
-    if (!historyPreviewActive) return;
+    if (!historyPreviewActive) { const st = el.querySelector("#tm-rev-status"); if (st) st.textContent = "Already live — step back first"; return; }
     historyPlaying = false;
     const idx = Math.min(historySnapshots.length - 1, historyIndexAt(historyPreviewTime) + 1);
     showHistoryAt(historySnapshots[idx]?.t ?? historyPreviewTime);
   });
   el.querySelectorAll("[data-rev-speed]").forEach(btn => btn.addEventListener("click", () => {
     historySpeed = Number(btn.dataset.revSpeed) || 0.5;
+    try { localStorage.setItem("lab_rev_speed", String(historySpeed)); } catch {}
     el.querySelectorAll("[data-rev-speed]").forEach(b => b.classList.toggle("is-active", b === btn));
   }));
+  el.querySelectorAll("[data-rev-speed]").forEach(b => b.classList.toggle("is-active", Number(b.dataset.revSpeed) === historySpeed));
   el.querySelector("#tm-rev-live")?.addEventListener("click", () => exitHistoryPreview(true));
-  el.querySelector("#tm-rev-restore")?.addEventListener("click", () => restoreHistoryPoint());
+  el.querySelector("#tm-rev-restore")?.addEventListener("click", (ev) => {
+    if (!historyPreviewActive) { const st = el.querySelector("#tm-rev-status"); if (st) st.textContent = "Scrub back first, then Restore"; return; }
+    if (Date.now() > historyRestoreArmedUntil) { historyRestoreArmedUntil = Date.now() + 3000; ev.currentTarget.textContent = "Tap again to restore"; setTimeout(() => { const b = el.querySelector("#tm-rev-restore"); if (b) b.textContent = "↩ Restore"; }, 3100); return; }
+    historyRestoreArmedUntil = 0; ev.currentTarget.textContent = "↩ Restore"; restoreHistoryPoint();
+  });
   setInterval(() => captureHistorySnapshot(), HISTORY_INTERVAL_MS);
   syncReverseUI();
 }
@@ -23086,12 +23127,12 @@ function renderLoop() {
       } else {
         heatCapacityJperC = Math.max(30, emptyMassG * BURNER_THERMAL_MODEL.glassCp);
       }
-      const heatLossW = BURNER_THERMAL_MODEL.heatLossWPerC * Math.max(0, curT - BURNER_THERMAL_MODEL.ambientC);
+      const heatLossW = BURNER_THERMAL_MODEL.heatLossWPerC * (curT - BURNER_THERMAL_MODEL.ambientC); // signed: cold gains room heat gradually
       const netPowerW = totalHeatW - heatLossW;
       const dT = (netPowerW / heatCapacityJperC) * simDt;
       const nextT = curT > maxCapTempC
         ? curT + (maxCapTempC - curT) * Math.min(1, simDt * 0.14)
-        : Math.max(BURNER_THERMAL_MODEL.ambientC, Math.min(maxCapTempC, curT + dT));
+        : Math.min(maxCapTempC, curT + dT);
       // v2.15.11 — always assign: the old >0.0005 °C/frame gate discarded
       // slow heating forever (5 L water at net 500 W never warmed).
       if (nextT !== curT) {
@@ -23433,6 +23474,7 @@ function renderLoop() {
 }
 
 function disposeLabStage() {
+  try { if (!(typeof historyPreviewActive !== "undefined" && historyPreviewActive)) { saveBenchApparatus(); savePlacedTools(); } } catch {}
   stopAllStirrerHums(); // v2.14.22 — no hum outlives the stage
   cancelCameraAnimation();
   if (animFrameId) {
