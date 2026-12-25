@@ -1240,7 +1240,7 @@ function serializeBenchApparatus() {
     id: i.id, type: i.type, capacityMl: i.capacityMl,
     position: { x: _num(i.position?.x), z: _num(i.position?.z) },
     baseY: _num(i.baseY),
-    mountedOnBurnerId: i.mountedOnBurnerId ?? null,
+    mountedOnBurnerId: i.mountedOnBurnerId ?? null, isBoiling: !!i.isBoiling, boilRateGPerSec: _num(i.boilRateGPerSec),
     mountedOnScaleId: i.mountedOnScaleId ?? null,
     mountedOnStirrerId: i.mountedOnStirrerId ?? null,
     mountedOnFreezerId: i.mountedOnFreezerId ?? null,
@@ -1275,6 +1275,7 @@ function applyRestoredApparatusState(record, saved) {
     record.mountedOnStirrerId = saved.mountedOnStirrerId ?? null;
     record.mountedOnFreezerId = saved.mountedOnFreezerId ?? null;
     record.seatedOnVesselId = saved.seatedOnVesselId ?? null; // v2.22.0
+    record.isBoiling = !!saved.isBoiling; record.boilRateGPerSec = Math.max(0, _num(saved.boilRateGPerSec)); // v2.44.0 reverse flow state
     if (record.liquid && saved.liquid) {
       record.liquid.volumeMl = Math.max(0, Math.min(record.capacityMl || 1e9, _num(saved.liquid.volumeMl)));
       record.liquid.temperatureC = _num(saved.liquid.temperatureC, 21.5);
@@ -17504,10 +17505,10 @@ function scentIntensityLabel(n) {
 }
 function noseTargetItem() {
   const sel = selectedApparatusId ? activeApparatusMap.get(selectedApparatusId) : null;
-  if (sel && !sel.deleted) return sel;
+  if (sel && !sel.deleted && sel.group?.visible !== false) return sel;
   const last = lastSelectedApparatusId ? activeApparatusMap.get(lastSelectedApparatusId) : null;
-  if (last && !last.deleted) return last;
-  const all = getAllActiveApparatus().filter(it => !it.deleted);
+  if (last && !last.deleted && last.group?.visible !== false) return last;
+  const all = getAllActiveApparatus().filter(it => !it.deleted && it.group?.visible !== false); // v2.44.0 reverse-hidden vessels are not in this moment
   return all.find(it => (it.liquid?.volumeMl ?? 0) > 0.005 || solidPileTotalG(it) > 0 || (it.gasState?.components?.length ?? 0) > 0 || it.type === "cylinder") || all[0] || null;
 }
 function computeScent(item) {
@@ -17732,7 +17733,7 @@ const SUBSTANCE_FORMULA = {
   "solid:cuso4":{label:"CuSO₄·5H₂O crystals",atoms:{Cu:1,S:1,O:9,H:10},molar:249.68},
   "solid:ice":{label:"H₂O ice",atoms:{H:2,O:1},molar:18.015},
 };
-let atomLensOn = false, atomLensElectrons = false, atomLensLastMs = 0;
+let atomLensOn = false, atomLensElectrons = false, atomLensLastMs = 0, atomLensDetailsOpen = false, atomLensLegendOpen = false, atomLensLegendSig = ""; // v2.44.0 detail is opt-in, layer itself stays light
 function formulaElectrons(atoms){return Object.entries(atoms).reduce((a,[e,n])=>a+(ATOM_Z[e]||0)*n,0);}
 function formulaAtomCount(atoms){return Object.values(atoms).reduce((a,n)=>a+n,0);}
 function parseFormulaAtoms(symbol){
@@ -17784,14 +17785,19 @@ function summariseRows(rows){
   return {list,mol,atoms:atomsMol*AVOGADRO,electrons:electronsMol*AVOGADRO,elements};
 }
 function atomLensData(){
-  const items=getAllActiveApparatus().filter(it=>!it.deleted);
+  const items=getAllActiveApparatus().filter(it=>!it.deleted && it.group?.visible !== false); // v2.44.0 preview-hidden = not emitted/present at that time
   const perItem=[]; const envRows={};
   for(const item of items){
     const rows=itemSubstanceRows(item); const sum=summariseRows(rows);
     if(sum.mol<=0) continue;
     for(const r of sum.list) addSubstance(envRows,r.key,r.moles,{label:r.label,atoms:r.atoms});
-    const boilG=item.isBoiling?(item.boilRateGPerSec||0):0;
-    perItem.push({item,sum,boilMolMin:boilG/18.015*60});
+    const boilingNow=!!item.isBoiling && (item.liquid?.volumeMl||0)>0.005 && (item.liquid?.temperatureC||0)>=99.5;
+    const boilG=boilingNow?(item.boilRateGPerSec||0):0;
+    const boilMolMin=boilG/18.015*60;
+    // v2.44.0 signed flow: live/scrub-forward = H2O leaving (+),
+    // reverse preview = the same H2O molecules/electrons returning (-).
+    const previewDir=(typeof historyPreviewActive!=="undefined"&&historyPreviewActive)?(typeof historyPreviewDirection!=="undefined"?historyPreviewDirection:0):1;
+    perItem.push({item,sum,boilMolMin,flowMolMin:boilMolMin*previewDir});
   }
   // Hand tools contents are in the environment too.
   const toolRows={};
@@ -17812,18 +17818,24 @@ function sampleMoleculeHtml(sum){
   return `<div style="margin:6px 0">${dots} <span style="opacity:.85">sample molecule/unit</span>${eDots}</div>`;
 }
 function syncAtomLens(force=false){
-  const panel=$("#atom-lens-panel"), btn=$("#atom-lens-btn"), labels=$("#atom-lens-labels"), layer=$("#atom-lens-layer");
+  const panel=$("#atom-lens-panel"), btn=$("#atom-lens-btn"), labels=$("#atom-lens-labels"), layer=$("#atom-lens-layer"), summary=$("#atom-lens-summary");
   if(btn){btn.setAttribute("aria-pressed",String(atomLensOn));btn.style.background=atomLensOn?"rgba(216,185,120,.95)":"rgba(8,30,28,.92)";btn.style.color=atomLensOn?"#12312c":"#e7f5ef";btn.textContent=atomLensOn?"⚛ Lens ON — tap to remove":"⚛ Atom Lens";}
-  if(panel) panel.hidden=!atomLensOn;
+  if(panel) panel.hidden=!atomLensOn||!atomLensDetailsOpen; // v2.44.0 reading detail never blocks lab by default
+  if(summary){summary.hidden=!atomLensOn; summary.style.display=atomLensOn?"flex":"none";}
+  const noseHud=$("#nose-hud"); if(noseHud){const open=atomLensOn&&atomLensDetailsOpen; noseHud.style.zIndex="35"; noseHud.style.left=open&&window.innerWidth>760?"420px":"14px"; noseHud.style.top=open?(window.innerWidth>760?"152px":"calc(50dvh + 164px)"):"auto"; noseHud.style.bottom=open?"auto":"64px";} // v2.44.0 nose+lens detail+timer together, none hides another
+  const detailsBtn=$("#atom-lens-details-btn"); if(detailsBtn){detailsBtn.textContent=atomLensDetailsOpen?"Hide details":"Details"; detailsBtn.setAttribute("aria-expanded",String(atomLensDetailsOpen));}
   if(labels&&!atomLensOn) labels.innerHTML=""; if(layer) layer.hidden=!atomLensOn;
   if(!atomLensOn) return null;
   const now=performance.now(); if(!force&&now-atomLensLastMs<500) return null; atomLensLastMs=now;
-  const data=atomLensData(); const body=$("#atom-lens-body"); if(!body) return data;
+  const data=atomLensData();
+  const summaryText=$("#atom-lens-summary-text");
+  if(summaryText){const rev=(typeof historyPreviewActive!=="undefined"&&historyPreviewActive)?` · ⏪${historySpeed}× ${formatLabClock(historyPreviewTime)}`:""; summaryText.textContent=`⚛ ${data.env.list.length} substance${data.env.list.length===1?"":"s"} · Atoms ${sci(data.env.atoms)} · e⁻ ${sci(data.env.electrons)}${rev}`;}
+  const body=$("#atom-lens-body"); if(!body) return data;
   const selId=selectedApparatusId||lastSelectedApparatusId;
   const sel=data.perItem.find(x=>x.item.id===selId)||data.perItem[0];
   const rowsHtml=(sum)=>sum.list.slice(0,8).map(r=>`<div>${r.label}: <b>${sci(r.moles)} mol</b> · ${sci(r.moles*AVOGADRO)} molecules/units</div>`).join("")||"<div>No chemical yet — add a vessel.</div>";
   const elementsHtml=Object.entries(data.env.elements).sort((a,b)=>b[1]-a[1]).slice(0,12).map(([e,m])=>`<span style="display:inline-block;margin:2px;padding:2px 7px;border-radius:99px;background:rgba(255,255,255,.12)"><span style="color:${ATOM_COLORS[e]||"#7dd3fc"}">●</span> ${e} ${sci(m*AVOGADRO)} atoms</span>`).join("");
-  const flow=data.perItem.filter(x=>x.boilMolMin>0).map(x=>`<div>⬆ OUT of ${x.item.id}: H₂O vapour <b>${sci(x.boilMolMin)} mol/min</b> · ${sci(x.boilMolMin*AVOGADRO)} molecules/min · electrons leaving inside them ${sci(x.boilMolMin*10*AVOGADRO)}/min</div>`).join("");
+  const flow=data.perItem.filter(x=>x.flowMolMin!==0).map(x=>{const back=x.flowMolMin<0,rate=Math.abs(x.flowMolMin);return `<div>${back?"⬇ RETURNING into":"⬆ OUT of"} ${x.item.id}: H₂O vapour <b>${sci(rate)} mol/min</b> · ${sci(rate*AVOGADRO)} molecules/min · electrons ${back?"returning":"leaving"} inside them ${sci(rate*10*AVOGADRO)}/min</div>`;}).join("");
   body.innerHTML=`
     <div style="background:rgba(255,255,255,.08);border-radius:10px;padding:8px">
       <b>Whole lab environment</b><br>Substances: ${data.env.list.length} kinds · ${sci(data.env.mol)} mol<br>
@@ -17832,7 +17844,7 @@ function syncAtomLens(force=false){
     </div>
     ${sel?`<div style="margin-top:9px"><b>${sel.item.id} ${getApparatusDisplayName(sel.item)}</b>${sampleMoleculeHtml(sel.sum)}${rowsHtml(sel.sum)}
       <div>Atoms here: <b>${sci(sel.sum.atoms)}</b> · Electrons: <b>${sci(sel.sum.electrons)}</b></div></div>`:"<div style='margin-top:8px'>No vessel with chemical yet.</div>"}
-    <div style="margin-top:9px"><b>Coming / going</b>${flow||"<div>No boiling flow now. Boil water: whole H₂O molecules go out ⬆.</div>"}
+    <div style="margin-top:9px"><b>Coming / going</b>${flow||"<div>No boiling flow at this moment. Boil water: whole H₂O molecules go out ⬆; reverse time brings the same molecules back ⬇.</div>"}
     <div style="opacity:.9">Heat does <b>not</b> throw separate electrons out of boiling water. Each H₂O molecule leaves whole, with its 10 electrons inside it.</div></div>
     <div style="margin-top:8px;opacity:.82;font-size:12px">Counts from real volume, composition and moles (water density ≈1 g/mL). Dots are a tiny labelled sample — the real numbers are written above. Reverse preview counts follow the previewed bench.</div>`;
   // Full filter layer: compound cards + floating atom/electron sample
@@ -17846,7 +17858,7 @@ function syncAtomLens(force=false){
       if(v.z>1) continue;
       const px=(v.x*0.5+0.5)*100, py=(-v.y*0.5+0.5)*100;
       const el=document.createElement("div");
-      el.innerHTML=`<b>${x.item.id} ${getApparatusDisplayName(x.item)}</b><br>${x.sum.list.slice(0,4).map(r=>`${r.label} ${sci(r.moles)} mol`).join(" · ")}<br>Atoms ${sci(x.sum.atoms)} · Electrons ${sci(x.sum.electrons)}${x.boilMolMin>0?"<br>⬆ H₂O vapour out":""}`;
+      el.innerHTML=`<b>${x.item.id} ${getApparatusDisplayName(x.item)}</b><br>${x.sum.list.slice(0,4).map(r=>`${r.label} ${sci(r.moles)} mol`).join(" · ")}<br>Atoms ${sci(x.sum.atoms)} · Electrons ${sci(x.sum.electrons)}${x.flowMolMin>0?"<br>⬆ H₂O vapour out":x.flowMolMin<0?"<br>⬇ H₂O returning":""}`;
       el.style.cssText=`position:absolute;left:${px}%;top:${py}%;transform:translate(-50%,-115%);background:rgba(6,26,24,.90);border:1px solid rgba(216,185,120,.65);color:#e7f5ef;border-radius:12px;padding:6px 9px;font:600 11px/1.45 system-ui;text-align:center;max-width:240px;box-shadow:0 6px 20px rgba(0,0,0,.35)`;
       labels.append(el);
       if(particles){
@@ -17864,16 +17876,27 @@ function syncAtomLens(force=false){
       }
     }
     const legend=$("#atom-lens-legend");
-    if(legend) legend.innerHTML=(data.env.list.length?`<b>Compounds/substances:</b> ${data.env.list.slice(0,8).map(r=>`${r.label} ${sci(r.moles)} mol`).join(" · ")}<br>`:`<b>Bench empty</b> — add a vessel with chemical, atoms will appear here.<br>`)+`<b>⚛ Atom layer ON</b> — coloured balls = sample atoms (element letter inside), <span style="color:#fde68a">e⁻</span> = electrons orbiting. Cards show each compound/substance with exact mol, atoms and electrons. Balls are a labelled sample; real counts are the written numbers. Press <b>✕ Remove layer</b>, Atom Lens chip, or Escape to remove.`;
+    if(legend){
+      const legendSig=atomLensLegendOpen+"|"+data.env.list.map(r=>r.label+":"+r.moles.toFixed(6)).join(",");
+      if(legendSig!==atomLensLegendSig){ atomLensLegendSig=legendSig; // v2.44.0 button must not detach under finger every sync
+      legend.style.borderRadius=atomLensLegendOpen?"14px":"99px";
+      const short=data.env.list.length?data.env.list.slice(0,3).map(r=>r.label).join(" · "):"Bench empty";
+      legend.innerHTML=atomLensLegendOpen
+        ? `<button id="atom-lens-legend-btn" type="button" aria-expanded="true" style="background:none;border:0;color:#d8b978;font:800 12px system-ui;cursor:pointer;padding:0">Legend ▾</button><div style="font-weight:500;margin-top:4px">${data.env.list.length?`<b>Compounds/substances:</b> ${data.env.list.slice(0,8).map(r=>`${r.label} ${sci(r.moles)} mol`).join(" · ")}<br>`:`<b>Bench empty</b> — add a vessel with chemical, atoms will appear here.<br>`}<b>⚛ Atom layer ON</b> — coloured balls = sample atoms (element letter inside), <span style="color:#fde68a">e⁻</span> = electrons orbiting. Cards show exact mol, atoms and electrons. Balls are a labelled sample; real counts are written numbers. Details button opens reading panel. Press <b>✕ Remove layer</b>, Atom Lens chip, or Escape to remove.</div>`
+        : `<button id="atom-lens-legend-btn" type="button" aria-expanded="false" style="background:none;border:0;color:#e7f5ef;font:700 12px system-ui;cursor:pointer;padding:0">Legend ▸ <span style="opacity:.85">${short}</span></button>`;
+      legend.querySelector("#atom-lens-legend-btn")?.addEventListener("click",()=>{atomLensLegendOpen=!atomLensLegendOpen;syncAtomLens(true);});
+      }
+    }
   }
   return data;
 }
 function toggleAtomLens(on){
   atomLensOn=typeof on==="boolean"?on:!atomLensOn;
+  atomLensDetailsOpen=false; atomLensLegendOpen=false; atomLensLegendSig=""; // v2.44.0 always start light; user opens reading detail
   syncAtomLens(true);
   return atomLensOn;
 }
-window.__labAtomLens=()=>{const d=atomLensData();return{on:atomLensOn,electrons:atomLensElectrons,env:{kinds:d.env.list.length,mol:d.env.mol,atoms:d.env.atoms,electrons:d.env.electrons,elements:d.env.elements},items:d.perItem.map(x=>({id:x.item.id,mol:x.sum.mol,atoms:x.sum.atoms,electrons:x.sum.electrons,boilMolMin:x.boilMolMin,substances:x.sum.list.map(r=>({label:r.label,moles:r.moles}))}))};};
+window.__labAtomLens=()=>{const d=atomLensData();return{on:atomLensOn,detailsOpen:atomLensDetailsOpen,legendOpen:atomLensLegendOpen,panelVisible:!$("#atom-lens-panel")?.hidden,summaryVisible:!$("#atom-lens-summary")?.hidden,summaryText:$("#atom-lens-summary-text")?.textContent||"",labelCount:$("#atom-lens-labels")?.children.length||0,particleCount:$("#atom-lens-particles")?.children.length||0,legendText:$("#atom-lens-legend")?.textContent||"",electrons:atomLensElectrons,env:{kinds:d.env.list.length,mol:d.env.mol,atoms:d.env.atoms,electrons:d.env.electrons,elements:d.env.elements},items:d.perItem.map(x=>({id:x.item.id,mol:x.sum.mol,atoms:x.sum.atoms,electrons:x.sum.electrons,boilMolMin:x.boilMolMin,flowMolMin:x.flowMolMin,substances:x.sum.list.map(r=>({label:r.label,moles:r.moles}))}))};};
 
 
 // v2.35.6 — Abuzer: har equipment section click par simple definition,
@@ -21156,7 +21179,14 @@ function bindEventListeners() {
   on($("#card-nose"), "click", () => setApparatusType("nose"));
   on($("#nose-waft-btn"), "click", () => waftSmellNose());
   on($("#atom-lens-btn"), "click", () => toggleAtomLens());
-  on($("#atom-lens-close"), "click", () => toggleAtomLens(false));
+  on($("#atom-lens-close"), "click", () => { atomLensDetailsOpen=false; syncAtomLens(true); }); // close reading detail, layer stays
+  on($("#atom-lens-details-btn"), "click", () => { atomLensDetailsOpen=!atomLensDetailsOpen; syncAtomLens(true); });
+  (()=>{let startY=null;const swipeEls=[$("#atom-lens-sheet-handle"),$("#atom-lens-sheet-head")];
+    for(const el of swipeEls){ if(!el) continue;
+      el.addEventListener("pointerdown",e=>{startY=e.clientY;el.setPointerCapture?.(e.pointerId);});
+      el.addEventListener("pointerup",e=>{if(startY!=null&&e.clientY-startY>55){atomLensDetailsOpen=false;syncAtomLens(true);}startY=null;});
+      el.addEventListener("pointercancel",()=>{startY=null;});
+    }})();
   on($("#atom-lens-remove"), "click", () => toggleAtomLens(false));
   on(window, "keydown", (e) => { if(e.key==="Escape"&&atomLensOn) toggleAtomLens(false); });
   on($("#atom-lens-electrons"), "change", (e) => { atomLensElectrons = !!e.target.checked; syncAtomLens(true); });
@@ -23002,7 +23032,7 @@ function initTimeMachineUI() {
         <input type="range" id="tm-rev-scrub" min="0" max="1000" value="1000" step="1" aria-label="Scrub lab history" title="Drag to go back or forward in lab history">
         <div class="tm-rev-row">
           <button type="button" id="tm-rev-step-back" title="Step one saved moment back">⏮</button>
-          <button type="button" id="tm-rev-play" class="tm-rev-play" title="Play the lab backwards in slow motion">⏪ Reverse</button>
+          <button type="button" id="tm-rev-play" class="tm-rev-play" style="flex:2.2" title="Play the lab backwards; tap again to pause">⏪ Reverse</button>
           <button type="button" id="tm-rev-step-fwd" title="Step one saved moment forward">⏭</button>
         </div>
         <div class="tm-rev-row tm-rev-speed-row">
@@ -23130,6 +23160,7 @@ let historyPlaying = false;
 let historySpeed = (() => { try { const v = Number(localStorage.getItem("lab_rev_speed")); return [0.25,0.5,1,2,3,4,5].includes(v) ? v : 0.5; } catch { return 0.5; } })();
 let historyRestoreArmedUntil = 0;
 let historyPreviewTime = 0;
+let historyPreviewDirection = 0; // v2.44.0 -1 returning, +1 leaving, 0 paused preview
 let historyLiveSnapshot = null;
 let historyLiveSimTime = 0;
 let historyAppliedIndex = -1;
@@ -23149,6 +23180,7 @@ function resetFreshClockAndHistory() {
   historyPreviewActive = false;
   historyPlaying = false;
   historyPreviewTime = 0;
+  historyPreviewDirection = 0;
   historyLiveSnapshot = null;
   historyLiveSimTime = 0;
   historyAppliedIndex = -1;
@@ -23188,7 +23220,7 @@ function historyRange() {
 }
 function applyHistoryTools(tools) {
   if (!tools?.placed) return;
-  const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos, litmus: litmusBenchPos };
+  const benchOf = { dropper: pipetteBenchPos, spatula: spatulaBenchPos, thermometer: thermometerBenchPos, phmeter: phMeterBenchPos, gassyringe: gasSyringeBenchPos, litmus: litmusBenchPos, nose: noseBenchPos }; // v2.44.0 nose follows reverse too
   for (const name of Object.keys(toolPlaced)) {
     toolPlaced[name] = !!tools.placed[name];
     const b = tools.bench?.[name];
@@ -23200,17 +23232,21 @@ function applyHistoryTools(tools) {
   mount("phmeter", id => { phMeterMountedContainerId = id; });
   mount("gassyringe", id => { gasSyringeMountedContainerId = id; });
   mount("spatula", id => { spatulaMountedContainerId = id; });
+  mount("nose", id => { noseMountedContainerId = id; }); if(toolPlaced.nose) initNose3DModel();
   const tc = tools.contents;
   if (tc?.dropper) { pipetteVolumeMl = Math.max(0, Number(tc.dropper.volumeMl) || 0); pipetteChemComposition = cloneChemComposition(tc.dropper.composition); pipetteTemperatureC = Number(tc.dropper.tempC) || BURNER_THERMAL_MODEL.ambientC; if (Number.isFinite(tc.dropper.color)) pipetteLiquidColor.setHex(tc.dropper.color); syncPipetteChemistry(); updatePipetteLiquidVisuals(); }
   if (tc?.spatula) { spatulaLoad = { solidId: SOLID_STOCK[tc.spatula.load?.solidId] ? tc.spatula.load.solidId : null, grams: Math.max(0, Math.min(1000, Number(tc.spatula.load?.grams) || 0)) }; if (!spatulaLoad.solidId) spatulaLoad.grams = 0; updateSpatulaVisuals(); }
   if (tc?.syringe) { const g = tc.syringe.gas || {}; syringeGas = { specId: g.specId || null, moles: Math.max(0, Number(g.moles) || 0), tempC: Number(g.tempC) || BURNER_THERMAL_MODEL.ambientC }; if (!syringeGas.specId) syringeGas.moles = 0; updateGasSyringeVisuals(); }
-  isPipetteHeld = isSpatulaHeld = isThermometerHeld = isPhMeterHeld = isGasSyringeHeld = isLitmusHeld = false;
+  isPipetteHeld = isSpatulaHeld = isThermometerHeld = isPhMeterHeld = isGasSyringeHeld = isLitmusHeld = isNoseHeld = false; isNoseToolActive = !!toolPlaced.nose; noseLastRecognizedId = null;
   for (const name of Object.keys(toolPlaced)) parkToolResting(name);
   const snapPose = (id, group, yFn, rotZ) => { const item = id ? activeApparatusMap.get(id) : null; if (item && group) { group.position.set(item.position.x, yFn(item), item.position.z); group.rotation.z = rotZ; group.visible = true; } };
   snapPose(pipetteMountedContainerId, pipette3DGroup, getMountedPipetteY, 0);
   snapPose(thermometerMountedContainerId, thermometer3DGroup, getMountedThermometerY, 0.12);
   snapPose(phMeterMountedContainerId, phMeter3DGroup, getMountedThermometerY, 0.12);
   snapPose(gasSyringeMountedContainerId, gasSyringe3DGroup, getMountedSyringeY, 0);
+  const noseItem=noseMountedContainerId?activeApparatusMap.get(noseMountedContainerId):null;
+  if(noseItem&&nose3DGroup&&toolPlaced.nose) poseNoseOnItem(noseItem);
+  if(toolPlaced.nose&&noseItem) recognizeWithNose(noseItem); else if(toolPlaced.nose) syncNosePanel();
   updatePhHud(); updateThermometerHud();
 }
 const _lerp = (a, b, f) => a + (b - a) * f;
@@ -23255,9 +23291,38 @@ function applyHistorySnapshot(snap, nextSnap = null, f = 0) {
         if (Number.isFinite(saved.liquid.colorHex) && Number.isFinite(nxt.liquid.colorHex))
           item.liquid.color = new THREE.Color(saved.liquid.colorHex).lerp(new THREE.Color(nxt.liquid.colorHex), f);
       }
-      if (nxt && saved.solidPiles && nxt.solidPiles) {
-        for (const k of Object.keys(item.solidPiles || {}))
-          item.solidPiles[k] = _lerp(_num(saved.solidPiles[k]), _num(nxt.solidPiles[k]), f);
+      if (nxt && item.liquid && saved.liquid && nxt.liquid) {
+        // v2.44.0 solute moles interpolate too, so atoms/electrons that
+        // left by boiling/reaction visibly RETURN while scrubbing back.
+        const compKeys=new Set([...Object.keys(saved.liquid.chemComposition||{}),...Object.keys(nxt.liquid.chemComposition||{})]);
+        item.liquid.chemComposition={};
+        for(const k of compKeys){const v=_lerp(_num(saved.liquid.chemComposition?.[k]),_num(nxt.liquid.chemComposition?.[k]),f); if(v>1e-15) item.liquid.chemComposition[k]=v;}
+        const sLayer=saved.liquid.layers,nLayer=nxt.liquid.layers;
+        if(sLayer||nLayer){
+          const layerKeys=new Set([...Object.keys(sLayer?.chemComposition||{}),...Object.keys(nLayer?.chemComposition||{})]);
+          const layerComp={}; for(const k of layerKeys){const v=_lerp(_num(sLayer?.chemComposition?.[k]),_num(nLayer?.chemComposition?.[k]),f); if(v>1e-15) layerComp[k]=v;}
+          item.liquid.layers={volumeMl:_lerp(_num(sLayer?.volumeMl),_num(nLayer?.volumeMl),f),color:item.liquid.layers?.color||new THREE.Color(0xbae6fd),chemComposition:layerComp};
+          if(item.liquid.layers.volumeMl<=0.0005) item.liquid.layers=null;
+        }
+      }
+      if (nxt && (saved.solidPiles || nxt.solidPiles)) {
+        item.solidPiles={};
+        for (const k of new Set([...Object.keys(saved.solidPiles||{}),...Object.keys(nxt.solidPiles||{})])) {
+          const v=_lerp(_num(saved.solidPiles?.[k]),_num(nxt.solidPiles?.[k]),f); if(v>0.0005) item.solidPiles[k]=v;
+        }
+      }
+      if (nxt && item.gasState && saved.gasState && nxt.gasState) {
+        item.gasState.moles=_lerp(_num(saved.gasState.moles),_num(nxt.gasState.moles),f);
+        const bySpec=new Map((nxt.gasState.components||[]).map(c=>[c.specId,c]));
+        const seen=new Set();
+        item.gasState.components=(saved.gasState.components||[]).map(c=>{seen.add(c.specId);return {...c,moles:_lerp(_num(c.moles),_num(bySpec.get(c.specId)?.moles),f)};}).filter(c=>c.moles>1e-15);
+        for(const c of nxt.gasState.components||[]) if(!seen.has(c.specId)){const v=_lerp(0,_num(c.moles),f); if(v>1e-15) item.gasState.components.push({...c,moles:v});}
+      }
+      if (nxt && item.storageState && saved.storageState && nxt.storageState)
+        item.storageState.moles=_lerp(_num(saved.storageState.moles),_num(nxt.storageState.moles),f);
+      if (nxt) {
+        item.boilRateGPerSec=_lerp(_num(saved.boilRateGPerSec),_num(nxt.boilRateGPerSec),f);
+        item.isBoiling=(f<0.5?!!saved.isBoiling:!!nxt.isBoiling)||((item.liquid?.temperatureC||0)>=99.5&&(item.liquid?.volumeMl||0)>0.005&&item.boilRateGPerSec>0);
       }
       if (nxt && item.freezerState && saved.freezerState && nxt.freezerState)
         item.freezerState.actualC = _lerp(_num(saved.freezerState.actualC), _num(nxt.freezerState.actualC), f);
@@ -23281,7 +23346,9 @@ function historyIndexAt(time) {
 function showHistoryAt(time) {
   if (!historySnapshots.length) return;
   const { start, end } = historyRange();
-  historyPreviewTime = Math.max(start, Math.min(end, time));
+  const targetTime = Math.max(start, Math.min(end, time));
+  historyPreviewDirection = targetTime < historyPreviewTime - 0.0005 ? -1 : targetTime > historyPreviewTime + 0.0005 ? 1 : historyPreviewDirection;
+  historyPreviewTime = targetTime;
   const idx = historyIndexAt(historyPreviewTime);
   const snap = historySnapshots[idx];
   const next = historySnapshots[idx + 1] || null;
@@ -23292,6 +23359,7 @@ function showHistoryAt(time) {
   lastTimeMachineClockStr = "";
   syncTimeMachineClock();
   syncReverseUI();
+  if (atomLensOn) syncAtomLens(true); // counts/cards/particles follow this exact preview moment
 }
 function enterHistoryPreview() {
   if (historyPreviewActive || !historySnapshots.length) return false;
@@ -23300,6 +23368,7 @@ function enterHistoryPreview() {
   historyLiveSimTime = simTimeSec;
   historyPreviewActive = true;
   historyPreviewTime = historyLiveSnapshot.t;
+  historyPreviewDirection = 0;
   return true;
 }
 function exitHistoryPreview(restoreLive) {
@@ -23310,11 +23379,13 @@ function exitHistoryPreview(restoreLive) {
     simTimeSec = historyLiveSimTime;
   }
   historyPreviewActive = false;
+  historyPreviewDirection = 0;
   historyLiveSnapshot = null;
   historyAppliedIndex = -1;
   lastTimeMachineClockStr = "";
   syncTimeMachineClock();
   syncReverseUI();
+  if (atomLensOn) syncAtomLens(true); // Resume live: lens counts return to live bench
 }
 function restoreHistoryPoint() {
   if (!historyPreviewActive) return;
@@ -23331,6 +23402,7 @@ function restoreHistoryPoint() {
   const restoredTime = historyPreviewTime;
   historyPlaying = false;
   historyPreviewActive = false;
+  historyPreviewDirection = 0;
   historyLiveSnapshot = null;
   simTimeSec = restoredTime;
   historyLastSig = "";
@@ -23340,6 +23412,7 @@ function restoreHistoryPoint() {
   syncTimeMachineClock();
   syncReverseUI();
   updateUI();
+  if (atomLensOn) syncAtomLens(true);
 }
 function syncReverseUI() {
   const status = document.getElementById("tm-rev-status");
@@ -23354,7 +23427,7 @@ function syncReverseUI() {
     status.textContent = `Live · ${formatLabClock(historySnapshots.length > 1 ? end - start : 0)} saved`;
     scrub.value = "1000";
   }
-  if (play) play.textContent = historyPlaying ? "⏸ Pause" : "⏪ Reverse";
+  if (play) play.textContent = historyPlaying ? `⏸ Pause reverse ${historySpeed}×` : "⏪ Reverse";
   const chipSpeed = document.getElementById("tm-chip-speed");
   if (chipSpeed && historyPreviewActive) chipSpeed.textContent = "⏪";
   else if (chipSpeed) chipSpeed.textContent = formatTimeScaleLabel(timeScale);
@@ -23414,7 +23487,7 @@ function initHistoryReverseUI(el) {
 if (typeof window !== "undefined") {
   window.__labHistory = () => ({
     snapshots: historySnapshots.length, bytes: historyBytes,
-    preview: historyPreviewActive, playing: historyPlaying, speed: historySpeed,
+    preview: historyPreviewActive, playing: historyPlaying, speed: historySpeed, direction: historyPreviewDirection,
     previewTime: historyPreviewTime, range: historyRange(),
     items: [...activeApparatusMap.values()].filter(i => i.group.visible).map(i => ({
       id: i.id, type: i.type, volumeMl: i.liquid?.volumeMl ?? null, tempC: i.liquid?.temperatureC ?? null,
