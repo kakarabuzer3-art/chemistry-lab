@@ -101,11 +101,16 @@ export const legacyMarkup = `<main class="app-shell">
       </div>
     </section>
 
+      <div id="nose-hud" hidden style="position:absolute;left:14px;bottom:64px;z-index:30;max-width:300px;background:rgba(8,30,28,.92);border:1px solid rgba(216,185,120,.55);border-radius:14px;padding:10px 12px;color:#e7f5ef;font:13px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.35)">
+        <div style="font-weight:800;letter-spacing:.06em">👃 SMELL NOSE <span id="nose-hud-intensity" style="color:#d8b978"></span></div>
+        <div id="nose-hud-text" style="margin-top:4px;line-height:1.35">Pick a vessel, then WAFT.</div>
+      </div>
+      <div id="nose-particles" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;z-index:25;overflow:hidden"></div>
     <!-- Sleek Studio Control Dock (Right Side · Ergonomic Multi-Page Control Room) -->
     <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
       <header class="panel-header">
         <div class="panel-heading">
-          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.39.1</span></span>
+          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.40.0</span></span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
@@ -216,7 +221,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.39.1 · 2026-12-25</span>
+              <span class="version-text">v2.40.0 · 2026-12-25</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -346,6 +351,18 @@ export const legacyMarkup = `<main class="app-shell">
               <div class="card-info">
                 <strong class="card-title">Litmus Paper</strong>
               </div>
+            </article>
+
+
+            <!-- Card: Smell Nose (v2.40.0) -->
+            <article class="measuring-card" id="card-nose" data-type="nose" tabindex="0" role="button" aria-label="Select Smell Nose">
+              <div class="card-header-row">
+                <div class="card-type-icon">
+                  <svg viewBox="0 0 24 24" fill="none" class="m-svg" aria-hidden="true"><path d="M12 3c1 4 3.5 7 3.5 10.2A3.5 3.5 0 0 1 12 16.7a3.5 3.5 0 0 1-3.5-3.5C8.5 10 11 7 12 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8.8 19.5c1 .8 2.1 1.2 3.2 1.2s2.2-.4 3.2-1.2M5 9c-1 .8-1.6 1.8-1.8 3M19 9c1 .8 1.6 1.8 1.8 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                </div>
+                <span class="card-badges"><span class="card-standard-badge">Waft only</span></span>
+              </div>
+              <div class="card-info"><strong class="card-title">Smell Nose</strong></div>
             </article>
 
             <!-- Card 5c: Filtration Funnel (v2.21.0 — undissolved solid out of liquid) -->
@@ -586,6 +603,16 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="spatula-hover-line" id="litmus-hover-line" hidden></div>
                 <div class="spatula-load-line" id="litmus-result-line">Choose a strip and press PICK — the strip comes to your hand; click a vessel to dip. Red→Blue = base · Blue→Red = acid.</div>
                 <div class="dock-dropper-hint">P = pick · click vessel or D = dip · bench click = rest · Escape = park. Litmus shows acid/base only; pH Meter gives exact pH. Fresh strip every dip.</div>
+              </div>
+
+
+              <!-- Smell Nose Controls (v2.40.0) -->
+              <div class="transfer-dose-section" id="nose-dock" hidden>
+                <div class="dose-subheading">Smell Nose — waft, never sniff directly</div>
+                <div class="spatula-load-line" id="nose-result-line" role="status">Select or click a vessel, then press WAFT. The screen cannot make a real smell — this describes the real scent of what is inside.</div>
+                <div style="height:8px;background:rgba(255,255,255,.14);border-radius:99px;overflow:hidden;margin:8px 0"><div id="nose-intensity-bar" style="height:100%;width:0%;background:#d8b978;transition:width .35s"></div></div>
+                <button class="dock-action-btn pick-btn spatula-big-btn" id="nose-waft-btn" type="button">👃 WAFT — smell selected vessel</button>
+                <div class="dock-dropper-hint">Sealed cap/valve = no smell escapes. Empty = no smell. Dangerous gas = warning, do not sniff. In a real lab, waft air toward your nose with your hand — never put your nose over a chemical.</div>
               </div>
 
               <!-- Filtration Controls (v2.21.0, seating v2.22.0, visible drain v2.23.0) -->
