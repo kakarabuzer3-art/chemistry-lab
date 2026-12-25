@@ -105,12 +105,19 @@ export const legacyMarkup = `<main class="app-shell">
         <div style="font-weight:800;letter-spacing:.06em">👃 SMELL NOSE <span id="nose-hud-intensity" style="color:#d8b978"></span></div>
         <div id="nose-hud-text" style="margin-top:4px;line-height:1.35">Pick a vessel, then WAFT.</div>
       </div>
+      <button id="atom-lens-btn" type="button" aria-pressed="false" title="Atom Filter Lens" style="position:absolute;left:14px;top:64px;z-index:31;background:rgba(8,30,28,.92);color:#e7f5ef;border:1px solid rgba(216,185,120,.7);border-radius:99px;padding:8px 12px;font:700 13px system-ui;cursor:pointer">⚛ Atom Lens</button>
+      <div id="atom-lens-labels" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;z-index:24;overflow:hidden"></div>
+      <div id="atom-lens-panel" hidden style="position:absolute;left:14px;top:108px;z-index:32;width:min(350px,calc(100vw - 28px));max-height:72vh;overflow:auto;background:rgba(6,26,24,.94);border:1px solid rgba(216,185,120,.65);border-radius:16px;padding:12px;color:#e7f5ef;font:13px/1.45 system-ui;box-shadow:0 10px 30px rgba(0,0,0,.4)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="letter-spacing:.05em">⚛ ATOM FILTER LENS</strong><button id="atom-lens-close" type="button" aria-label="Close Atom Lens" style="background:none;border:0;color:#fff;font-size:18px;cursor:pointer">✕</button></div>
+        <label style="display:flex;gap:7px;align-items:center;margin:8px 0"><input id="atom-lens-electrons" type="checkbox"> Show electrons (sample molecules)</label>
+        <div id="atom-lens-body">Open lens to count substances, atoms and electrons.</div>
+      </div>
       <div id="nose-particles" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;z-index:25;overflow:hidden"></div>
     <!-- Sleek Studio Control Dock (Right Side · Ergonomic Multi-Page Control Room) -->
     <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
       <header class="panel-header">
         <div class="panel-heading">
-          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.40.0</span></span>
+          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.41.0</span></span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
@@ -221,7 +228,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.40.0 · 2026-12-25</span>
+              <span class="version-text">v2.41.0 · 2026-12-25</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -354,7 +361,7 @@ export const legacyMarkup = `<main class="app-shell">
             </article>
 
 
-            <!-- Card: Smell Nose (v2.40.0) -->
+            <!-- Card: Smell Nose (v2.41.0) -->
             <article class="measuring-card" id="card-nose" data-type="nose" tabindex="0" role="button" aria-label="Select Smell Nose">
               <div class="card-header-row">
                 <div class="card-type-icon">
@@ -606,7 +613,7 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
 
 
-              <!-- Smell Nose Controls (v2.40.0) -->
+              <!-- Smell Nose Controls (v2.41.0) -->
               <div class="transfer-dose-section" id="nose-dock" hidden>
                 <div class="dose-subheading">Smell Nose — waft, never sniff directly</div>
                 <div class="spatula-load-line" id="nose-result-line" role="status">Select or click a vessel, then press WAFT. The screen cannot make a real smell — this describes the real scent of what is inside.</div>
