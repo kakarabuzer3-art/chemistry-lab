@@ -17602,7 +17602,7 @@ function waftSmellNose() {
 }
 window.__labNose = () => { const item = noseTargetItem(); return { active: isNoseToolActive, target: item?.id || null, scent: computeScent(item) }; };
 
-// ── v2.41.0 ATOM FILTER LENS (Abuzer) ──
+// ── v2.42.0 ATOM FILTER LENS FULL LAYER (Abuzer) ──
 // Counts from actual composition/volume/moles. Boiling: whole H2O
 // molecules leave; their electrons travel WITH the molecule — heat does
 // not emit separate electrons here. Dots are a labelled sample only.
@@ -17703,10 +17703,10 @@ function sampleMoleculeHtml(sum){
   return `<div style="margin:6px 0">${dots} <span style="opacity:.85">sample molecule/unit</span>${eDots}</div>`;
 }
 function syncAtomLens(force=false){
-  const panel=$("#atom-lens-panel"), btn=$("#atom-lens-btn"), labels=$("#atom-lens-labels");
-  if(btn){btn.setAttribute("aria-pressed",String(atomLensOn));btn.style.background=atomLensOn?"rgba(216,185,120,.95)":"rgba(8,30,28,.92)";btn.style.color=atomLensOn?"#12312c":"#e7f5ef";}
+  const panel=$("#atom-lens-panel"), btn=$("#atom-lens-btn"), labels=$("#atom-lens-labels"), layer=$("#atom-lens-layer");
+  if(btn){btn.setAttribute("aria-pressed",String(atomLensOn));btn.style.background=atomLensOn?"rgba(216,185,120,.95)":"rgba(8,30,28,.92)";btn.style.color=atomLensOn?"#12312c":"#e7f5ef";btn.textContent=atomLensOn?"⚛ Lens ON — tap to remove":"⚛ Atom Lens";}
   if(panel) panel.hidden=!atomLensOn;
-  if(labels&&!atomLensOn) labels.innerHTML="";
+  if(labels&&!atomLensOn) labels.innerHTML=""; if(layer) layer.hidden=!atomLensOn;
   if(!atomLensOn) return null;
   const now=performance.now(); if(!force&&now-atomLensLastMs<500) return null; atomLensLastMs=now;
   const data=atomLensData(); const body=$("#atom-lens-body"); if(!body) return data;
@@ -17726,18 +17726,36 @@ function syncAtomLens(force=false){
     <div style="margin-top:9px"><b>Coming / going</b>${flow||"<div>No boiling flow now. Boil water: whole H₂O molecules go out ⬆.</div>"}
     <div style="opacity:.9">Heat does <b>not</b> throw separate electrons out of boiling water. Each H₂O molecule leaves whole, with its 10 electrons inside it.</div></div>
     <div style="margin-top:8px;opacity:.82;font-size:12px">Counts from real volume, composition and moles (water density ≈1 g/mL). Dots are a tiny labelled sample — the real numbers are written above. Reverse preview counts follow the previewed bench.</div>`;
-  // Vessel labels projected over the 3D lab (sample, max 12).
+  // Full filter layer: compound cards + floating atom/electron sample
+  // particles projected over every vessel (max 12). Exact counts above.
   if(labels){
     labels.innerHTML="";
+    const particles=$("#atom-lens-particles"); if(particles) particles.innerHTML="";
     for(const x of data.perItem.slice(0,12)){
       if(!x.item.group||!camera) continue;
       const v=new THREE.Vector3(); x.item.group.getWorldPosition(v); v.y+=1.35; v.project(camera);
       if(v.z>1) continue;
+      const px=(v.x*0.5+0.5)*100, py=(-v.y*0.5+0.5)*100;
       const el=document.createElement("div");
-      el.textContent=`${x.item.id} ${x.sum.list[0]?.label||""} ${sci(x.sum.mol)} mol${x.boilMolMin>0?" ⬆ H₂O out":""}`;
-      el.style.cssText=`position:absolute;left:${(v.x*0.5+0.5)*100}%;top:${(-v.y*0.5+0.5)*100}%;transform:translate(-50%,-100%);background:rgba(6,26,24,.88);border:1px solid rgba(216,185,120,.6);color:#e7f5ef;border-radius:99px;padding:3px 8px;font:700 11px system-ui;white-space:nowrap`;
+      el.innerHTML=`<b>${x.item.id} ${getApparatusDisplayName(x.item)}</b><br>${x.sum.list.slice(0,4).map(r=>`${r.label} ${sci(r.moles)} mol`).join(" · ")}<br>Atoms ${sci(x.sum.atoms)} · Electrons ${sci(x.sum.electrons)}${x.boilMolMin>0?"<br>⬆ H₂O vapour out":""}`;
+      el.style.cssText=`position:absolute;left:${px}%;top:${py}%;transform:translate(-50%,-115%);background:rgba(6,26,24,.90);border:1px solid rgba(216,185,120,.65);color:#e7f5ef;border-radius:12px;padding:6px 9px;font:600 11px/1.45 system-ui;text-align:center;max-width:240px;box-shadow:0 6px 20px rgba(0,0,0,.35)`;
       labels.append(el);
+      if(particles){
+        const elems=Object.entries(x.sum.elements).sort((a,b)=>b[1]-a[1]).slice(0,5);
+        elems.forEach(([e],i)=>{
+          const ang=(i/Math.max(1,elems.length))*Math.PI*2;
+          const dot=document.createElement("div");
+          dot.textContent=e;
+          dot.style.cssText=`position:absolute;left:calc(${px}% + ${Math.cos(ang)*74}px);top:calc(${py}% + ${Math.sin(ang)*46+34}px);width:${e==="H"?20:27}px;height:${e==="H"?20:27}px;border-radius:50%;background:${ATOM_COLORS[e]||"#7dd3fc"};color:#082f2a;font:800 11px system-ui;display:flex;align-items:center;justify-content:center;box-shadow:0 0 16px ${ATOM_COLORS[e]||"#7dd3fc"};animation:atomFloat ${2.4+i*0.35}s ease-in-out infinite`;
+          const ed=document.createElement("span");
+          ed.textContent="e⁻";
+          ed.style.cssText=`position:absolute;left:50%;top:50%;margin:-7px;color:#fde68a;font:800 9px system-ui;text-shadow:0 0 6px #facc15;animation:electronOrbit ${1.6+i*0.3}s linear infinite`;
+          if(x.item.id===(selectedApparatusId||lastSelectedApparatusId)) dot.append(ed); particles.append(dot);
+        });
+      }
     }
+    const legend=$("#atom-lens-legend");
+    if(legend) legend.innerHTML=(data.env.list.length?`<b>Compounds/substances:</b> ${data.env.list.slice(0,8).map(r=>`${r.label} ${sci(r.moles)} mol`).join(" · ")}<br>`:`<b>Bench empty</b> — add a vessel with chemical, atoms will appear here.<br>`)+`<b>⚛ Atom layer ON</b> — coloured balls = sample atoms (element letter inside), <span style="color:#fde68a">e⁻</span> = electrons orbiting. Cards show each compound/substance with exact mol, atoms and electrons. Balls are a labelled sample; real counts are the written numbers. Press <b>✕ Remove layer</b>, Atom Lens chip, or Escape to remove.`;
   }
   return data;
 }
@@ -20979,6 +20997,8 @@ function bindEventListeners() {
   on($("#nose-waft-btn"), "click", () => waftSmellNose());
   on($("#atom-lens-btn"), "click", () => toggleAtomLens());
   on($("#atom-lens-close"), "click", () => toggleAtomLens(false));
+  on($("#atom-lens-remove"), "click", () => toggleAtomLens(false));
+  on(window, "keydown", (e) => { if(e.key==="Escape"&&atomLensOn) toggleAtomLens(false); });
   on($("#atom-lens-electrons"), "change", (e) => { atomLensElectrons = !!e.target.checked; syncAtomLens(true); });
   on($("#card-funnel"), "click", () => setApparatusType("funnel"));
   on($("#card-funnel"), "dblclick", () => { setApparatusType("funnel"); addApparatus("funnel", 100); syncFilterPanel(); });

@@ -106,6 +106,13 @@ export const legacyMarkup = `<main class="app-shell">
         <div id="nose-hud-text" style="margin-top:4px;line-height:1.35">Pick a vessel, then WAFT.</div>
       </div>
       <button id="atom-lens-btn" type="button" aria-pressed="false" title="Atom Filter Lens" style="position:absolute;left:14px;top:64px;z-index:31;background:rgba(8,30,28,.92);color:#e7f5ef;border:1px solid rgba(216,185,120,.7);border-radius:99px;padding:8px 12px;font:700 13px system-ui;cursor:pointer">⚛ Atom Lens</button>
+      <div id="atom-lens-layer" hidden aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;z-index:23;overflow:hidden;background:radial-gradient(ellipse at 50% 42%,rgba(45,212,191,.10),rgba(8,47,73,.20) 62%,rgba(2,20,28,.38));backdrop-filter:saturate(1.35) hue-rotate(-8deg);box-shadow:inset 0 0 0 2px rgba(216,185,120,.55),inset 0 0 90px rgba(45,212,191,.28)">
+        <style>@keyframes atomFloat{0%{transform:translate(-50%,-50%) translateY(0)}50%{transform:translate(-50%,-50%) translateY(-14px)}100%{transform:translate(-50%,-50%) translateY(0)}}@keyframes electronOrbit{from{transform:rotate(0deg) translateX(17px) rotate(0deg)}to{transform:rotate(360deg) translateX(17px) rotate(-360deg)}}</style>
+        <div style="position:absolute;inset:0;background-image:linear-gradient(rgba(125,211,252,.10) 1px,transparent 1px),linear-gradient(90deg,rgba(125,211,252,.10) 1px,transparent 1px);background-size:44px 44px"></div>
+        <div id="atom-lens-particles" style="position:absolute;inset:0"></div>
+        <div id="atom-lens-legend" style="position:absolute;left:14px;bottom:64px;max-width:min(520px,calc(100vw - 28px));background:rgba(6,26,24,.90);border:1px solid rgba(216,185,120,.6);border-radius:14px;padding:9px 11px;color:#e7f5ef;font:12px/1.5 system-ui"></div>
+        <button id="atom-lens-remove" type="button" style="position:absolute;right:min(372px,40vw);top:64px;pointer-events:auto;background:rgba(127,29,29,.94);color:#fff;border:1px solid #fca5a5;border-radius:99px;padding:9px 14px;font:800 13px system-ui;cursor:pointer">✕ Remove layer</button>
+      </div>
       <div id="atom-lens-labels" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;z-index:24;overflow:hidden"></div>
       <div id="atom-lens-panel" hidden style="position:absolute;left:14px;top:108px;z-index:32;width:min(350px,calc(100vw - 28px));max-height:72vh;overflow:auto;background:rgba(6,26,24,.94);border:1px solid rgba(216,185,120,.65);border-radius:16px;padding:12px;color:#e7f5ef;font:13px/1.45 system-ui;box-shadow:0 10px 30px rgba(0,0,0,.4)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="letter-spacing:.05em">⚛ ATOM FILTER LENS</strong><button id="atom-lens-close" type="button" aria-label="Close Atom Lens" style="background:none;border:0;color:#fff;font-size:18px;cursor:pointer">✕</button></div>
@@ -117,7 +124,7 @@ export const legacyMarkup = `<main class="app-shell">
     <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
       <header class="panel-header">
         <div class="panel-heading">
-          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.41.0</span></span>
+          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.42.0</span></span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
@@ -228,7 +235,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.41.0 · 2026-12-25</span>
+              <span class="version-text">v2.42.0 · 2026-12-25</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -361,7 +368,7 @@ export const legacyMarkup = `<main class="app-shell">
             </article>
 
 
-            <!-- Card: Smell Nose (v2.41.0) -->
+            <!-- Card: Smell Nose (v2.42.0) -->
             <article class="measuring-card" id="card-nose" data-type="nose" tabindex="0" role="button" aria-label="Select Smell Nose">
               <div class="card-header-row">
                 <div class="card-type-icon">
@@ -613,7 +620,7 @@ export const legacyMarkup = `<main class="app-shell">
               </div>
 
 
-              <!-- Smell Nose Controls (v2.41.0) -->
+              <!-- Smell Nose Controls (v2.42.0) -->
               <div class="transfer-dose-section" id="nose-dock" hidden>
                 <div class="dose-subheading">Smell Nose — waft, never sniff directly</div>
                 <div class="spatula-load-line" id="nose-result-line" role="status">Select or click a vessel, then press WAFT. The screen cannot make a real smell — this describes the real scent of what is inside.</div>
