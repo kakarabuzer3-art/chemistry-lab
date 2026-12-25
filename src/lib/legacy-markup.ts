@@ -105,7 +105,7 @@ export const legacyMarkup = `<main class="app-shell">
     <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
       <header class="panel-header">
         <div class="panel-heading">
-          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.39.0</span></span>
+          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.39.1</span></span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
@@ -216,7 +216,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.39.0 · 2026-12-25</span>
+              <span class="version-text">v2.39.1 · 2026-12-25</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>

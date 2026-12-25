@@ -22618,6 +22618,33 @@ let historyLiveSimTime = 0;
 let historyAppliedIndex = -1;
 const historyHiddenIds = new Set();
 
+// v2.39.1 — a fresh experiment is a new lab: clock and reverse history
+// start at zero even if the browser restores the page/module from cache
+// (bfcache) instead of a clean load. Saved bench keys are never touched.
+function resetFreshClockAndHistory() {
+  if (!IS_FRESH_EXPERIMENT) return;
+  simTimeSec = 0;
+  timeScale = 1;
+  timeScaleBeforePause = 1;
+  historySnapshots = [];
+  historyBytes = 0;
+  historyLastSig = "";
+  historyPreviewActive = false;
+  historyPlaying = false;
+  historyPreviewTime = 0;
+  historyLiveSnapshot = null;
+  historyLiveSimTime = 0;
+  historyAppliedIndex = -1;
+  historyHiddenIds.clear();
+  lastTimeMachineClockStr = "";
+  syncTimeMachineUI();
+  syncTimeMachineClock();
+  syncReverseUI();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("pageshow", (ev) => { if (ev.persisted) resetFreshClockAndHistory(); });
+}
+
 function captureHistorySnapshot(force = false) {
   if (!isSceneBooted || historyPreviewActive) return null;
   const items = serializeBenchApparatus();
@@ -22807,7 +22834,7 @@ function syncReverseUI() {
     status.textContent = `⏪ ${formatLabClock(historyPreviewTime)} / ${formatLabClock(end)}`;
     scrub.value = end > start ? String(Math.round(((historyPreviewTime - start) / (end - start)) * 1000)) : "1000";
   } else {
-    status.textContent = historySnapshots.length > 1 ? `Live · ${formatLabClock(end - start)} saved` : "Live";
+    status.textContent = `Live · ${formatLabClock(historySnapshots.length > 1 ? end - start : 0)} saved`;
     scrub.value = "1000";
   }
   if (play) play.textContent = historyPlaying ? "⏸ Pause" : "⏪ Reverse";
@@ -23686,6 +23713,7 @@ function initLabStage() {
     if (IS_FRESH_EXPERIMENT) {
       // Fresh experiment: empty bench, no saved tools, saved lab untouched.
       try { localStorage.removeItem(BENCH_SAVE_KEY); localStorage.removeItem(TOOLS_SAVE_KEY); } catch {}
+      resetFreshClockAndHistory(); // v2.39.1 clock 00:00, history empty
       const savedLink = $("#saved-lab-link"); if (savedLink) savedLink.hidden = false;
       updateUI();
     } else if (!restoreBenchApparatus()) {
