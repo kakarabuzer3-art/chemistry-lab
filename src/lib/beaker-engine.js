@@ -15894,10 +15894,10 @@ function layoutMeterHuds() {
   if (!ph) return;
   const thVisible = th && !th.hidden;
   let left, top;
-  if (thVisible && window.innerWidth > 760) {
-    left = `${16 + th.offsetWidth + 10}px`; top = "52px";
-  } else if (thVisible) {
-    left = "12px"; top = `${th.offsetTop + th.offsetHeight + 8}px`; // v2.36.0 mobile stack
+  if (thVisible) {
+    // v2.38.1 — side by side at every width (mobile too): compact HUDs
+    // share one row, never stack over the lab.
+    left = `${th.offsetLeft + th.offsetWidth + 8}px`; top = `${th.offsetTop}px`;
   } else { left = ""; top = ""; } // CSS single-display spot
   if (ph.style.left !== left) ph.style.left = left;
   if (ph.style.top !== top) ph.style.top = top;
@@ -22434,6 +22434,7 @@ function initTimeMachineUI() {
       <button type="button" class="tm-collapse" id="tm-collapse" title="Minimise the Timer">–</button>
     </div>
     <div class="tm-body" id="tm-body">
+      <div class="tm-speedbox">
       <div class="tm-dial" id="tm-dial" title="Drag the dial to turn time faster or slower">
         ${TIME_SCALE_PRESETS.map((_, i) => `<span class="tm-tick" style="--a:${TIME_SCALE_ANGLES[i]}deg"></span>`).join("")}
         <div class="tm-needle" id="tm-needle"></div>
@@ -22448,7 +22449,8 @@ function initTimeMachineUI() {
       </div>
       <div class="tm-controls">
         <button type="button" class="tm-start" id="tm-start" title="Stop time — freeze the whole lab">⏸ STOP</button>
-        <button type="button" class="tm-reset" id="tm-reset" title="Reset the lab clock to 00:00">↺ Reset clock</button>
+        <button type="button" class="tm-reset" id="tm-reset" title="Reset the lab clock to 00:00">↺ Reset</button>
+      </div>
       </div>
       <div class="tm-reverse" id="tm-reverse">
         <div class="tm-rev-head"><span>⏪ REVERSE TIME</span><span id="tm-rev-status">Live</span></div>
@@ -22457,17 +22459,16 @@ function initTimeMachineUI() {
           <button type="button" id="tm-rev-step-back" title="Step one saved moment back">⏮</button>
           <button type="button" id="tm-rev-play" class="tm-rev-play" title="Play the lab backwards in slow motion">⏪ Reverse</button>
           <button type="button" id="tm-rev-step-fwd" title="Step one saved moment forward">⏭</button>
-        </div>
-        <div class="tm-rev-row tm-rev-speeds" role="group" aria-label="Reverse speed">
+          <span class="tm-rev-speeds" role="group" aria-label="Reverse speed">
           <button type="button" data-rev-speed="0.25" title="Reverse at quarter speed">¼×</button>
           <button type="button" data-rev-speed="0.5" class="is-active" title="Reverse at half speed">½×</button>
-          <button type="button" data-rev-speed="1" title="Reverse at real speed">1×</button>
+          <button type="button" data-rev-speed="1" title="Reverse at real speed">1×</button></span>
         </div>
         <div class="tm-rev-row">
-          <button type="button" id="tm-rev-live" title="Leave reverse and return to the live lab">▶ Resume live</button>
-          <button type="button" id="tm-rev-restore" class="tm-rev-restore" title="Make this past moment the real lab now — later moments are removed">↩ Restore this point</button>
+          <button type="button" id="tm-rev-live" title="Leave reverse and return to the live lab">▶ Resume</button>
+          <button type="button" id="tm-rev-restore" class="tm-rev-restore" title="Make this past moment the real lab now — later moments are removed">↩ Restore</button>
         </div>
-        <p class="tm-rev-hint">Watch a reaction backwards from any angle — drag to orbit while it replays. History is saved about every half second, so replay steps between saved moments. Restore makes that moment real again.</p>
+        <p class="tm-rev-hint">Orbit freely while it replays · saved every ½ sec</p>
       </div>
       <p class="tm-hint"><b>What it is:</b> lab clock speed. 1× is real time; 50× makes 1 real second = 50 lab seconds. Heating · cooling · freezing · boiling · reactions — everything in the lab runs at this speed. Camera and rotation stay real-time.</p>
     </div>
