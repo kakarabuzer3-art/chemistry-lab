@@ -17677,6 +17677,18 @@ function poseNoseOnItem(item) {
   nose3DGroup.rotation.set(0.35, -0.7, 0);
   nose3DGroup.visible = true;
 }
+function moveHeldNoseToPointer(evt) {
+  if (!nose3DGroup || !isNoseHeld) return;
+  const hit = findApparatusUnderPointer(evt);
+  if (hit?.record) {
+    noseTargetApparatus = hit.record; poseNoseOnItem(hit.record);
+    if (noseLastRecognizedId !== hit.record.id) { noseLastRecognizedId = hit.record.id; recognizeWithNose(hit.record); }
+  } else {
+    noseTargetApparatus = null; noseLastRecognizedId = null;
+    const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55));
+    if (hitPt) { nose3DGroup.position.set(clampGroundX(hitPt.x), 0.35, clampGroundZ(hitPt.z)); nose3DGroup.rotation.set(0.5, 0, 0); nose3DGroup.visible = true; }
+  }
+}
 function toggleNoseTool(forceState) {
   isNoseToolActive = typeof forceState === "boolean" ? forceState : !isNoseToolActive;
   if (isNoseToolActive) {
@@ -17697,7 +17709,7 @@ function waftSmellNose() {
   if (item) { noseMountedContainerId = item.id; isNoseHeld = false; poseNoseOnItem(item); savePlacedTools(); }
   return recognizeWithNose(item);
 }
-window.__labNose = () => { const item = noseTargetItem(); return { active: isNoseToolActive, held: isNoseHeld, placed: toolPlaced.nose, mounted: noseMountedContainerId, groupVisible: !!nose3DGroup?.visible, target: item?.id || null, scent: computeScent(item), composition: noseCompositionText(item) }; };
+window.__labNose = () => { const item = noseTargetItem(); return { active: isNoseToolActive, held: isNoseHeld, placed: toolPlaced.nose, mounted: noseMountedContainerId, groupVisible: !!nose3DGroup?.visible, pos: nose3DGroup ? [nose3DGroup.position.x,nose3DGroup.position.y,nose3DGroup.position.z] : null, cam: camera ? [camera.position.x,camera.position.y,camera.position.z] : null, rotateEnabled: controls?.enableRotate, target: item?.id || null, scent: computeScent(item), composition: noseCompositionText(item) }; };
 
 // ── v2.42.0 ATOM FILTER LENS FULL LAYER (Abuzer) ──
 // Counts from actual composition/volume/moles. Boiling: whole H2O
@@ -18800,16 +18812,12 @@ function onPointerDown(evt) {
   // 0a-nose. Held nose: click vessel = park at rim + recognise; click bench = rest there. Resting nose click = pick up.
   updateRaycasterFromPointer(evt);
   if (isNoseToolActive && isNoseHeld && !activeDragSession) {
-    const hit = findApparatusUnderPointer(evt);
+    // v2.43.1 drag owns pointer: move nose, never orbit, park on release
     evt.preventDefault(); evt.stopImmediatePropagation();
-    if (hit?.record) {
-      selectApparatus(hit.record.id, { focus: false });
-      noseMountedContainerId = hit.record.id; isNoseHeld = false;
-      poseNoseOnItem(hit.record); recognizeWithNose(hit.record); savePlacedTools(); syncOrbitInteractionLock();
-    } else {
-      const hitPt = raycastPlaneIntersection(evt, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
-      if (hitPt) { noseBenchPos.set(clampGroundX(hitPt.x), 0.06, clampGroundZ(hitPt.z)); noseMountedContainerId = null; isNoseHeld = false; parkToolResting("nose"); syncOrbitInteractionLock(); }
-    }
+    activeDragSession = { toolType: "nose", pointerId: evt.pointerId, startX: evt.clientX, startY: evt.clientY, moved: false };
+    try { renderer.domElement.setPointerCapture(evt.pointerId); } catch {}
+    if (controls) { controls.enableRotate = false; controls.enablePan = false; }
+    moveHeldNoseToPointer(evt);
     return;
   }
   if (!anyToolHeld && toolPlaced.nose && !isNoseHeld && nose3DGroup && nose3DGroup.visible && toolHit(nose3DGroup)) {
@@ -19385,6 +19393,14 @@ function onPointerMove(evt) {
 const _dragObstacles = [];
 
 function updatePointerInteractions(evt) {
+  if (activeDragSession?.toolType === "nose") {
+    if (evt?.pointerId != null && evt.pointerId !== activeDragSession.pointerId) return;
+    if (Math.hypot(evt.clientX-activeDragSession.startX, evt.clientY-activeDragSession.startY) > 3) activeDragSession.moved = true;
+    moveHeldNoseToPointer(evt); return;
+  }
+  if (isNoseToolActive && isNoseHeld && !activeDragSession && evt?.target?.closest && !evt.target.closest("#control-panel, .floating-hud, #recycle-drawer, .apparatus-action-dock, #top-bar")) {
+    moveHeldNoseToPointer(evt); return;
+  }
   // v2.33.0 — only the finger that started the drag moves the equipment.
   if (activeDragSession && evt?.pointerId != null && evt.pointerId !== activeDragSession.pointerId) return;
   // If pointer is interacting with UI panels/HUD, do not alter 3D tool tracking
@@ -20211,6 +20227,16 @@ function onPointerUp(evt) {
 
   $("#scene")?.classList.remove("is-dragging", "is-hovered");
 
+  if (activeDragSession.toolType === "nose") {
+    const cancel = !evt || evt.type === "pointercancel" || typeof evt.clientX !== "number";
+    if (!cancel) {
+      const hit = findApparatusUnderPointer(evt);
+      if (hit?.record) { selectApparatus(hit.record.id,{focus:false}); noseMountedContainerId=hit.record.id; isNoseHeld=false; poseNoseOnItem(hit.record); recognizeWithNose(hit.record); }
+      else { const pt=raycastPlaneIntersection(evt,new THREE.Plane(new THREE.Vector3(0,1,0),0)); if(pt){noseBenchPos.set(clampGroundX(pt.x),0.06,clampGroundZ(pt.z)); noseMountedContainerId=null; isNoseHeld=false; parkToolResting("nose");} }
+      savePlacedTools();
+    }
+    activeDragSession=null; syncOrbitInteractionLock(); return;
+  }
   // 0b. Stirrer Speed Knob Drag Finished (v2.14.22)
   if (activeDragSession.toolType === "stirrer_dimmer") {
     activeDragSession = null;
