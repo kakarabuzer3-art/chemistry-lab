@@ -116,7 +116,7 @@ export const legacyMarkup = `<main class="app-shell">
       </div>
       <div id="atom-lens-labels" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;z-index:24;overflow:hidden"></div>
       <div id="atom-lens-panel" hidden style="position:absolute;left:14px;top:152px;z-index:32;width:min(390px,calc(100vw - 28px));max-height:50dvh;overflow:auto;background:rgba(6,26,24,.94);border:1px solid rgba(216,185,120,.65);border-radius:16px;padding:12px;color:#e7f5ef;font:13px/1.45 system-ui;box-shadow:0 10px 30px rgba(0,0,0,.4)">
-        <div id="atom-lens-sheet-handle" title="Swipe down to close details" style="width:52px;height:5px;border-radius:99px;background:rgba(216,185,120,.75);margin:0 auto 8px;touch-action:none;cursor:grab"></div><div id="atom-lens-sheet-head" style="display:flex;justify-content:space-between;align-items:center;gap:8px;touch-action:none"><strong style="letter-spacing:.05em">⚛ ATOM FILTER LENS</strong><button id="atom-lens-close" type="button" aria-label="Close Atom Lens details" title="Close details — layer stays on" style="background:none;border:0;color:#fff;font-size:18px;cursor:pointer">✕</button></div>
+        <div id="atom-lens-sheet-handle" title="Swipe down to close details" style="width:52px;height:5px;border-radius:99px;background:rgba(216,185,120,.75);margin:0 auto 8px;touch-action:none;cursor:grab"></div><div id="atom-lens-sheet-head" style="display:flex;justify-content:space-between;align-items:center;gap:8px;touch-action:none"><strong style="letter-spacing:.05em">⚛ ATOM FILTER LENS</strong><button id="atom-lens-close" type="button" aria-label="Close Atom Lens details" title="Close details — layer stays on" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);border-radius:99px;color:#fff;font-size:16px;cursor:pointer;width:34px;height:34px;flex:none;position:relative;z-index:2">✕</button></div>
         <label style="display:flex;gap:7px;align-items:center;margin:8px 0"><input id="atom-lens-electrons" type="checkbox"> Show electrons (sample molecules)</label>
         <div id="atom-lens-body">Open lens to count substances, atoms and electrons.</div>
       </div>
@@ -125,7 +125,7 @@ export const legacyMarkup = `<main class="app-shell">
     <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
       <header class="panel-header">
         <div class="panel-heading">
-          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.45.0</span></span>
+          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.45.1</span></span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
@@ -236,7 +236,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.45.0 · 2026-12-25</span>
+              <span class="version-text">v2.45.1 · 2026-12-25</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>

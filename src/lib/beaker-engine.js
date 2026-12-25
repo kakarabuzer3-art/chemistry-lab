@@ -17850,6 +17850,8 @@ function syncAtomLens(force=false){
   if(summary){summary.hidden=!atomLensOn; summary.style.display=atomLensOn?"flex":"none";}
   const noseHud=$("#nose-hud"); if(noseHud){const open=atomLensOn&&atomLensDetailsOpen; noseHud.style.zIndex="35"; noseHud.style.left=open&&window.innerWidth>760?"420px":"14px"; noseHud.style.top=open?(window.innerWidth>760?"152px":"calc(50dvh + 164px)"):"auto"; noseHud.style.bottom=open?"auto":"64px";} // v2.44.0 nose+lens detail+timer together, none hides another
   const detailsBtn=$("#atom-lens-details-btn"); if(detailsBtn){detailsBtn.textContent=atomLensDetailsOpen?"Hide details":"Details"; detailsBtn.setAttribute("aria-expanded",String(atomLensDetailsOpen));}
+  const electronToggle=$("#atom-lens-electrons"); if(electronToggle && electronToggle.checked!==atomLensElectrons) electronToggle.checked=atomLensElectrons; // v2.45.1 first click must stick
+  const legendEl=$("#atom-lens-legend"); if(legendEl){const tm=document.getElementById("time-machine"); const timerOpen=tm&&!tm.classList.contains("is-collapsed"); legendEl.style.bottom=timerOpen&&window.innerWidth>760?`${Math.ceil(tm.getBoundingClientRect().height)+24}px`:"14px"; legendEl.style.zIndex="34";} // v2.45.1 Timer must not cover Legend
   if(labels&&!atomLensOn) labels.innerHTML=""; if(layer) layer.hidden=!atomLensOn;
   if(!atomLensOn) return null;
   const now=performance.now(); if(!force&&now-atomLensLastMs<500) return null; atomLensLastMs=now;
@@ -21210,12 +21212,13 @@ function bindEventListeners() {
   on($("#atom-lens-details-btn"), "click", () => { atomLensDetailsOpen=!atomLensDetailsOpen; syncAtomLens(true); });
   (()=>{let startY=null;const swipeEls=[$("#atom-lens-sheet-handle"),$("#atom-lens-sheet-head")];
     for(const el of swipeEls){ if(!el) continue;
-      el.addEventListener("pointerdown",e=>{startY=e.clientY;el.setPointerCapture?.(e.pointerId);});
+      el.addEventListener("pointerdown",e=>{if(e.target.closest("#atom-lens-close")){startY=null;return;} startY=e.clientY;el.setPointerCapture?.(e.pointerId);}); // v2.45.1 swipe capture must not steal X click
       el.addEventListener("pointerup",e=>{if(startY!=null&&e.clientY-startY>55){atomLensDetailsOpen=false;syncAtomLens(true);}startY=null;});
       el.addEventListener("pointercancel",()=>{startY=null;});
     }})();
   on($("#atom-lens-remove"), "click", () => toggleAtomLens(false));
   on(window, "keydown", (e) => { if(e.key==="Escape"&&atomLensOn) toggleAtomLens(false); });
+  on($("#atom-lens-electrons"), "click", (e) => { atomLensElectrons = !!e.currentTarget.checked; syncAtomLens(true); }); // v2.45.1 click, not only change: first tap toggles
   on($("#atom-lens-electrons"), "change", (e) => { atomLensElectrons = !!e.target.checked; syncAtomLens(true); });
   on($("#card-funnel"), "click", () => setApparatusType("funnel"));
   on($("#card-funnel"), "dblclick", () => { setApparatusType("funnel"); addApparatus("funnel", 100); syncFilterPanel(); });
@@ -23070,7 +23073,7 @@ function initTimeMachineUI() {
           <button type="button" data-rev-speed="4" title="Reverse 4 times faster">4×</button>
           <button type="button" data-rev-speed="5" title="Reverse 5 times faster">5×</button></span>
         </div>
-        <div class="tm-rev-row">
+        <div class="tm-rev-row" id="tm-rev-live-row" hidden>
           <button type="button" id="tm-rev-live" title="Leave reverse and return to the live lab">▶ Resume</button>
           <button type="button" id="tm-rev-restore" class="tm-rev-restore" title="Make this past moment the real lab now — later moments are removed">↩ Restore</button>
         </div>
@@ -23453,6 +23456,8 @@ function syncReverseUI() {
     scrub.value = "1000";
   }
   if (play) play.textContent = historyPlaying ? `⏸ Pause reverse ${historySpeed}×` : "⏪ Reverse";
+  const liveRow=document.getElementById("tm-rev-live-row"); if(liveRow){liveRow.hidden=!historyPreviewActive; liveRow.style.display=historyPreviewActive?"flex":"none";} // v2.45.1 Resume/Restore only in preview, never stale after live
+  if(!historyPreviewActive){historyRestoreArmedUntil=0; const rb=document.getElementById("tm-rev-restore"); if(rb) rb.textContent="↩ Restore";}
   const chipSpeed = document.getElementById("tm-chip-speed");
   if (chipSpeed && historyPreviewActive) chipSpeed.textContent = "⏪";
   else if (chipSpeed) chipSpeed.textContent = formatTimeScaleLabel(timeScale);
