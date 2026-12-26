@@ -4555,3 +4555,17 @@ body:has(aside[data-testid="periodic-panel"]) .scene{left:min(400px,50vw)}
 }
 .ph-hero-value{white-space:nowrap}
 .ph-hero-meta strong{white-space:nowrap}
+
+/* v2.49.3 live fail: expanded Timer Reverse 5x button protruded past the
+   panel edge and REVERSE TIME / status ran together at 430px panel-open width. */
+.time-machine:not(.is-collapsed){overflow:hidden;box-sizing:border-box}
+.time-machine .tm-body{grid-template-columns:minmax(0,188px) minmax(0,1fr)}
+.tm-reverse{min-width:0;overflow:hidden}
+.tm-rev-head{gap:8px;letter-spacing:.06em}
+.tm-rev-head>span:first-child{white-space:nowrap}
+#tm-rev-status{white-space:nowrap;text-align:right;overflow:hidden;text-overflow:ellipsis}
+.tm-rev-row{min-width:0}
+.tm-rev-row button{min-width:0;flex:1 1 0}
+.tm-rev-speeds{display:flex;gap:4px;width:100%;min-width:0}
+.tm-rev-speeds button{flex:1 1 0;min-width:0;padding:4px 1px;font-size:11px}
+@media (width<=760px){.time-machine .tm-body{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}}
