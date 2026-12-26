@@ -14017,8 +14017,7 @@ function evaporationRateGPerSec(item){
   if(!item?.liquid||!(item.liquid.volumeMl>0.0005)||isSealedStorage(item)) return 0;
   if(item.mountedOnFreezerId) return 0; // inside freezer: cold closed box, ~no loss
   const t=item.liquid.temperatureC??BURNER_THERMAL_MODEL.ambientC;
-  if(t>=99.5) return 0; // boiling handled by boil-off, not double-counted
-  const rhoSat=satVapourDensityKgM3(Math.max(-30,t));
+  const rhoSat=satVapourDensityKgM3(Math.min(100,Math.max(-30,t))); // v2.47.1 hot water steams even burner off; boiling tick skips to avoid double-count
   const rhoAir=EVAP_RH*satVapourDensityKgM3(BURNER_THERMAL_MODEL.ambientC);
   let rate=mouthAreaM2(item)*EVAP_HM*Math.max(0,rhoSat-rhoAir)*1000; // g/s
   if((item.liquid.frozenFraction||0)>0.5) rate*=0.25; // sublimation slower
@@ -14027,7 +14026,7 @@ function evaporationRateGPerSec(item){
 function tickEvaporation(simDt){
   if(!(simDt>0)||(typeof historyPreviewActive!=="undefined"&&historyPreviewActive)) return;
   for(const item of getAllActiveApparatus()){
-    const rate=evaporationRateGPerSec(item); item.evapRateGPerSec=rate;
+    const rate=item.isBoiling?0:evaporationRateGPerSec(item); item.evapRateGPerSec=rate; // v2.47.1 boil-off already removes mass
     if(rate<=0) continue;
     item._evapCreditG=(item._evapCreditG||0)+rate*simDt;
     if(item._evapCreditG<0.0005) continue;
@@ -17865,13 +17864,15 @@ function atomLensData(){
     const rows=itemSubstanceRows(item); const sum=summariseRows(rows);
     if(sum.mol<=0) continue;
     for(const r of sum.list) addSubstance(envRows,r.key,r.moles,{label:r.label,atoms:r.atoms});
-    const boilingNow=!!item.isBoiling && (item.liquid?.volumeMl||0)>0.005 && (item.liquid?.temperatureC||0)>=99.5;
+    const atBoil=(item.liquid?.volumeMl||0)>0.005 && (item.liquid?.temperatureC||0)>=99.5 && !isSealedStorage(item);
+    const boilingNow=atBoil && (!!item.isBoiling || (item.boilRateGPerSec||0)>0);
     const boilG=boilingNow?(item.boilRateGPerSec||0):0;
-    const evapG=boilingNow?0:evaporationRateGPerSec(item); const boilMolMin=(boilG+evapG)/18.015*60;
+    const evapG=boilingNow?0:evaporationRateGPerSec(item); // atBoil + burner off = steam evaporation, still emitted
+    const boilMolMin=(boilG+evapG)/18.015*60;
     // v2.44.0 signed flow: live/scrub-forward = H2O leaving (+),
     // reverse preview = the same H2O molecules/electrons returning (-).
     const previewDir=(typeof historyPreviewActive!=="undefined"&&historyPreviewActive)?((typeof historyPlaying!=="undefined"&&historyPlaying)?historyPreviewDirection:0):1; const flowScale=(typeof historyPreviewActive!=="undefined"&&historyPreviewActive&&typeof historyPlaying!=="undefined"&&historyPlaying)?historySpeed:1;
-    perItem.push({item,sum,boilMolMin,evapMolMin:evapG/18.015*60,boiling:boilingNow,flowMolMin:boilMolMin*previewDir*flowScale});
+    perItem.push({item,sum,boilMolMin,evapMolMin:evapG/18.015*60,boiling:boilingNow,steaming:atBoil&&!boilingNow,flowMolMin:boilMolMin*previewDir*flowScale});
   }
   // Hand tools contents are in the environment too.
   const toolRows={};
@@ -17891,12 +17892,11 @@ function sampleMoleculeHtml(sum){
   const eDots=atomLensElectrons?`<div style="color:#fde68a;font-size:11px">${"• ".repeat(Math.min(20,formulaElectrons(top.atoms)))}<br>${formulaElectrons(top.atoms)} electrons in one ${top.label} molecule/unit — sample only, real count above.</div>`:"";
   return `<div style="margin:6px 0">${dots} <span style="opacity:.85">sample molecule/unit</span>${eDots}</div>`;
 }
-function layoutAtomLensOverlays(){ // v2.46.1 Details/Legend/Timer/Remove never overlap
-  const panel=$("#atom-lens-panel"),legend=$("#atom-lens-legend"),remove=$("#atom-lens-remove"),tm=document.getElementById("time-machine");
+function layoutAtomLensOverlays(){ // v2.47.1 no Remove button (Abuzer: space waste) — left pill cycles, tap past Details = off
+  const panel=$("#atom-lens-panel"),legend=$("#atom-lens-legend"),tm=document.getElementById("time-machine");
   const vw=window.innerWidth,vh=window.innerHeight,mobile=vw<=760;
   if(tm&&!window.__lensLayoutBound){window.__lensLayoutBound=true;new MutationObserver(()=>layoutAtomLensOverlays()).observe(tm,{attributes:true,attributeFilter:["class"]});window.addEventListener("resize",()=>layoutAtomLensOverlays());}
   const tmR=tm?tm.getBoundingClientRect():null, timerOpen=tm&&!tm.classList.contains("is-collapsed");
-  if(remove){ if(mobile){remove.style.right="12px";remove.style.top="104px";} else {remove.style.right="min(372px,calc(100vw - 170px))";remove.style.top="64px";} }
   if(legend){ legend.style.maxHeight=mobile?"110px":"168px"; legend.style.overflowY="auto"; legend.style.zIndex="34";
     const dock=document.getElementById("control-panel"),dockR=dock?dock.getBoundingClientRect():null;
     legend.style.bottom=mobile?(dockR&&dockR.top>vh/2?`${Math.ceil(vh-dockR.top)+12}px`:"14px"):((tmR)?`${Math.max(14,Math.ceil(vh-tmR.top)+12)}px`:"14px"); }
@@ -17913,12 +17913,12 @@ function layoutAtomLensOverlays(){ // v2.46.1 Details/Legend/Timer/Remove never 
 function syncAtomLens(force=false){
   const panel=$("#atom-lens-panel"), btn=$("#atom-lens-btn"), labels=$("#atom-lens-labels"), layer=$("#atom-lens-layer"), summary=$("#atom-lens-summary");
   const mode=ATOM_LENS_MODES[atomLensMode]||null;
-  if(btn){btn.setAttribute("aria-pressed",String(atomLensOn));btn.style.background=atomLensOn?"rgba(216,185,120,.95)":"rgba(8,30,28,.92)";btn.style.color=atomLensOn?"#12312c":"#e7f5ef";btn.textContent=atomLensOn?`⚛ ${ATOM_LENS_LABEL[mode]} — tap: next layer`:"⚛ Atom Lens";}
+  if(btn){btn.setAttribute("aria-pressed",String(atomLensOn));btn.style.background=atomLensOn?"rgba(216,185,120,.95)":"rgba(8,30,28,.92)";btn.style.color=atomLensOn?"#12312c":"#e7f5ef";const nextMode=ATOM_LENS_MODES[atomLensMode+1]; btn.textContent=atomLensOn?`⚛ ${ATOM_LENS_LABEL[mode]} ON — tap: ${nextMode?ATOM_LENS_LABEL[nextMode]:"OFF"}`:"⚛ Atom Lens — tap: Electrons"; btn.title=atomLensOn?"Tap to cycle layers. Tap after Details to turn the layer OFF.":"Tap: Electrons → Atoms → Boiling → Substances → Details → OFF";}
   atomLensDetailsOpen = mode==="details";
   if(panel) panel.hidden=mode!=="details"; // v2.47.0 one layer at a time, lab stays clear
   if(summary){summary.hidden=!atomLensOn; summary.style.display=atomLensOn?"flex":"none";}
   const noseHud=$("#nose-hud"); if(noseHud){const open=atomLensOn&&atomLensDetailsOpen; noseHud.style.zIndex="35"; noseHud.style.left=open&&window.innerWidth>760?"420px":"14px"; noseHud.style.top=open?(window.innerWidth>760?"152px":"calc(50dvh + 164px)"):"auto"; noseHud.style.bottom=open?"auto":"64px";} // v2.44.0 nose+lens detail+timer together, none hides another
-  const detailsBtn=$("#atom-lens-details-btn"); if(detailsBtn){detailsBtn.textContent=mode==="details"?"Next: off":"Next layer ›"; detailsBtn.setAttribute("aria-expanded",String(atomLensDetailsOpen));}
+  const detailsBtn=$("#atom-lens-details-btn"); if(detailsBtn){detailsBtn.textContent=mode==="details"?"Next tap: OFF":"Next layer ›"; detailsBtn.setAttribute("aria-expanded",String(atomLensDetailsOpen));}
   const electronToggle=$("#atom-lens-electrons"); if(electronToggle && electronToggle.checked!==atomLensElectrons) electronToggle.checked=atomLensElectrons; // v2.45.1 first click must stick
   layoutAtomLensOverlays();
   if(labels&&!atomLensOn) labels.innerHTML=""; if(layer) layer.hidden=!atomLensOn;
@@ -17978,11 +17978,6 @@ function syncAtomLens(force=false){
     } else if(mode==="flow"){
       const flowing=sorted.filter(x=>x.flowMolMin!==0);
       if(!flowing.length){ const el=document.createElement("div"); el.textContent="No boiling now — open liquid still evaporates slowly into air. Sealed = nothing leaves."; el.style.cssText="position:absolute;left:50%;top:18%;transform:translate(-50%,-50%);background:rgba(6,26,24,.9);color:#e7f5ef;border:1px solid rgba(216,185,120,.6);border-radius:99px;padding:7px 14px;font:700 12px system-ui"; labels.append(el); }
-      for(const x of flowing.slice(0,8)){ const pr=project(x.item,1.7); if(!pr) continue;
-        const el=document.createElement("div"); const back=x.flowMolMin<0;
-        el.innerHTML=`${back?"⬇ returning":x.boiling?"⬆ boiling out":"⬆ evaporating"} · ${x.item.id} ${sci(Math.abs(x.flowMolMin))} mol/min`;
-        el.style.cssText=`position:absolute;left:${pr.px}%;top:${pr.py}%;transform:translate(-50%,-115%);background:rgba(6,26,24,.9);border:1px solid rgba(125,211,252,.7);color:#e0f2fe;border-radius:99px;padding:5px 11px;font:700 11px system-ui;white-space:nowrap;animation:flowRise 2.2s ease-in-out infinite !important`;
-        labels.append(el); }
     } else if(mode==="substances"){
       // one compact list only — no per-vessel cards covering the lab
       const el=document.createElement("div");
@@ -17991,6 +17986,40 @@ function syncAtomLens(force=false){
       labels.append(el);
     }
     if(mode!=="electrons"&&mode!=="atoms"&&particles){particles.innerHTML="";particles.dataset.sig="";}
+    // v2.47.1 EMITTED molecules visibly rise (Abuzer boiling beaker):
+    // whole H2O leaves — atoms layer shows H-O-H, electrons layer shows
+    // its 10 e- travelling inside, flow layer shows H2O pills. Reverse
+    // preview: same molecules come back DOWN into the vessel.
+    const emitBox=$("#atom-lens-emissions");
+    if(emitBox){
+      const preview=(typeof historyPreviewActive!=="undefined"&&historyPreviewActive);
+      const flowing=sorted.filter(x=>x.boilMolMin>0).slice(0,4);
+      const showEmit=["electrons","atoms","flow"].includes(mode)&&flowing.length>0;
+      const sig=showEmit?mode+"|"+(preview?"back":"out")+"|"+flowing.map(x=>x.item.id+(x.boiling?"B":x.steaming?"S":"E")).join(","):"";
+      if(emitBox.dataset.sig!==sig){ emitBox.innerHTML=""; emitBox.dataset.sig=sig;
+        if(showEmit) for(const x of flowing){
+          const n=x.boiling?7:x.steaming?5:3; // boiling fast+many, evaporation slow+few (sample)
+          for(let i=0;i<n;i++){
+            const wrap=document.createElement("div"); wrap.dataset.emitId=x.item.id;
+            wrap.style.cssText=`position:absolute;transform:translate(-50%,-50%);margin-left:${((i%3)-1)*30}px;pointer-events:none`;
+            const inner=document.createElement("div");
+            const dur=x.boiling?2.4:x.steaming?3.2:5.5;
+            inner.style.cssText=`display:flex;align-items:center;gap:1px;animation:${preview?"emitReturn":"emitRise"} ${dur}s linear infinite !important;animation-delay:${(-i*dur/n).toFixed(2)}s !important;opacity:0`;
+            if(mode==="atoms") inner.innerHTML=`<span style="width:15px;height:15px;border-radius:50%;background:#fff;color:#082f2a;font:800 8px system-ui;display:flex;align-items:center;justify-content:center">H</span><span style="width:21px;height:21px;border-radius:50%;background:#f87171;color:#450a0a;font:800 10px system-ui;display:flex;align-items:center;justify-content:center;box-shadow:0 0 14px #f87171">O</span><span style="width:15px;height:15px;border-radius:50%;background:#fff;color:#082f2a;font:800 8px system-ui;display:flex;align-items:center;justify-content:center">H</span>`;
+            else if(mode==="electrons") inner.innerHTML=`<span style="background:rgba(6,26,24,.85);border:1px solid rgba(250,204,21,.8);color:#fde68a;border-radius:99px;padding:2px 7px;font:800 10px system-ui;text-shadow:0 0 8px #facc15">H₂O · 10 e⁻</span>`;
+            else inner.innerHTML=`<span style="background:rgba(8,47,73,.88);border:1px solid rgba(125,211,252,.85);color:#e0f2fe;border-radius:99px;padding:2px 8px;font:800 10px system-ui">H₂O ${preview?"⬇":"⬆"}</span>`;
+            wrap.append(inner); emitBox.append(wrap);
+          }
+          const tag=document.createElement("div"); tag.dataset.emitId=x.item.id; tag.dataset.emitTag="1";
+          const rate=x.boilMolMin;
+          tag.textContent=`${preview?"⬇ returning into":x.boiling?"⬆ boiling out of":x.steaming?"⬆ steam out of":"⬆ evaporating from"} ${x.item.id} · H₂O ${sci(rate)} mol/min · atoms ${sci(rate*3*AVOGADRO)}/min · e⁻ ${sci(rate*10*AVOGADRO)}/min`;
+          tag.style.cssText="position:absolute;transform:translate(-50%,-160%);background:rgba(6,26,24,.92);border:1px solid rgba(125,211,252,.8);color:#e0f2fe;border-radius:99px;padding:5px 11px;font:700 11px system-ui;white-space:nowrap;pointer-events:none";
+          emitBox.append(tag);
+        }
+      }
+      // keep emissions glued to their vessel while orbiting
+      for(const el of emitBox.children){ const it=flowing.find(x=>x.item.id===el.dataset.emitId)?.item; if(!it) continue; const pr=project(it,el.dataset.emitTag?1.95:1.35); if(pr){el.style.left=pr.px+"%";el.style.top=pr.py+"%";} }
+    }
     const legend=$("#atom-lens-legend"); if(legend) legend.style.display="none"; // v2.47 clutter removed
   }
   layoutAtomLensOverlays();
@@ -18007,7 +18036,7 @@ function toggleAtomLens(on){
   syncAtomLens(true);
   return atomLensOn;
 }
-window.__labAtomLens=()=>{const d=atomLensData();return{on:atomLensOn,mode:ATOM_LENS_MODES[atomLensMode]||null,detailsOpen:atomLensDetailsOpen,legendOpen:atomLensLegendOpen,panelVisible:!$("#atom-lens-panel")?.hidden,summaryVisible:!$("#atom-lens-summary")?.hidden,summaryText:$("#atom-lens-summary-text")?.textContent||"",labelCount:$("#atom-lens-labels")?.children.length||0,particleCount:$("#atom-lens-particles")?.children.length||0,legendText:$("#atom-lens-legend")?.textContent||"",electrons:atomLensElectrons,env:{kinds:d.env.list.length,mol:d.env.mol,atoms:d.env.atoms,electrons:d.env.electrons,elements:d.env.elements},items:d.perItem.map(x=>({id:x.item.id,mol:x.sum.mol,atoms:x.sum.atoms,electrons:x.sum.electrons,boilMolMin:x.boilMolMin,flowMolMin:x.flowMolMin,substances:x.sum.list.map(r=>({label:r.label,moles:r.moles}))}))};};
+window.__labAtomLens=()=>{const d=atomLensData();return{on:atomLensOn,mode:ATOM_LENS_MODES[atomLensMode]||null,detailsOpen:atomLensDetailsOpen,legendOpen:atomLensLegendOpen,panelVisible:!$("#atom-lens-panel")?.hidden,summaryVisible:!$("#atom-lens-summary")?.hidden,summaryText:$("#atom-lens-summary-text")?.textContent||"",labelCount:$("#atom-lens-labels")?.children.length||0,particleCount:$("#atom-lens-particles")?.children.length||0,emissionCount:$("#atom-lens-emissions")?.children.length||0,removeBtn:!!$("#atom-lens-remove"),btnText:$("#atom-lens-btn")?.textContent||"",legendText:$("#atom-lens-legend")?.textContent||"",electrons:atomLensElectrons,env:{kinds:d.env.list.length,mol:d.env.mol,atoms:d.env.atoms,electrons:d.env.electrons,elements:d.env.elements},items:d.perItem.map(x=>({id:x.item.id,mol:x.sum.mol,atoms:x.sum.atoms,electrons:x.sum.electrons,boilMolMin:x.boilMolMin,flowMolMin:x.flowMolMin,boiling:x.boiling,steaming:x.steaming,substances:x.sum.list.map(r=>({label:r.label,moles:r.moles}))}))};};
 
 
 // v2.35.6 — Abuzer: har equipment section click par simple definition,
@@ -21298,7 +21327,6 @@ function bindEventListeners() {
       on(el,"pointerup",e=>{if(startY!=null&&e.clientY-startY>55){atomLensDetailsOpen=false;syncAtomLens(true);}startY=null;});
       on(el,"pointercancel",()=>{startY=null;});
     }})();
-  on($("#atom-lens-remove"), "click", () => toggleAtomLens(false));
   on(window, "keydown", (e) => { if(e.key==="Escape"&&atomLensOn) toggleAtomLens(false); });
   on($("#atom-lens-electrons"), "click", (e) => { atomLensElectrons = !!e.currentTarget.checked; syncAtomLens(true); }); // v2.45.1 click, not only change: first tap toggles
   on($("#atom-lens-electrons"), "change", (e) => { atomLensElectrons = !!e.target.checked; syncAtomLens(true); });
