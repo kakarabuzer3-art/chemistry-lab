@@ -17695,6 +17695,8 @@ function syncNosePanel(result = null) {
   const hudVessel = $("#nose-hud-vessel"); if (hudVessel) hudVessel.textContent = r.title.toUpperCase();
   const hudSmell = $("#nose-hud-smell"); if (hudSmell) { const h = r.headline || r.text; hudSmell.textContent = h.charAt(0).toUpperCase() + h.slice(1); hudSmell.style.color = r.intensity > 0 ? "#a7f3d0" : "#e7f5ef"; }
   const hudInt = $("#nose-hud-intensity"); if (hudInt) hudInt.textContent = "●".repeat(Math.round(r.intensity)) + "○".repeat(5 - Math.round(r.intensity)) + "  " + scentIntensityLabel(r.intensity);
+  const smelled = !!(r.composition || r.benefitHarm);
+  const steps = $("#nose-steps"); if (steps) steps.innerHTML = `<span style="background:#d8b978;color:#12312c;border-radius:99px;padding:5px 9px">1 · Pick nose ✓</span><span style="background:${smelled?"#d8b978;color:#12312c":"rgba(255,255,255,.13)"};border-radius:99px;padding:5px 9px">2 · Hover or click a beaker${smelled?" ✓":""}</span><span style="background:${smelled?"#d8b978;color:#12312c":"rgba(255,255,255,.13)"};border-radius:99px;padding:5px 9px">3 · Read smell here${smelled?" ✓":""}</span>`;
   const hud = $("#nose-hud"); if (hud) { hud.hidden = !(isNoseToolActive || activeApparatusType === "nose"); hud.style.borderColor = r.danger >= 2 ? "#ef4444" : "rgba(216,185,120,.8)"; }
   return r;
 }
@@ -19036,7 +19038,7 @@ function onPointerDown(evt) {
     const hitN = findApparatusUnderPointer(evt);
     if (hitN?.record && isSmellable(hitN.record)) {
       evt.preventDefault(); evt.stopImmediatePropagation();
-      selectApparatus(hitN.record.id, { focus: false });
+      selectApparatus(hitN.record.id, { focus: false, dockSync: false }); // v2.48.1 click=smell, card stays
       noseMountedContainerId = hitN.record.id; poseNoseOnItem(hitN.record); recognizeWithNose(hitN.record); savePlacedTools();
       return;
     }
@@ -20452,7 +20454,7 @@ function onPointerUp(evt) {
     const cancel = !evt || evt.type === "pointercancel" || typeof evt.clientX !== "number";
     if (!cancel) {
       const hit = findApparatusUnderPointer(evt);
-      if (hit?.record) { selectApparatus(hit.record.id,{focus:false}); noseMountedContainerId=hit.record.id; isNoseHeld=false; poseNoseOnItem(hit.record); recognizeWithNose(hit.record); }
+      if (hit?.record && isSmellable(hit.record)) { selectApparatus(hit.record.id,{focus:false,dockSync:false}); noseMountedContainerId=hit.record.id; isNoseHeld=false; poseNoseOnItem(hit.record); recognizeWithNose(hit.record); }
       else { const pt=raycastPlaneIntersection(evt,new THREE.Plane(new THREE.Vector3(0,1,0),0)); if(pt){noseBenchPos.set(clampGroundX(pt.x),0.06,clampGroundZ(pt.z)); noseMountedContainerId=null; isNoseHeld=false; parkToolResting("nose");} }
       savePlacedTools();
     }
