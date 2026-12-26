@@ -21,7 +21,8 @@ const CHEMS: Chem[] = [
 ];
 type TrayItem = { key: number; chem: Chem; amount: number; conc: number | null };
 
-// Periodic Table entry id -> Lab chemical id (v2.49.1 send-to-Lab bridge).
+// Periodic Table entry id -> Lab chemical id (v2.49.2: amount/conc from
+// the chemical's View Detail pick/drop settings ride along).
 // Keep in sync with LAB_SUPPORTED in the periodic-table repo
 // (src/lib/labChemical.ts). Anything not listed has no Lab reaction yet
 // and is answered honestly, never faked.
@@ -80,7 +81,11 @@ export default function PeriodicPanelPrototype() {
   // A chemical sent/dragged from the Periodic Table: open the panel, put
   // it in the tray with its default amount and highlight its card.
   // Unsupported chemicals get an honest message — no fake reaction.
-  function receiveIncoming(rawId: string, displayName?: string) {
+  function receiveIncoming(
+    rawId: string,
+    displayName?: string,
+    opts?: { amount?: number; conc?: number },
+  ) {
     const clean = rawId.trim().toLowerCase().slice(0, 80);
     if (!clean) return;
     setOpen(true);
@@ -91,19 +96,38 @@ export default function PeriodicPanelPrototype() {
       setMsg(`“${label}” arrived from the Periodic Table, but its Lab reaction is not built yet — nothing was added, no fake result. Supported now: HCl, acetic acid, NaOH pellets, NaCl, oxygen, water.`);
       return;
     }
-    const conc = chem.concOptions ? chem.concOptions[0] : null;
-    setTray(t => [...t, { key: keyRef.current++, chem, amount: chem.defaultAmount, conc }]);
+    // Amount/concentration chosen in Periodic View Detail win, after
+    // honest validation: amount must be a real positive number and
+    // concentration must be one the Lab really offers.
+    const amount =
+      opts?.amount !== undefined && Number.isFinite(opts.amount) && opts.amount > 0
+        ? opts.amount
+        : chem.defaultAmount;
+    const conc = chem.concOptions
+      ? (opts?.conc !== undefined && chem.concOptions.includes(opts.conc)
+          ? opts.conc
+          : chem.concOptions[0])
+      : null;
+    setTray(t => [...t, { key: keyRef.current++, chem, amount, conc }]);
     setHighlightId(chem.id);
     setTab("All"); setQuery("");
-    setMsg(`${chem.name} sent from Periodic Table — in your tray: ${chem.defaultAmount} ${chem.unit}${conc ? ` · ${conc} M` : ""}. Check the amount, then Drop to ${chem.state === "gas" ? "gas chamber" : "beaker"}.`);
+    setMsg(`${chem.name} sent from Periodic Table — in your tray: ${amount} ${chem.unit}${conc ? ` · ${conc} M` : ""}. Check the amount, then Drop to ${chem.state === "gas" ? "gas chamber" : "beaker"}.`);
   }
 
   // Deep link from Periodic: ?fresh=1&chemical=<periodic-entry-id>
   useEffect(() => {
     if (incomingDone.current) return;
     incomingDone.current = true;
-    const param = new URLSearchParams(window.location.search).get("chemical");
-    if (param) receiveIncoming(param);
+    const params = new URLSearchParams(window.location.search);
+    const param = params.get("chemical");
+    if (param) {
+      const amountParam = params.get("amount");
+      const concParam = params.get("conc");
+      receiveIncoming(param, undefined, {
+        amount: amountParam !== null ? Number(amountParam) : undefined,
+        conc: concParam !== null ? Number(concParam) : undefined,
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -140,8 +164,8 @@ export default function PeriodicPanelPrototype() {
       if (raw) {
         e.preventDefault();
         try {
-          const payload = JSON.parse(raw) as { id?: string; name?: string };
-          if (payload.id) receiveIncoming(payload.id, payload.name);
+          const payload = JSON.parse(raw) as { id?: string; name?: string; amount?: number; concentration?: number };
+          if (payload.id) receiveIncoming(payload.id, payload.name, { amount: payload.amount, conc: payload.concentration });
         } catch { setMsg("That dropped chemical could not be read — try Send to Lab instead."); }
         return;
       }
@@ -172,8 +196,8 @@ export default function PeriodicPanelPrototype() {
             if (!raw) return;
             e.preventDefault();
             try {
-              const payload = JSON.parse(raw) as { id?: string; name?: string };
-              if (payload.id) receiveIncoming(payload.id, payload.name);
+              const payload = JSON.parse(raw) as { id?: string; name?: string; amount?: number; concentration?: number };
+              if (payload.id) receiveIncoming(payload.id, payload.name, { amount: payload.amount, conc: payload.concentration });
             } catch { setMsg("That dropped chemical could not be read — try Send to Lab instead."); }
           }}
           style={{ position: "fixed", left: 0, top: 0, bottom: 0, width: "min(400px, 50vw)", zIndex: 39, background: "rgba(6,26,24,.97)", color: "#e7f5ef", borderRight: "1px solid rgba(216,185,120,.6)", overflowY: "auto", padding: 12, font: "13px/1.45 system-ui" }}>
