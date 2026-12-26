@@ -372,12 +372,12 @@ const REAGENT_STOCK = Object.freeze({
   "salt:nacl": { chemId: "salt:nacl", label: "0.1 M NaCl",     shortLabel: "NaCl",        molarity: 0.1, colorHex: 0xe0f2fe },
   "cuso4":     { chemId: "cuso4",     label: "CuSO₄ solution", shortLabel: "CuSO₄",       molarity: 0.1, colorHex: CHEMICAL_BLUE },
 });
-const CHEM_SPECIES = ["hcl", "naoh", "nacl", "agno3", "cuso4", "sugar", "hno3", "nano3", "na2so4"]; // v2.45 by-products tracked // v2.17.0 sugar = dissolved sucrose (neutral)
+const CHEM_SPECIES = ["hcl", "naoh", "nacl", "agno3", "cuso4", "sugar", "hno3", "nano3", "na2so4", "acetic", "naacetate"]; // Stage3 prototype: acetic weak acid + sodium acetate // v2.45 by-products tracked // v2.17.0 sugar = dissolved sucrose (neutral)
 const CHEM_ID_BY_SPECIES = { hcl: "acid:hcl", naoh: "base:naoh", nacl: "salt:nacl", agno3: "salt:agno3", cuso4: "cuso4", sugar: "sugar" };
-const CHEM_LABEL_BY_SPECIES = { hcl: "HCl", naoh: "NaOH", nacl: "NaCl", agno3: "AgNO₃", cuso4: "CuSO₄", sugar: "Sugar", hno3: "HNO₃", nano3: "NaNO₃", na2so4: "Na₂SO₄", agcl: "AgCl", cuoh2: "Cu(OH)₂", ag2o: "Ag₂O" };
+const CHEM_LABEL_BY_SPECIES = { hcl: "HCl", naoh: "NaOH", nacl: "NaCl", agno3: "AgNO₃", cuso4: "CuSO₄", sugar: "Sugar", hno3: "HNO₃", nano3: "NaNO₃", na2so4: "Na₂SO₄", acetic: "CH₃COOH", naacetate: "CH₃COONa", agcl: "AgCl", cuoh2: "Cu(OH)₂", ag2o: "Ag₂O" };
 // Effective weak-acid constants chosen so 0.1 M stock reads CuSO4 ~4.2 and
 // AgNO3 ~6.35, and dilution moves both toward 7 (hydrolysis model).
-const CHEM_WEAK_ACID_KA = { cuso4: 3.98e-8, agno3: 2.0e-12 };
+const CHEM_WEAK_ACID_KA = { cuso4: 3.98e-8, agno3: 2.0e-12, acetic: 1.8e-5 }; // acetic Ka 1.8e-5: 0.1 M -> pH 2.87
 
 // ── v2.17.0 SOLID handling: stock solids + spatula (Abuzer directed
 // 2026-12-15 — liquid via dropper, gas via syringe, solid via spatula,
@@ -392,7 +392,7 @@ const SOLID_STOCK = Object.freeze({
 });
 
 function emptyChemComposition() {
-  return { hcl: 0, naoh: 0, nacl: 0, agno3: 0, cuso4: 0, sugar: 0, hno3: 0, nano3: 0, na2so4: 0, agcl: 0, cuoh2: 0, ag2o: 0 }; // last three: precipitate solids (mol)
+  return { hcl: 0, naoh: 0, nacl: 0, agno3: 0, cuso4: 0, sugar: 0, hno3: 0, nano3: 0, na2so4: 0, acetic: 0, naacetate: 0, agcl: 0, cuoh2: 0, ag2o: 0 }; // last three: precipitate solids (mol)
 }
 function cloneChemComposition(comp) {
   const out = emptyChemComposition();
@@ -404,6 +404,10 @@ function normalizeChemComposition(comp) {
   const out = cloneChemComposition(comp);
   let neutralised = Math.min(out.hcl, out.naoh);
   if (neutralised > 0) { out.hcl -= neutralised; out.naoh -= neutralised; out.nacl += neutralised; }
+  neutralised = Math.min(out.acetic, out.naoh); // CH3COOH+NaOH->CH3COONa+H2O (Stage3)
+  if (neutralised > 0) { out.acetic -= neutralised; out.naoh -= neutralised; out.naacetate += neutralised; }
+  neutralised = Math.min(out.naacetate, out.hcl); // CH3COONa+HCl->CH3COOH+NaCl
+  if (neutralised > 0) { out.naacetate -= neutralised; out.hcl -= neutralised; out.acetic += neutralised; out.nacl += neutralised; }
   neutralised = Math.min(out.hno3, out.naoh); // HNO3+NaOH->NaNO3+H2O v2.45
   if (neutralised > 0) { out.hno3 -= neutralised; out.naoh -= neutralised; out.nano3 += neutralised; }
   // v2.45 acid redissolves hydroxide/oxide precipitates
@@ -629,6 +633,47 @@ function addGasToChamber(chamber, specId, moles, { warnOnPressure = true, quiet 
   syncVesselThermalBadge(chamber, true);
   syncGasChamberControlRoomUI(true);
   return true;
+}
+
+
+// ── Stage 3 PROTOTYPE: Periodic panel -> tray -> beaker dose hook ──
+// Local experiment only. Liquid/solid dose adds exact moles (+volume for
+// liquids) to the first suitable vessel (creates a 250 mL beaker if none);
+// gas goes through the existing addGasToChamber path. Returns measured
+// state so predictions P1-P4 can be checked honestly.
+if (typeof window !== "undefined") {
+  window.__labPanelDose = ({ species = null, moles = 0, volumeMl = 0, gasSpecId = null } = {}) => {
+    const mol = Math.max(0, Number(moles) || 0);
+    const vol = Math.max(0, Number(volumeMl) || 0);
+    if (gasSpecId) {
+      let chamber = getAllActiveApparatus().find(i => i.type === "gaschamber" && !i.deleted);
+      if (!chamber) chamber = addApparatus("gaschamber", 250);
+      if (!chamber) return { ok: false, error: "no gas chamber" };
+      const ok = addGasToChamber(chamber, gasSpecId, mol);
+      return { ok, id: chamber.id, type: chamber.type, gasMoles: chamber.gasState?.moles ?? null, specId: chamber.gasState?.specId ?? null };
+    }
+    let vessel = getAllActiveApparatus().find(i => ["beaker","flask","testtube","roundflask"].includes(i.type) && !i.deleted && i.liquid && (i.capacityMl - i.liquid.volumeMl) >= vol);
+    if (!vessel) vessel = addApparatus("beaker", 250);
+    if (!vessel || !vessel.liquid) return { ok: false, error: "no vessel" };
+    ensureLiquidChemistry(vessel);
+    if (vessel.liquid.layers) {
+      vessel.liquid.chemComposition = addChemComposition(vessel.liquid.chemComposition, vessel.liquid.layers.chemComposition);
+      vessel.liquid.layers = null; vessel.liquid.mixedness = 1;
+    }
+    vessel.liquid.volumeMl = roundVolumeMl(Math.min(vessel.capacityMl, vessel.liquid.volumeMl + vol));
+    if (species && mol > 0) {
+      const comp = cloneChemComposition(vessel.liquid.chemComposition);
+      comp[species] = (comp[species] || 0) + mol;
+      vessel.liquid.chemComposition = normalizeChemComposition(comp);
+    }
+    syncLiquidChemistry(vessel);
+    updateApparatusLiquid(vessel);
+    try { syncVesselThermalBadge(vessel); } catch {}
+    try { updateUI(); } catch {}
+    try { updatePhHud(); } catch {}
+    return { ok: true, id: vessel.id, type: vessel.type, volumeMl: vessel.liquid.volumeMl, pH: vessel.liquid.pH, label: chemCompositionLabel(vessel.liquid.chemComposition, vessel.liquid.volumeMl) };
+  };
+  window.__labPanelState = () => getAllActiveApparatus().filter(i => !i.deleted && (i.liquid || i.type === "gaschamber")).map(i => ({ id: i.id, type: i.type, volumeMl: i.liquid?.volumeMl ?? null, pH: i.liquid?.pH ?? null, gasMoles: i.gasState?.moles ?? null, specId: i.gasState?.specId ?? null }));
 }
 
 // Remove gas from a chamber: returns the moles actually taken (0 if none).
@@ -8174,7 +8219,7 @@ function getActiveScaleTelemetry(scaleItem = getPrimaryScale()) {
   let soluteMoles = null;
   if (mounted?.liquid && mounted.liquid.volumeMl > 0) {
     const comp = totalLiquidComposition(mounted);
-    const MOLAR = { hcl: 36.46, naoh: 40.0, nacl: 58.44, agno3: 169.87, cuso4: 159.61, sugar: 342.30, agcl: 143.32, cuoh2: 97.56, ag2o: 231.74, hno3: 63.01, nano3: 84.99, na2so4: 142.04 };
+    const MOLAR = { hcl: 36.46, naoh: 40.0, nacl: 58.44, agno3: 169.87, cuso4: 159.61, sugar: 342.30, agcl: 143.32, cuoh2: 97.56, ag2o: 231.74, hno3: 63.01, nano3: 84.99, na2so4: 142.04, acetic: 60.05, naacetate: 82.03 };
     let soluteMassG = 0; soluteMoles = 0; let dominant = null;
     for (const k of [...CHEM_SPECIES, "agcl", "cuoh2", "ag2o"]) {
       soluteMassG += (comp[k] || 0) * (MOLAR[k] ?? 0);
