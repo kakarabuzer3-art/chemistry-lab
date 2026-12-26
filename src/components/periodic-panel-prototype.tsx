@@ -58,7 +58,7 @@ export default function PeriodicPanelPrototype() {
     setMsg(`${chem.name} added to tray: ${amount} ${chem.unit}${conc ? ` · ${conc} M` : ""}`);
   }
 
-  function dropItem(item: TrayItem) {
+  function dropItem(item: TrayItem, point?: { clientX: number; clientY: number }) {
     const { chem, amount, conc } = item;
     if (!amount || amount <= 0) { setMsg("Blocked: tray amount is missing."); return; }
     const dose = window.__labPanelDose;
@@ -67,13 +67,13 @@ export default function PeriodicPanelPrototype() {
     if (chem.state === "liquid") { volumeMl = amount; moles = (conc ?? 0) * amount / 1000; }
     else if (chem.state === "solid") { moles = amount / (chem.molarMass ?? 1); }
     else { moles = amount; }
-    const r = dose({ species: chem.species ?? null, moles, volumeMl, gasSpecId: chem.gasSpecId ?? null });
+    const r = dose({ species: chem.species ?? null, moles, volumeMl, gasSpecId: chem.gasSpecId ?? null, clientX: point?.clientX ?? null, clientY: point?.clientY ?? null });
     if (r?.ok) {
       setTray(t => t.filter(x => x.key !== item.key));
       const text = chem.state === "gas"
         ? `${chem.name}: ${amount} mol → ${r.id} gas chamber (${r.specId}, ${Number(r.gasMoles).toFixed(3)} mol)`
         : `${chem.name} → ${r.id}: volume ${r.volumeMl} mL · pH ${Number(r.pH).toFixed(2)} · ${r.label}`;
-      setResult(text); setMsg("Dropped into beaker.");
+      setResult(text); setMsg(`Dropped into ${r.id}.`);
     } else setMsg(`Drop failed: ${r?.error ?? "unknown"}`);
   }
 
@@ -86,7 +86,7 @@ export default function PeriodicPanelPrototype() {
       const k = e.dataTransfer?.getData("application/x-lab-tray");
       if (!k) return;
       e.preventDefault();
-      setTray(t => { const it = t.find(x => x.key === Number(k)); if (it) setTimeout(() => dropItem(it), 0); return t; });
+      setTray(t => { const it = t.find(x => x.key === Number(k)); if (it) { const pt = { clientX: e.clientX, clientY: e.clientY }; setTimeout(() => dropItem(it, pt), 0); } return t; });
     };
     scene.addEventListener("dragover", over); scene.addEventListener("drop", drop);
     return () => { scene.removeEventListener("dragover", over); scene.removeEventListener("drop", drop); };
@@ -110,7 +110,7 @@ export default function PeriodicPanelPrototype() {
             <button type="button" aria-label="Close panel" className={btn} onClick={() => setOpen(false)}
               style={{ background: "rgba(255,255,255,.1)", color: "#fff", border: "1px solid rgba(255,255,255,.3)" }}>✕</button>
           </div>
-          <p style={{ opacity: .85 }}>Prototype: pick → tray → beaker. Lab stays visible beside this half panel.</p>
+          <p style={{ opacity: .85 }}>Prototype: pick → tray → vessel. Lab stays visible beside this half panel.</p>
           <input aria-label="Search chemicals" placeholder="Search HCl, NaOH, oxygen…"
             value={query} onChange={e => setQuery(e.target.value)}
             style={{ width: "100%", minHeight: 44, borderRadius: 10, padding: "0 10px", color: "#12312c", background: "#fff", marginBottom: 8 }} />
@@ -163,7 +163,7 @@ export default function PeriodicPanelPrototype() {
                 <span>{item.chem.formula}: {item.amount} {item.chem.unit}{item.conc ? ` · ${item.conc} M` : ""}</span>
                 <button type="button" className={btn} onClick={() => dropItem(item)}
                   style={{ background: "#2dd4bf", color: "#12312c", border: 0 }}>
-                  {item.chem.state === "gas" ? "Drop to gas chamber" : "Drop to beaker"}
+                  {item.chem.state === "gas" ? "Drop to gas chamber" : "Drop into vessel"}
                 </button>
                 <button type="button" className={btn} aria-label={`Remove ${item.chem.name} from tray`}
                   onClick={() => setTray(t => t.filter(x => x.key !== item.key))}
@@ -174,7 +174,7 @@ export default function PeriodicPanelPrototype() {
               <button type="button" className={btn} onClick={() => setTray([])}
                 style={{ marginTop: 8, background: "rgba(127,29,29,.9)", color: "#fff", border: 0 }}>Clear tray</button>
             )}
-            <div style={{ opacity: .8, marginTop: 6 }}>Or drag a tray item onto the Lab scene.</div>
+            <div style={{ opacity: .8, marginTop: 6 }}>Or drag a tray item onto the exact vessel (beaker, bucket, carboy…) in the Lab.</div>
           </section>
           {msg && <p data-testid="panel-msg" role="status" style={{ marginTop: 10 }}>{msg}</p>}
           {result && <p data-testid="panel-result" style={{ marginTop: 6, fontWeight: 800 }}>{result}</p>}
