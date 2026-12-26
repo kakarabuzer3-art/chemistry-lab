@@ -642,7 +642,7 @@ function addGasToChamber(chamber, specId, moles, { warnOnPressure = true, quiet 
 // gas goes through the existing addGasToChamber path. Returns measured
 // state so predictions P1-P4 can be checked honestly.
 if (typeof window !== "undefined") {
-  window.__labPanelDose = ({ species = null, moles = 0, volumeMl = 0, gasSpecId = null } = {}) => {
+  window.__labPanelDose = ({ species = null, moles = 0, volumeMl = 0, gasSpecId = null, clientX = null, clientY = null } = {}) => {
     const mol = Math.max(0, Number(moles) || 0);
     const vol = Math.max(0, Number(volumeMl) || 0);
     if (gasSpecId) {
@@ -652,8 +652,34 @@ if (typeof window !== "undefined") {
       const ok = addGasToChamber(chamber, gasSpecId, mol);
       return { ok, id: chamber.id, type: chamber.type, gasMoles: chamber.gasState?.moles ?? null, specId: chamber.gasState?.specId ?? null };
     }
-    let vessel = getAllActiveApparatus().find(i => ["beaker","flask","testtube","roundflask"].includes(i.type) && !i.deleted && i.liquid && (i.capacityMl - i.liquid.volumeMl) >= vol);
-    if (!vessel) vessel = addApparatus("beaker", 250);
+    // v2.49.3 live fail: tray drag onto bucket/carboy (and Drop button with
+    // 5000 mL water) created a new 250 mL beaker and silently capped the
+    // volume. Now: drag point picks the real target vessel; otherwise the
+    // selected vessel, else the smallest vessel that truly fits (storage
+    // included). Nothing fits = honest block, never a fake undersized beaker.
+    const doseTypes = ["beaker","flask","testtube","roundflask","dish","bottle","vial","jar","bucket","carboy"];
+    const roomMl = (i) => { try { return liquidRoomMl(i); } catch { return i.capacityMl - (i.liquid?.volumeMl || 0); } };
+    const fits = (i) => i && !i.deleted && doseTypes.includes(i.type) && i.liquid && !isSealedStorage(i) && roomMl(i) >= vol - 1e-9;
+    let vessel = null;
+    if (clientX != null && clientY != null) {
+      try { vessel = findApparatusUnderPointer({ clientX, clientY }, (r) => doseTypes.includes(r.type))?.record || null; } catch {}
+      if (vessel && isSealedStorage(vessel)) return { ok: false, error: `${vessel.id} is sealed — open the lid/cap first, then drop again` };
+      if (vessel && !fits(vessel)) return { ok: false, error: `${vessel.id} cannot hold ${vol} mL (room ${Math.floor(roomMl(vessel))} mL) — drop on a bigger vessel` };
+    }
+    if (!vessel) {
+      const sel = typeof selectedApparatusId !== "undefined" ? activeApparatusMap.get(selectedApparatusId) : null;
+      if (fits(sel)) vessel = sel;
+    }
+    if (!vessel) {
+      vessel = getAllActiveApparatus().filter(fits).sort((a, b) => roomMl(a) - roomMl(b))[0] || null;
+    }
+    if (!vessel) {
+      const anyVessel = getAllActiveApparatus().some(i => doseTypes.includes(i.type) && !i.deleted);
+      if (anyVessel) return { ok: false, error: `no open vessel can hold ${vol} mL — add a bigger vessel (bucket/carboy) or reduce the amount` };
+      const cap = [250, 500, 1000, 2000, 5000].find(c => c >= vol);
+      if (!cap) return { ok: false, error: `${vol} mL is too much for a new beaker — add a bucket/carboy first` };
+      vessel = addApparatus("beaker", cap);
+    }
     if (!vessel || !vessel.liquid) return { ok: false, error: "no vessel" };
     ensureLiquidChemistry(vessel);
     if (vessel.liquid.layers) {
@@ -668,6 +694,8 @@ if (typeof window !== "undefined") {
     }
     syncLiquidChemistry(vessel);
     updateApparatusLiquid(vessel);
+    try { if (isStorageType(vessel.type)) syncStorageVisuals(vessel); } catch {}
+    try { saveBenchApparatus(); } catch {}
     try { syncVesselThermalBadge(vessel); } catch {}
     try { updateUI(); } catch {}
     try { updatePhHud(); } catch {}
@@ -12107,7 +12135,7 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   syncStirBarForVessel(record);
 
   // v2.49.1 large storage add reframes: never huge foreground / under dock.
-  if (options.frame === true || (rEff > 0.45 && !options.exactPosition && !options.forceId)) {
+  if (options.frame === true || (!options.exactPosition && !options.forceId && (rEff > 0.45 || getAllActiveApparatus().length >= 5))) { // v2.49.3 crowded bench: every add reframes, dish never half-clipped
     autoFrameScene({ animate: !prefersReducedMotion });
   }
   markShadowMapDirty();
@@ -12388,7 +12416,7 @@ function autoFrameScene({ animate = true, captureBoot = false } = {}) {
     const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov || 38) * 0.5);
     // v2.49.2 live fail: bucket cropped by dock/bottom — wider margin +
     // height fit so foreground storage never clips an edge.
-    const fitWidth = (span * 0.54 + 0.9) / Math.max(0.05, halfTan * aspect);
+    const fitWidth = (span * 0.64 + 1.15) // v2.49.3 dish half-clipped at default zoom in panel strip / Math.max(0.05, halfTan * aspect);
     const fitHeight = (span * 0.30 + maxH * 0.75 + 0.9) / Math.max(0.05, halfTan);
     distance = Math.min(aspect < 1.1 ? 90 : 30, Math.max(distance, fitWidth, fitHeight));
   }
