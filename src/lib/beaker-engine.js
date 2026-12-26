@@ -1616,15 +1616,21 @@ function findOpenSpot(items, radius, padding = CLEARANCE_PAD, maxSteps = 1200) {
   const spiralStep = Math.max(padding * 0.9, rEff * 1.5 + padding * 0.4);
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
+  // v2.49.1 — collect clear spots, prefer back-centre of screen: a big
+  // carboy spawned camera-foreground huge, under the dock, occluding all.
+  // Camera dir ~(0.82,,1.05): screenX=0.79x-0.62z, depth=0.62x+0.79z.
+  // v2.49.1 large storage: fixed back-row slots first (deterministic,
+  // never camera-foreground huge / under dock / occluding the bench).
+  if (rEff > 0.45) {
+    const slots = [{x:-4.6,z:-4.8},{x:0.2,z:-5.6},{x:4.8,z:-4.8},{x:-7.8,z:-2.2},{x:8.2,z:-2.2},{x:-4.6,z:-8.8},{x:0.2,z:-9.6},{x:4.8,z:-8.8}];
+    for (const slot of slots) if (checkClearance(slot, rEff, items, padding)) return slot;
+  }
   for (let t = 0; t < maxSteps; t++) {
     const dist = spiralStep * Math.sqrt(t);
     const theta = t * goldenAngle;
     const pos = { x: Math.cos(theta) * dist, z: Math.sin(theta) * dist };
-    if (checkClearance(pos, rEff, items, padding)) {
-      return pos;
-    }
+    if (checkClearance(pos, rEff, items, padding)) return pos;
   }
-
   const maxR = items.reduce((max, it) => {
     if (it.deleted || !it.position) return max;
     const d = Math.hypot(it.position.x, it.position.z) + it.radiusWorld;
@@ -12100,7 +12106,8 @@ function addApparatus(type = activeApparatusType, capacity = $("#capacity-select
   }
   syncStirBarForVessel(record);
 
-  if (options.frame === true) {
+  // v2.49.1 large storage add reframes: never huge foreground / under dock.
+  if (options.frame === true || (rEff > 0.45 && !options.exactPosition && !options.forceId)) {
     autoFrameScene({ animate: !prefersReducedMotion });
   }
   markShadowMapDirty();
