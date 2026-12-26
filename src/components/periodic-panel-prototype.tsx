@@ -20,27 +20,6 @@ const CHEMS: Chem[] = [
   { id: "water", name: "Water", formula: "H₂O", tab: "Chemicals", state: "liquid", unit: "mL", defaultAmount: 100, note: "Liquid · mL (helper for dissolving solids)" },
 ];
 type TrayItem = { key: number; chem: Chem; amount: number; conc: number | null };
-
-// Periodic Table entry id -> Lab chemical id (v2.49.2: amount/conc from
-// the chemical's View Detail pick/drop settings ride along).
-// Keep in sync with LAB_SUPPORTED in the periodic-table repo
-// (src/lib/labChemical.ts). Anything not listed has no Lab reaction yet
-// and is answered honestly, never faked.
-const PERIODIC_ID_MAP: Record<string, string> = {
-  "hydrochloric-acid": "hcl",
-  "acetic-acid": "acetic",
-  "sodium-hydroxide": "naoh-pellets",
-  "sodium-chloride": "nacl",
-  oxygen: "oxygen",
-  water: "water",
-};
-export const PERIODIC_CHEMICAL_MIME = "application/x-periodic-chemical+json";
-
-/** Resolve a Periodic entry id (or a direct Lab id) to a Lab chemical. */
-function resolveIncoming(rawId: string): Chem | null {
-  const labId = PERIODIC_ID_MAP[rawId] ?? rawId;
-  return CHEMS.find(c => c.id === labId) ?? null;
-}
 declare global { interface Window { __labPanelDose?: (a: object) => any; __labPanelState?: () => any } }
 
 export default function PeriodicPanelPrototype() {
@@ -50,13 +29,14 @@ export default function PeriodicPanelPrototype() {
   const [tray, setTray] = useState<TrayItem[]>([]);
   const [msg, setMsg] = useState("");
   const [result, setResult] = useState("");
-  const [highlightId, setHighlightId] = useState<string | null>(null);
-  const incomingDone = useRef(false);
   const amounts = useRef<Record<string, string>>({});
   const units = useRef<Record<string, string>>({});
   const concs = useRef<Record<string, string>>({});
   const [, force] = useState(0);
   const keyRef = useRef(1);
+
+  // v2.49.2 — tell the engine so the bench reframes beside the panel.
+  useEffect(() => { window.dispatchEvent(new CustomEvent("lab-periodic-panel", { detail: { open } })); }, [open]);
 
   const visible = useMemo(() => CHEMS.filter(c =>
     (tab === "All" || c.tab === tab) &&
@@ -77,59 +57,6 @@ export default function PeriodicPanelPrototype() {
     setTray(t => [...t, { key: keyRef.current++, chem, amount, conc }]);
     setMsg(`${chem.name} added to tray: ${amount} ${chem.unit}${conc ? ` · ${conc} M` : ""}`);
   }
-
-  // A chemical sent/dragged from the Periodic Table: open the panel, put
-  // it in the tray with its default amount and highlight its card.
-  // Unsupported chemicals get an honest message — no fake reaction.
-  function receiveIncoming(
-    rawId: string,
-    displayName?: string,
-    opts?: { amount?: number; conc?: number },
-  ) {
-    const clean = rawId.trim().toLowerCase().slice(0, 80);
-    if (!clean) return;
-    setOpen(true);
-    const chem = resolveIncoming(clean);
-    if (!chem) {
-      const label = (displayName ?? clean.replace(/-/g, " ")).slice(0, 80);
-      setHighlightId(null);
-      setMsg(`“${label}” arrived from the Periodic Table, but its Lab reaction is not built yet — nothing was added, no fake result. Supported now: HCl, acetic acid, NaOH pellets, NaCl, oxygen, water.`);
-      return;
-    }
-    // Amount/concentration chosen in Periodic View Detail win, after
-    // honest validation: amount must be a real positive number and
-    // concentration must be one the Lab really offers.
-    const amount =
-      opts?.amount !== undefined && Number.isFinite(opts.amount) && opts.amount > 0
-        ? opts.amount
-        : chem.defaultAmount;
-    const conc = chem.concOptions
-      ? (opts?.conc !== undefined && chem.concOptions.includes(opts.conc)
-          ? opts.conc
-          : chem.concOptions[0])
-      : null;
-    setTray(t => [...t, { key: keyRef.current++, chem, amount, conc }]);
-    setHighlightId(chem.id);
-    setTab("All"); setQuery("");
-    setMsg(`${chem.name} sent from Periodic Table — in your tray: ${amount} ${chem.unit}${conc ? ` · ${conc} M` : ""}. Check the amount, then Drop to ${chem.state === "gas" ? "gas chamber" : "beaker"}.`);
-  }
-
-  // Deep link from Periodic: ?fresh=1&chemical=<periodic-entry-id>
-  useEffect(() => {
-    if (incomingDone.current) return;
-    incomingDone.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const param = params.get("chemical");
-    if (param) {
-      const amountParam = params.get("amount");
-      const concParam = params.get("conc");
-      receiveIncoming(param, undefined, {
-        amount: amountParam !== null ? Number(amountParam) : undefined,
-        conc: concParam !== null ? Number(concParam) : undefined,
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   function dropItem(item: TrayItem) {
     const { chem, amount, conc } = item;
@@ -154,21 +81,8 @@ export default function PeriodicPanelPrototype() {
   useEffect(() => {
     const scene = document.getElementById("scene");
     if (!scene) return;
-    const over = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes("application/x-lab-tray") ||
-          e.dataTransfer?.types.includes(PERIODIC_CHEMICAL_MIME)) e.preventDefault();
-    };
+    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes("application/x-lab-tray")) e.preventDefault(); };
     const drop = (e: DragEvent) => {
-      // Chemical dragged straight from the Periodic Table onto the Lab.
-      const raw = e.dataTransfer?.getData(PERIODIC_CHEMICAL_MIME);
-      if (raw) {
-        e.preventDefault();
-        try {
-          const payload = JSON.parse(raw) as { id?: string; name?: string; amount?: number; concentration?: number };
-          if (payload.id) receiveIncoming(payload.id, payload.name, { amount: payload.amount, conc: payload.concentration });
-        } catch { setMsg("That dropped chemical could not be read — try Send to Lab instead."); }
-        return;
-      }
       const k = e.dataTransfer?.getData("application/x-lab-tray");
       if (!k) return;
       e.preventDefault();
@@ -190,16 +104,6 @@ export default function PeriodicPanelPrototype() {
       </button>}
       {open && (
         <aside data-testid="periodic-panel" aria-label="Periodic chemicals panel (prototype)"
-          onDragOver={e => { if (e.dataTransfer.types.includes(PERIODIC_CHEMICAL_MIME)) e.preventDefault(); }}
-          onDrop={e => {
-            const raw = e.dataTransfer.getData(PERIODIC_CHEMICAL_MIME);
-            if (!raw) return;
-            e.preventDefault();
-            try {
-              const payload = JSON.parse(raw) as { id?: string; name?: string; amount?: number; concentration?: number };
-              if (payload.id) receiveIncoming(payload.id, payload.name, { amount: payload.amount, conc: payload.concentration });
-            } catch { setMsg("That dropped chemical could not be read — try Send to Lab instead."); }
-          }}
           style={{ position: "fixed", left: 0, top: 0, bottom: 0, width: "min(400px, 50vw)", zIndex: 39, background: "rgba(6,26,24,.97)", color: "#e7f5ef", borderRight: "1px solid rgba(216,185,120,.6)", overflowY: "auto", padding: 12, font: "13px/1.45 system-ui" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 100 }}>
             <strong>Periodic / Chemicals</strong>
@@ -207,8 +111,6 @@ export default function PeriodicPanelPrototype() {
               style={{ background: "rgba(255,255,255,.1)", color: "#fff", border: "1px solid rgba(255,255,255,.3)" }}>✕</button>
           </div>
           <p style={{ opacity: .85 }}>Prototype: pick → tray → beaker. Lab stays visible beside this half panel.</p>
-          {msg && <p data-testid="panel-msg" role="status" style={{ margin: "8px 0", border: "1px solid rgba(45,212,191,.6)", borderRadius: 10, padding: "8px 10px", background: "rgba(45,212,191,.12)" }}>{msg}</p>}
-          {result && <p data-testid="panel-result" style={{ margin: "6px 0", fontWeight: 800 }}>{result}</p>}
           <input aria-label="Search chemicals" placeholder="Search HCl, NaOH, oxygen…"
             value={query} onChange={e => setQuery(e.target.value)}
             style={{ width: "100%", minHeight: 44, borderRadius: 10, padding: "0 10px", color: "#12312c", background: "#fff", marginBottom: 8 }} />
@@ -220,11 +122,9 @@ export default function PeriodicPanelPrototype() {
           </div>
           {visible.map(chem => (
             <article key={chem.id} data-testid={`chem-${chem.id}`} draggable
-              data-highlighted={highlightId === chem.id || undefined}
               onDragStart={e => e.dataTransfer.setData("application/x-lab-chem", chem.id)}
-              style={{ border: highlightId === chem.id ? "2px solid #2dd4bf" : "1px solid rgba(255,255,255,.2)", borderRadius: 14, padding: 10, marginBottom: 10, background: highlightId === chem.id ? "rgba(45,212,191,.16)" : "rgba(255,255,255,.05)", boxShadow: highlightId === chem.id ? "0 0 0 3px rgba(45,212,191,.35)" : undefined }}>
+              style={{ border: "1px solid rgba(255,255,255,.2)", borderRadius: 14, padding: 10, marginBottom: 10, background: "rgba(255,255,255,.05)" }}>
               <strong>{chem.name}</strong> <span>{chem.formula}</span>
-              {highlightId === chem.id && <span data-testid="incoming-badge" style={{ marginLeft: 6, background: "#2dd4bf", color: "#12312c", borderRadius: 999, padding: "1px 8px", fontWeight: 800 }}>Sent from Periodic ✓ in tray</span>}
               <div>{chem.state.toUpperCase()} · {chem.note}</div>
               {chem.hazard && <div style={{ color: "#fca5a5" }}>⚠ {chem.hazard}</div>}
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
@@ -259,7 +159,7 @@ export default function PeriodicPanelPrototype() {
             {tray.map(item => (
               <div key={item.key} draggable data-testid="tray-item"
                 onDragStart={e => e.dataTransfer.setData("application/x-lab-tray", String(item.key))}
-                style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 8, borderRadius: 10, padding: highlightId === item.chem.id ? "6px 8px" : undefined, background: highlightId === item.chem.id ? "rgba(45,212,191,.16)" : undefined, outline: highlightId === item.chem.id ? "1px solid #2dd4bf" : undefined }}>
+                style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
                 <span>{item.chem.formula}: {item.amount} {item.chem.unit}{item.conc ? ` · ${item.conc} M` : ""}</span>
                 <button type="button" className={btn} onClick={() => dropItem(item)}
                   style={{ background: "#2dd4bf", color: "#12312c", border: 0 }}>
@@ -276,6 +176,8 @@ export default function PeriodicPanelPrototype() {
             )}
             <div style={{ opacity: .8, marginTop: 6 }}>Or drag a tray item onto the Lab scene.</div>
           </section>
+          {msg && <p data-testid="panel-msg" role="status" style={{ marginTop: 10 }}>{msg}</p>}
+          {result && <p data-testid="panel-result" style={{ marginTop: 6, fontWeight: 800 }}>{result}</p>}
         </aside>
       )}
     </>
