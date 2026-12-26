@@ -17850,6 +17850,25 @@ function sampleMoleculeHtml(sum){
   const eDots=atomLensElectrons?`<div style="color:#fde68a;font-size:11px">${"• ".repeat(Math.min(20,formulaElectrons(top.atoms)))}<br>${formulaElectrons(top.atoms)} electrons in one ${top.label} molecule/unit — sample only, real count above.</div>`:"";
   return `<div style="margin:6px 0">${dots} <span style="opacity:.85">sample molecule/unit</span>${eDots}</div>`;
 }
+function layoutAtomLensOverlays(){ // v2.46.1 Details/Legend/Timer/Remove never overlap
+  const panel=$("#atom-lens-panel"),legend=$("#atom-lens-legend"),remove=$("#atom-lens-remove"),tm=document.getElementById("time-machine");
+  const vw=window.innerWidth,vh=window.innerHeight,mobile=vw<=760;
+  if(tm&&!window.__lensLayoutBound){window.__lensLayoutBound=true;new MutationObserver(()=>layoutAtomLensOverlays()).observe(tm,{attributes:true,attributeFilter:["class"]});window.addEventListener("resize",()=>layoutAtomLensOverlays());}
+  const tmR=tm?tm.getBoundingClientRect():null, timerOpen=tm&&!tm.classList.contains("is-collapsed");
+  if(remove){ if(mobile){remove.style.right="12px";remove.style.top="104px";} else {remove.style.right="min(372px,calc(100vw - 170px))";remove.style.top="64px";} }
+  if(legend){ legend.style.maxHeight=mobile?"110px":"168px"; legend.style.overflowY="auto"; legend.style.zIndex="34";
+    const dock=document.getElementById("control-panel"),dockR=dock?dock.getBoundingClientRect():null;
+    legend.style.bottom=mobile?(dockR&&dockR.top>vh/2?`${Math.ceil(vh-dockR.top)+12}px`:"14px"):((tmR)?`${Math.max(14,Math.ceil(vh-tmR.top)+12)}px`:"14px"); }
+  if(panel){ const legendH=legend?legend.getBoundingClientRect().height:0;
+    const legendBottom=legend?parseFloat(legend.style.bottom)||14:14;
+    const legendTop=vh-legendBottom-legendH;
+    let top=mobile?196:152;
+    if(mobile&&timerOpen&&tmR) top=Math.max(top,Math.ceil(tmR.bottom)+10);
+    panel.style.top=`${top}px`;
+    const room=legendTop-top-12;
+    panel.style.maxHeight=`${Math.max(mobile?64:140,Math.min(vh*0.5,room))}px`;
+  }
+}
 function syncAtomLens(force=false){
   const panel=$("#atom-lens-panel"), btn=$("#atom-lens-btn"), labels=$("#atom-lens-labels"), layer=$("#atom-lens-layer"), summary=$("#atom-lens-summary");
   if(btn){btn.setAttribute("aria-pressed",String(atomLensOn));btn.style.background=atomLensOn?"rgba(216,185,120,.95)":"rgba(8,30,28,.92)";btn.style.color=atomLensOn?"#12312c":"#e7f5ef";btn.textContent=atomLensOn?"⚛ Lens ON — tap to remove":"⚛ Atom Lens";}
@@ -17858,7 +17877,7 @@ function syncAtomLens(force=false){
   const noseHud=$("#nose-hud"); if(noseHud){const open=atomLensOn&&atomLensDetailsOpen; noseHud.style.zIndex="35"; noseHud.style.left=open&&window.innerWidth>760?"420px":"14px"; noseHud.style.top=open?(window.innerWidth>760?"152px":"calc(50dvh + 164px)"):"auto"; noseHud.style.bottom=open?"auto":"64px";} // v2.44.0 nose+lens detail+timer together, none hides another
   const detailsBtn=$("#atom-lens-details-btn"); if(detailsBtn){detailsBtn.textContent=atomLensDetailsOpen?"Hide details":"Details"; detailsBtn.setAttribute("aria-expanded",String(atomLensDetailsOpen));}
   const electronToggle=$("#atom-lens-electrons"); if(electronToggle && electronToggle.checked!==atomLensElectrons) electronToggle.checked=atomLensElectrons; // v2.45.1 first click must stick
-  const legendEl=$("#atom-lens-legend"); if(legendEl){const tm=document.getElementById("time-machine"); const timerOpen=tm&&!tm.classList.contains("is-collapsed"); legendEl.style.bottom=timerOpen&&window.innerWidth>760?`${Math.ceil(tm.getBoundingClientRect().height)+24}px`:"14px"; legendEl.style.zIndex="34";} // v2.45.1 Timer must not cover Legend
+  layoutAtomLensOverlays();
   if(labels&&!atomLensOn) labels.innerHTML=""; if(layer) layer.hidden=!atomLensOn;
   if(!atomLensOn) return null;
   const now=performance.now(); if(!force&&now-atomLensLastMs<500) return null; atomLensLastMs=now;
@@ -17924,6 +17943,7 @@ function syncAtomLens(force=false){
       }
     }
   }
+  layoutAtomLensOverlays();
   return data;
 }
 function toggleAtomLens(on){
