@@ -96,13 +96,13 @@ export default function PeriodicPanelPrototype() {
       {!open && <button type="button" data-testid="periodic-panel-btn" aria-expanded={open}
         onClick={() => setOpen(o => !o)}
         className={btn}
-        style={{ position: "fixed", left: 14, top: 150, zIndex: 40, background: "rgba(8,30,28,.94)", color: "#e7f5ef", border: "1px solid rgba(216,185,120,.8)" }}>
+        style={{ position: "fixed", left: 12, top: 56, zIndex: 46, background: "rgba(8,30,28,.94)", color: "#e7f5ef", border: "1px solid rgba(216,185,120,.8)" }}>
         ⚗ Periodic / Chemicals
       </button>}
       {open && (
         <aside data-testid="periodic-panel" aria-label="Periodic chemicals panel (prototype)"
           style={{ position: "fixed", left: 0, top: 0, bottom: 0, width: "min(400px, 50vw)", zIndex: 39, background: "rgba(6,26,24,.97)", color: "#e7f5ef", borderRight: "1px solid rgba(216,185,120,.6)", overflowY: "auto", padding: 12, font: "13px/1.45 system-ui" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 44 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 100 }}>
             <strong>Periodic / Chemicals</strong>
             <button type="button" aria-label="Close panel" className={btn} onClick={() => setOpen(false)}
               style={{ background: "rgba(255,255,255,.1)", color: "#fff", border: "1px solid rgba(255,255,255,.3)" }}>✕</button>
