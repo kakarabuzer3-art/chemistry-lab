@@ -22,14 +22,14 @@ export const legacyMarkup = `<main class="app-shell">
       <div class="thermometer-telemetry-chassis thermometer-floating-hud" id="thermometer-hud" hidden>
         <div class="telemetry-screen-bezel">
           <div class="telemetry-mini-top-row">
-            <button class="telemetry-soft-btn soft-sw1 is-active" id="telemetry-btn-sw1" type="button" title="Active Scale: Centigrade (°C) · Click for Fahrenheit (°F)">°C</button>
-            <button class="telemetry-chassis-exit" id="thermometer-exit-btn" type="button" title="Close Display (Esc or Backspace)">✕</button>
+            <button class="telemetry-soft-btn soft-sw1 is-active" id="telemetry-btn-sw1" type="button" title="Active scale: Celsius (°C) · Click for Fahrenheit (°F)">°C</button>
+            <button class="telemetry-chassis-exit" id="thermometer-exit-btn" type="button" aria-label="Close thermometer display" title="Close display (Esc)">✕</button>
           </div>
           <div class="telemetry-hero-temp-row">
             <div class="telemetry-hero-value" id="thermometer-temp-display">
               <span id="temp-celsius">21.50</span>
             </div>
-            <div class="telemetry-hero-unit-tag" id="telemetry-hero-unit-tag">°C (Standard)</div>
+            <div class="telemetry-hero-unit-tag" id="telemetry-hero-unit-tag">°C (Celsius)</div>
             <div class="telemetry-sub-hero-num" id="telemetry-sub-k-readout">294.65 K</div>
           </div>
           <div class="telemetry-top-bar-area">
@@ -52,10 +52,10 @@ export const legacyMarkup = `<main class="app-shell">
           <span id="thermometer-metallurgy-pill" style="display:none;"></span>
           <span id="thermometer-state-pill" style="display:none;"></span>
           <span id="thermometer-sub-temp-display" style="display:none;"><span id="temp-sub-readout"></span></span>
-          <button id="unit-btn-c" style="display:none;"></button>
-          <button id="unit-btn-f" style="display:none;"></button>
-          <button id="unit-btn-k" style="display:none;"></button>
-          <button id="unit-btn-all" style="display:none;"></button>
+          <button type="button" tabindex="-1" aria-hidden="true" id="unit-btn-c" style="display:none;"></button>
+          <button type="button" tabindex="-1" aria-hidden="true" id="unit-btn-f" style="display:none;"></button>
+          <button type="button" tabindex="-1" aria-hidden="true" id="unit-btn-k" style="display:none;"></button>
+          <button type="button" tabindex="-1" aria-hidden="true" id="unit-btn-all" style="display:none;"></button>
         </div>
       </div>
 
@@ -67,7 +67,7 @@ export const legacyMarkup = `<main class="app-shell">
         <div class="ph-hud-top-row">
           <span class="ph-hud-chip">pH METER</span>
           <span class="ph-stable" id="ph-stable"><span class="ph-stable-dot"></span>STABLE</span>
-          <button class="telemetry-chassis-exit" id="ph-exit-btn" type="button" title="Close Display (Esc or Backspace)">✕</button>
+          <button class="telemetry-chassis-exit" id="ph-exit-btn" type="button" aria-label="Close pH display" title="Close display (Esc)">✕</button>
         </div>
         <div class="ph-hero-row">
           <div class="ph-hero-value" id="ph-value-display">--.-</div>
@@ -106,7 +106,7 @@ export const legacyMarkup = `<main class="app-shell">
         <div id="nose-hud-text" style="margin-top:4px;line-height:1.35">Pick a vessel, then WAFT.</div>
       </div>
       <button id="atom-lens-btn" type="button" aria-pressed="false" title="Atom Filter Lens" style="position:absolute;left:14px;top:64px;z-index:31;background:rgba(8,30,28,.92);color:#e7f5ef;border:1px solid rgba(216,185,120,.7);border-radius:99px;padding:8px 12px;font:700 13px system-ui;cursor:pointer">⚛ Atom Lens</button>
-      <div id="atom-lens-summary" hidden style="position:absolute;left:14px;top:108px;z-index:31;display:flex;align-items:center;gap:8px;max-width:min(430px,calc(100vw - 28px));background:rgba(6,26,24,.88);border:1px solid rgba(216,185,120,.55);border-radius:99px;padding:6px 7px 6px 12px;color:#e7f5ef;font:700 12px system-ui;box-shadow:0 6px 20px rgba(0,0,0,.30)"><span id="atom-lens-summary-text">⚛ 0 substances · Atoms 0 · e⁻ 0</span><button id="atom-lens-details-btn" type="button" aria-expanded="false" style="background:rgba(216,185,120,.95);color:#12312c;border:0;border-radius:99px;padding:6px 10px;font:800 12px system-ui;cursor:pointer;white-space:nowrap">Details</button></div>
+      <div id="atom-lens-summary" hidden style="position:absolute;left:14px;top:108px;z-index:31;display:flex;align-items:center;gap:8px;max-width:min(430px,calc(100vw - 28px));background:rgba(6,26,24,.88);border:1px solid rgba(216,185,120,.55);border-radius:99px;padding:6px 7px 6px 12px;color:#e7f5ef;font:700 12px system-ui;box-shadow:0 6px 20px rgba(0,0,0,.30)"><span id="atom-lens-summary-text">⚛ 0 substances · Atoms 0 · e⁻ 0</span><button id="atom-lens-details-btn" type="button" aria-expanded="false" aria-controls="atom-lens-panel" style="background:rgba(216,185,120,.95);color:#12312c;border:0;border-radius:99px;padding:6px 10px;font:800 12px system-ui;cursor:pointer;white-space:nowrap">Details</button></div>
       <div id="atom-lens-layer" hidden style="position:absolute;inset:0;pointer-events:none;z-index:23;overflow:hidden;background:radial-gradient(ellipse at 50% 42%,rgba(45,212,191,.10),rgba(8,47,73,.20) 62%,rgba(2,20,28,.38));backdrop-filter:saturate(1.35) hue-rotate(-8deg);box-shadow:inset 0 0 0 2px rgba(216,185,120,.55),inset 0 0 90px rgba(45,212,191,.28)">
         <style>@keyframes atomFloat{0%{transform:translate(-50%,-50%) translateY(0)}50%{transform:translate(-50%,-50%) translateY(-14px)}100%{transform:translate(-50%,-50%) translateY(0)}}@keyframes electronOrbit{from{transform:rotate(0deg) translateX(17px) rotate(0deg)}to{transform:rotate(360deg) translateX(17px) rotate(-360deg)}}</style>
         <div style="position:absolute;inset:0;background-image:linear-gradient(rgba(125,211,252,.10) 1px,transparent 1px),linear-gradient(90deg,rgba(125,211,252,.10) 1px,transparent 1px);background-size:44px 44px"></div>
@@ -125,15 +125,15 @@ export const legacyMarkup = `<main class="app-shell">
     <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
       <header class="panel-header">
         <div class="panel-heading">
-          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.45.1</span></span>
+          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.46.0</span></span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
           <a class="saved-lab-link" id="saved-lab-link" href="/" hidden>Open saved lab</a>
         </div>
         <!-- v2.11 — dock header quick actions: sound mute, next to collapse -->
-        <button class="icon-button" id="lab-sound-toggle" type="button" aria-label="Mute lab sounds" aria-pressed="false" title="Mute lab sounds">🔊</button>
-        <button class="icon-button panel-collapse" id="panel-collapse" type="button" aria-label="Collapse controls" title="Collapse dock">
+        <button class="icon-button" id="lab-sound-toggle" type="button" aria-label="Lab sounds" aria-pressed="true" title="Lab sounds on/off">🔊</button>
+        <button class="icon-button panel-collapse" id="panel-collapse" type="button" aria-label="Collapse controls" aria-expanded="true" aria-controls="control-panel" title="Collapse controls">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
         </button>
       </header>
@@ -236,8 +236,8 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.45.1 · 2026-12-25</span>
-              <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Toggle measuring section">
+              <span class="version-text">v2.46.0 · 2026-12-26</span>
+              <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Hide equipment grid" aria-expanded="true">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
             </div>
@@ -245,7 +245,7 @@ export const legacyMarkup = `<main class="app-shell">
 
           <!-- Measuring Equipment 2-by-2 Grid (Equal Margin, Equal Padding & Balanced Symmetry) -->
           <div class="equipment-info" aria-live="polite"><strong class="equipment-info-title">Tap any equipment</strong><p>Its simple meaning, use, exact values and safety will show here. Press the green Add button for the selected equipment.</p></div>
-          <div class="measuring-grid" role="region" aria-label="Measurement equipments list">
+          <div class="measuring-grid" role="region" aria-label="Measurement equipment list">
             <!-- Card 1: Griffin Beaker -->
             <article class="measuring-card" id="card-beaker" data-type="beaker" tabindex="0" role="button" aria-label="Select Beaker (Griffin Low Form)">
               <div class="card-header-row">
@@ -488,7 +488,7 @@ export const legacyMarkup = `<main class="app-shell">
               <!-- Capacity or Dose or Module Selector -->
               <div class="action-dock-field">
                 <label class="action-dock-label" for="apparatus-capacity-select" id="action-field-label">Capacity (Volume):</label>
-                <select class="action-dock-select" id="apparatus-capacity-select" aria-label="Apparatus Capacity or Option">
+                <select class="action-dock-select" id="apparatus-capacity-select">
                   <option value="0.5">0.5 mL (Micro Scale)</option>
                   <option value="1">1 mL (Micro Scale)</option>
                   <option value="2">2 mL (Micro Scale)</option>
@@ -499,11 +499,11 @@ export const legacyMarkup = `<main class="app-shell">
                   <option value="100">100 mL</option>
                   <option value="250" selected>250 mL (Standard Lab Ref)</option>
                   <option value="500">500 mL</option>
-                  <option value="1000">1000 mL (1 L)</option>
+                  <option value="1000">1,000 mL (1 L)</option>
                   <option value="2000">2000 mL (2 L)</option>
                   <option value="5000">5000 mL (5 L)</option>
-                  <option value="10000">10000 mL (10 L)</option>
-                  <option value="15000">15000 mL (15 L)</option>
+                  <option value="10000">10,000 mL (10 L)</option>
+                  <option value="15000">15,000 mL (15 L)</option>
                 </select>
               </div>
 
@@ -523,7 +523,7 @@ export const legacyMarkup = `<main class="app-shell">
                 <div class="dock-dropper-hint" id="dropper-liquid-hint">Select a liquid to load the dropper from stock. Pick still draws from a vessel.</div>
                 <div class="transfer-dose-label-row">
                   <span class="dose-subheading">Exact Pick / Drop Volume</span>
-                  <span class="dose-capacity-hint" id="transfer-capacity-hint">Barrel: 1 mL Exact</span>
+                  <span class="dose-capacity-hint" id="transfer-capacity-hint">Dose: exact</span>
                 </div>
                 <div class="dose-pills-grid">
                   <button class="dose-pill is-active" data-dose="1" type="button">1 mL</button>
@@ -539,7 +539,7 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
                 <div class="custom-dose-row">
                   <span class="custom-dose-prefix">Exact:</span>
-                  <input class="custom-dose-input" id="custom-dose-input" type="number" min="0.01" max="15000" step="any" value="1" placeholder="e.g. 1, 400, 600" aria-label="Custom exact volume in mL"/>
+                  <input class="custom-dose-input" id="custom-dose-input" type="number" inputmode="decimal" min="0.01" max="15000" step="any" value="1" placeholder="e.g. 1, 400, 600" aria-label="Custom exact volume in mL"/>
                   <span class="custom-dose-unit">mL</span>
                   <button class="custom-dose-apply" id="custom-dose-apply" type="button">Set</button>
                 </div>
@@ -677,14 +677,14 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="dock-action-btn drop-btn" id="dock-inject-btn" type="button" title="Inject the exact dose into the hovered / selected chamber (Right-click a chamber works too)"><span class="action-icon">⤒</span> Inject <strong id="dock-inject-val">0.005 mol</strong></button>
                 </div>
                 <button class="dock-action-btn flush-btn" id="dock-vent-btn" type="button" title="Vent / empty the syringe">Vent syringe</button>
-                <div class="dock-dropper-hint">Left-click: Draw · Right-click: Inject</div>
+                <div class="dock-dropper-hint">Press P to pick · D to drop (click only aims)</div>
               </div>
 
               <!-- v2.14.5 — gas selection removed: the chamber starts empty.
                    Gas arrives by transfer (coming) — no species/fill selects here. -->
                 <div id="gaschamber-control-dock" hidden>
                 <div class="action-dock-field">
-                  <label class="action-dock-label">❄ Freeze</label>
+                  <span class="action-dock-label">❄ Freeze</span>
                   <div class="gaschamber-freeze-row">
                     <button class="gaschamber-freeze-btn" data-freeze-target="0" type="button" title="Ice bath">0 °C</button>
                     <button class="gaschamber-freeze-btn" data-freeze-target="-78" type="button" title="Dry ice">−78 °C</button>
@@ -694,10 +694,10 @@ export const legacyMarkup = `<main class="app-shell">
                 </div>
                 <div class="gaschamber-actions-row">
                   <button class="gaschamber-ionizer-btn" id="gaschamber-ionizer-btn" type="button" aria-pressed="false" title="HV discharge">
-                    ⚡ Ionizer
+                    ⚡ Ioniser
                   </button>
                   <button class="gaschamber-stp-btn" id="gaschamber-stp-btn" type="button" title="Vent &amp; reset to 21.5 °C">
-                    ⟲ STP
+                    ⟲ Vent · room temp
                   </button>
                 </div>
                 <div class="gaschamber-live-card" id="gaschamber-live-card">
@@ -719,7 +719,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <details class="gc-live-details">
                     <summary>Details</summary>
                     <div class="gc-live-grid">
-                      <div><span>Ionization IE₁</span><strong id="gc-live-ie">—</strong></div>
+                      <div><span>Ionisation IE₁</span><strong id="gc-live-ie">—</strong></div>
                       <div><span>RMS Speed</span><strong id="gc-live-speed">—</strong></div>
                       <div><span>λ Spectrum</span><strong id="gc-live-lambda">—</strong></div>
                       <div class="gc-live-wide"><span>Partial pressures</span><strong id="gc-live-partials">—</strong></div>
@@ -750,7 +750,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="action-btn-secondary" id="thermo-settings-launch-btn" type="button" title="Open Thermometer Settings Studio in Control Room" hidden>
                     <span>⚙ Studio Settings</span>
                   </button>
-                  <button class="action-btn-secondary" id="apparatus-specs-toggle-btn" type="button" title="View Lab Standards and Specifications">
+                  <button class="action-btn-secondary" id="apparatus-specs-toggle-btn" type="button" aria-expanded="false" title="View lab standards and specifications">
                     <span>ℹ Standards</span>
                   </button>
                 </div>
@@ -956,7 +956,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <option value="327.46">Lead (Pb) · MP: 327.46 °C (600.61 K)</option>
                   <option value="419.53">Zinc (Zn) · MP: 419.53 °C (ITS-90 Fixed)</option>
                   <option value="650.0">Magnesium (Mg) · MP: 650.00 °C (923.15 K)</option>
-                  <option value="660.32">Aluminum (Al) · MP: 660.32 °C (ITS-90 Fixed)</option>
+                  <option value="660.32">Aluminium (Al) · MP: 660.32 °C (ITS-90 Fixed)</option>
                   <option value="961.78">Silver (Ag) · MP: 961.78 °C (ITS-90 Fixed)</option>
                 </optgroup>
                 <optgroup label="Module C: High-Temp Noble Metals (1000°C to 1800°C / Au, Cu, Fe, Pt)">
@@ -1258,7 +1258,7 @@ export const legacyMarkup = `<main class="app-shell">
               <!-- Tactile Balance Softkeys: Tare / Clear Tare / Unit Cycle / Hold -->
               <div class="balance-action-row">
                 <button class="balance-key-btn is-tare" id="balance-tare-btn" type="button" title="Zero current vessel mass (TARE)">TARE (0)</button>
-                <button class="balance-key-btn" id="balance-clear-tare-btn" type="button" title="Restore Gross Weight">GROSS</button>
+                <button class="balance-key-btn" id="balance-clear-tare-btn" type="button" title="Restore gross mass">GROSS</button>
                 <button class="balance-key-btn" id="balance-unit-cycle-btn" type="button" title="Cycle Measurement Unit (A-Z)">UNIT ⟳</button>
                 <button class="balance-key-btn" id="balance-hold-btn" type="button" aria-pressed="false" title="Freeze / Hold Reading">HOLD</button>
               </div>
@@ -1276,7 +1276,7 @@ export const legacyMarkup = `<main class="app-shell">
                   <button class="burner-gas-chip" data-bal-unit="ug" type="button">µg</button>
                   <button class="burner-gas-chip" data-bal-unit="mol" type="button">mol</button>
                   <button class="burner-gas-chip" data-bal-unit="mmol" type="button">mmol</button>
-                  <button class="burner-gas-chip" data-bal-unit="molecules" type="button">N₀</button>
+                  <button class="burner-gas-chip" data-bal-unit="molecules" type="button" title="Number of particles">N</button>
                   <button class="burner-gas-chip" data-bal-unit="N" type="button">N</button>
                 </div>
                 <select class="action-dock-select" id="balance-unit-select" aria-label="All Weight, Mass, Mole &amp; Force Units"></select>
@@ -1298,7 +1298,7 @@ export const legacyMarkup = `<main class="app-shell">
               <!-- Kam / Ziorda Calibration & Sample Mass Adjustment -->
               <div class="balance-field-block">
                 <div class="balance-field-head">
-                  <span class="gaschamber-label">Sample weight</span>
+                  <span class="gaschamber-label">Sample mass</span>
                   <span class="balance-sample-pill" id="balance-added-mass-pill">+0.00 g</span>
                 </div>
                 <div class="balance-step-row">
@@ -1679,19 +1679,19 @@ export const legacyMarkup = `<main class="app-shell">
 
         <!-- ========================================== -->
       <!-- Draggable Mouse Resizer Handle (Width expansion / resizing like VS Code & Figma) -->
-      <div class="panel-resize-handle" id="panel-resize-handle" title="Drag to resize panel width · Double-click to reset · Arrow keys adjust" role="separator" aria-orientation="vertical"></div>
+      <div class="panel-resize-handle" id="panel-resize-handle" title="Drag to resize panel width · Double-click to reset · Arrow keys adjust" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize panel" aria-valuemin="280" aria-valuemax="640" aria-valuenow="372"></div>
     </aside>
 
     <!-- In-Lab Floating Recycle Drawer (Bottom-Left bench corner, clear of Right Control Room) -->
     <section class="lab-recycle-drawer" id="recycle-drawer" hidden aria-labelledby="recycle-heading">
       <div class="drawer-header">
         <div>
-          <span class="section-eyebrow">REMOVED GLASSWARE</span>
+          <span class="section-eyebrow">REMOVED EQUIPMENT</span>
           <h2 id="recycle-heading">Recycle Bin</h2>
         </div>
         <button class="icon-button" id="recycle-close" type="button" aria-label="Close bin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
-      <p class="drawer-caption">Restore glassware to the 3D bench or delete permanently.</p>
+      <p class="drawer-caption">Restore equipment to the 3D bench or delete permanently.</p>
       <div class="recycle-list" id="recycle-list"></div>
       <button class="empty-bin-button" id="empty-bin" type="button" disabled>Empty Recycle Bin</button>
     </section>
