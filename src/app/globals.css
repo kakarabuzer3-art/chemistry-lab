@@ -4529,3 +4529,18 @@ select.action-dock-select,select.capacity-select{background-image:url("data:imag
   #atom-lens-summary{top:246px !important;left:12px !important}
   #atom-lens-panel{top:292px !important;left:12px !important}
 }
+
+/* v2.49.1 live fails: Periodic panel open must not cover pH / Timer /
+   Guide / Atom. pH + Timer shift right of the half panel; Guide/Atom hide. */
+body:has(aside[data-testid="periodic-panel"]) .lab-guide-trigger,
+body:has(aside[data-testid="periodic-panel"]) #atom-lens-btn,
+body:has(aside[data-testid="periodic-panel"]) #atom-lens-summary{visibility:hidden}
+@media (width>760px){
+  body:has(aside[data-testid="periodic-panel"]) .ph-floating-hud,
+  body:has(aside[data-testid="periodic-panel"]) .thermometer-telemetry-chassis.thermometer-floating-hud{left:calc(min(400px,50vw) + 12px)}
+  body:has(aside[data-testid="periodic-panel"]) .time-machine{left:calc(min(400px,50vw) + 172px)}
+  body:has(aside[data-testid="periodic-panel"]) .lab-recycle-hub{left:calc(min(400px,50vw) + 12px)}
+}
+.ph-floating-hud{width:252px}
+.ph-hero-value{white-space:nowrap}
+.ph-hero-meta strong{white-space:nowrap}
