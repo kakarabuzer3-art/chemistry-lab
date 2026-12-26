@@ -23,7 +23,7 @@
   --danger: #ef4444;
   --danger-soft: #ef444422;
   --shadow: 0 24px 60px rgba(0, 0, 0, 0.90);
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-family: var(--font-sans);
 }
 
@@ -34,7 +34,6 @@
 html, body {
   background: var(--bg);
   width: 100%;
-  min-width: 320px;
   height: 100%;
   margin: 0;
   overflow: hidden;
@@ -42,8 +41,8 @@ html, body {
 
 body {
   color: var(--text);
-  user-select: none;
 }
+.scene-stage, .measuring-card, button { user-select: none; }
 
 button, select {
   font: inherit;
@@ -53,7 +52,7 @@ button {
   color: inherit;
 }
 
-button:focus-visible, select:focus-visible, [role="button"]:focus-visible, .panel-resize-handle:focus-visible {
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-visible, [role="button"]:focus-visible, .panel-resize-handle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -4488,3 +4487,12 @@ input[type="range"]{width:100%;min-width:0;margin:0}
  .tm-rev-row button{font-size:11px;padding:4px 2px}
  .control-panel .cat-card-title{font-size:10px;overflow-wrap:normal;word-break:normal}
 }
+
+/* v2.46 small fixes */
+.custom-dose-row:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.version-text{color:#a1a1aa !important}
+.scene-loading.is-hidden{visibility:hidden}
+.lab-guide-trigger{top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left))}
+.telemetry-chassis-exit{min-width:24px;min-height:24px}
+@media (prefers-reduced-motion: reduce){.scene-loading .loading-ring{animation:labLoaderPulse 1.6s ease-in-out infinite !important}@keyframes labLoaderPulse{0%,100%{opacity:.35}50%{opacity:1}}}
+select.action-dock-select,select.capacity-select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23a1a1aa' fill='none' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}

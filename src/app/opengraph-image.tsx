@@ -86,7 +86,7 @@ export default function OpenGraphImage() {
           <span>•</span>
           <span>ΔT 160 °C Thermal Shock</span>
           <span>•</span>
-          <span>Zero-Install Chrome PWA</span>
+          <span>Zero install · runs in Chrome</span>
         </div>
       </div>
     ),
