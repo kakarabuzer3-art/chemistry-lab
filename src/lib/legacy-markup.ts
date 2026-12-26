@@ -101,9 +101,13 @@ export const legacyMarkup = `<main class="app-shell">
       </div>
     </section>
 
-      <div id="nose-hud" hidden style="position:absolute;left:14px;bottom:64px;z-index:30;max-width:300px;background:rgba(8,30,28,.92);border:1px solid rgba(216,185,120,.55);border-radius:14px;padding:10px 12px;color:#e7f5ef;font:13px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.35)">
-        <div style="font-weight:800;letter-spacing:.06em">👃 SMELL NOSE <span id="nose-hud-intensity" style="color:#d8b978"></span></div>
-        <div id="nose-hud-text" style="margin-top:4px;line-height:1.35">Pick a vessel, then WAFT.</div>
+      <div id="nose-hud" hidden role="status" aria-live="polite" style="position:absolute;left:14px;bottom:64px;z-index:33;width:min(350px,calc(100vw - 28px));background:rgba(6,26,24,.96);border:2px solid rgba(216,185,120,.8);border-radius:18px;padding:14px 16px;color:#e7f5ef;font:14px/1.4 system-ui;box-shadow:0 12px 34px rgba(0,0,0,.45)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="font-weight:900;letter-spacing:.05em;font-size:15px">👃 SMELL NOSE</div><button id="nose-hud-close" type="button" aria-label="Close smell card" style="background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:99px;width:30px;height:30px;cursor:pointer;font-size:15px">✕</button></div>
+        <div id="nose-steps" style="display:flex;gap:6px;margin:10px 0;flex-wrap:wrap;font:800 11.5px system-ui"><span style="background:#d8b978;color:#12312c;border-radius:99px;padding:5px 9px">1 · Pick nose ✓</span><span style="background:rgba(255,255,255,.13);border-radius:99px;padding:5px 9px">2 · Hover or click a beaker</span><span style="background:rgba(255,255,255,.13);border-radius:99px;padding:5px 9px">3 · Read smell here</span></div>
+        <div id="nose-hud-vessel" style="font:800 12px system-ui;color:#d8b978;letter-spacing:.04em">No beaker yet</div>
+        <div id="nose-hud-smell" style="font:900 21px/1.25 system-ui;margin:4px 0">Move the nose over a beaker</div>
+        <div id="nose-hud-intensity" style="font:800 14px system-ui;color:#fbbf24"></div>
+        <div id="nose-hud-text" style="margin-top:6px;line-height:1.4"></div>
       </div>
       <button id="atom-lens-btn" type="button" aria-pressed="false" title="Atom Filter Lens" style="position:absolute;left:14px;top:64px;z-index:31;background:rgba(8,30,28,.92);color:#e7f5ef;border:1px solid rgba(216,185,120,.7);border-radius:99px;padding:8px 12px;font:700 13px system-ui;cursor:pointer">⚛ Atom Lens</button>
       <div id="atom-lens-summary" hidden style="position:absolute;left:14px;top:108px;z-index:31;display:flex;align-items:center;gap:8px;max-width:min(430px,calc(100vw - 28px));background:rgba(6,26,24,.88);border:1px solid rgba(216,185,120,.55);border-radius:99px;padding:6px 7px 6px 12px;color:#e7f5ef;font:700 12px system-ui;box-shadow:0 6px 20px rgba(0,0,0,.30)"><span id="atom-lens-summary-text">⚛ 0 substances · Atoms 0 · e⁻ 0</span><button id="atom-lens-details-btn" type="button" aria-expanded="false" aria-controls="atom-lens-panel" style="background:rgba(216,185,120,.95);color:#12312c;border:0;border-radius:99px;padding:6px 10px;font:800 12px system-ui;cursor:pointer;white-space:nowrap">Details</button></div>
@@ -124,7 +128,7 @@ export const legacyMarkup = `<main class="app-shell">
     <aside class="control-panel is-right is-compact" id="control-panel" aria-label="Lab controls dock">
       <header class="panel-header">
         <div class="panel-heading">
-          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.47.2</span></span>
+          <span class="panel-kicker">CHEMISTRY LAB <span class="version-text">v2.48.0</span></span>
           <h2 id="panel-main-title">Tools &amp; Bench</h2>
           <!-- v2.9 — one-line bench status (replaces the removed Stage Inventory list) -->
           <span class="bench-status" id="bench-status">Bench is empty</span>
@@ -235,7 +239,7 @@ export const legacyMarkup = `<main class="app-shell">
               <span class="section-eyebrow subpage-title-text">MEASURING EQUIPMENT</span>
             </div>
             <div class="subpage-header-right">
-              <span class="version-text">v2.47.2 · 2026-12-26</span>
+              <span class="version-text">v2.48.0 · 2026-12-26</span>
               <button class="subpage-dropdown-arrow" id="measuring-dropdown-toggle" type="button" aria-label="Hide equipment grid" aria-expanded="true">
                 <svg viewBox="0 0 24 24" fill="none" class="arrow-svg"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -622,10 +626,10 @@ export const legacyMarkup = `<main class="app-shell">
 
               <!-- Smell Nose Controls (v2.45.0) -->
               <div class="transfer-dose-section" id="nose-dock" hidden>
-                <div class="dose-subheading">Smell Nose — pick it, dip over the mouth, it recognises</div>
-                <div class="spatula-load-line" id="nose-result-line" role="status">Pick the nose and move it over a beaker/equipment mouth — the nose recognises the smell, what is added inside, and real-world benefit/harm. Click vessel to park it at the rim, click bench to rest it. The screen cannot make a real smell — this describes the real scent.</div>
+                <div class="dose-subheading">Smell Nose — 1 Pick nose · 2 Hover/click beaker · 3 Read the big smell card</div>
+                <div class="spatula-load-line" id="nose-result-line" role="status">Step 2: move the nose over any beaker, or click the beaker. The big card on the left shows the smell. Empty, sealed and odourless chemicals show NO SMELL with the reason — that is the answer, not a bug. The screen cannot make a real smell — words describe the real scent.</div>
                 <div style="height:8px;background:rgba(255,255,255,.14);border-radius:99px;overflow:hidden;margin:8px 0"><div id="nose-intensity-bar" style="height:100%;width:0%;background:#d8b978;transition:width .35s"></div></div>
-                <button class="dock-action-btn pick-btn spatula-big-btn" id="nose-waft-btn" type="button">👃 WAFT — nose recognises selected vessel</button>
+                <button class="dock-action-btn pick-btn spatula-big-btn" id="nose-waft-btn" type="button">👃 3 · SMELL the selected beaker</button>
                 <div class="dock-dropper-hint">Sealed cap/valve = no smell escapes. Empty = no smell. Dangerous gas = warning, do not sniff. In a real lab, waft air toward your nose with your hand — never put your nose over a chemical.</div>
               </div>
 

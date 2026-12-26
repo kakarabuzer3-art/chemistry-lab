@@ -17618,20 +17618,20 @@ function noseTargetItem() {
   return all.filter(isSmellable).find(it => (it.liquid?.volumeMl ?? 0) > 0.005 || solidPileTotalG(it) > 0 || (it.gasState?.components?.length ?? 0) > 0 || it.type === "cylinder") || all.filter(isSmellable)[0] || null;
 }
 function computeScent(item) {
-  if (!item) return { title: "No vessel", text: "Add a vessel with a chemical first, then WAFT.", intensity: 0, danger: 0, note: "" };
+  if (!item) return { title: "No vessel yet", headline: "Add a beaker first", text: "Add a beaker with a chemical, then hover or click it with the nose.", intensity: 0, danger: 0, note: "" };
   const name = `${item.id} ${getApparatusDisplayName(item)}`;
-  if (isSealedStorage(item)) return { title: name, text: "No smell escapes — the cap is sealed. Open the cap first, then waft.", intensity: 0, danger: 0, note: "Sealed = nothing out, not even scent. That is real containment." };
+  if (isSealedStorage(item)) return { title: name, headline: "NO SMELL — sealed cap", text: "No smell escapes — the cap is sealed. Open the cap first, then smell again.", intensity: 0, danger: 0, note: "Sealed = nothing out, not even scent. That is real containment." };
   if (item.type === "cylinder") {
-    if (!item.storageState?.valveOpen) return { title: name, text: "No smell escapes — the cylinder valve is closed.", intensity: 0, danger: 0, note: "Open the valve only to fill a chamber, never to sniff." };
-    if (!((item.storageState?.moles ?? 0) > 1e-12)) return { title: name, text: "Empty cylinder — no gas, no smell.", intensity: 0, danger: 0, note: "" };
+    if (!item.storageState?.valveOpen) return { title: name, headline: "NO SMELL — valve closed", text: "No smell escapes — the cylinder valve is closed.", intensity: 0, danger: 0, note: "Open the valve only to fill a chamber, never to sniff." };
+    if (!((item.storageState?.moles ?? 0) > 1e-12)) return { title: name, headline: "NO SMELL — empty", text: "Empty cylinder — no gas, no smell.", intensity: 0, danger: 0, note: "" };
     const spec = getGasChamberSpecById(item.storageState?.specId);
     const d = GAS_SCENT_DATA[spec.id];
     if (!d) return { title: name, text: `Scent data not added for ${spec.name} — no guess.`, intensity: 0, danger: 2, note: "Unknown = treat as dangerous. Do not sniff." };
-    return { title: name, text: `${spec.symbol} ${spec.name}: ${d[0]}.`, intensity: d[1], danger: Math.max(d[2], 1), note: d[3] + " Gas is escaping from the open valve." };
+    return { title: name, headline: d[1] > 0 ? d[0] : "NO SMELL — odourless gas", text: `${spec.symbol} ${spec.name}: ${d[0]}.`, intensity: d[1], danger: Math.max(d[2], 1), note: d[3] + " Gas is escaping from the open valve." };
   }
   if (item.type === "gaschamber" || item.gasState) {
     const comps = ensureGasComponents(item.gasState, item.preset?.capacityMl);
-    if (!comps.length) return { title: name, text: "Empty chamber — no gas, no smell.", intensity: 0, danger: 0, note: "" };
+    if (!comps.length) return { title: name, headline: "NO SMELL — empty", text: "Empty chamber — no gas, no smell.", intensity: 0, danger: 0, note: "" };
     // Most volatile / strongest scent first; odourless toxic still warns.
     const rows = comps.map(c => ({ c, spec: getGasChamberSpecById(c.specId), d: GAS_SCENT_DATA[c.specId] }));
     const unknown = rows.find(r => !r.d);
@@ -17639,11 +17639,11 @@ function computeScent(item) {
     const top = sorted[0];
     const danger = Math.max(...rows.map(r => r.d?.[2] ?? 2));
     const list = rows.map(r => `${r.spec.symbol} ${r.spec.name}: ${r.d ? r.d[0] : "scent data not added — no guess"}`).join(" · ");
-    return { title: name, text: "Sealed chamber — no smell escapes. Inside would be: " + list + ".", intensity: 0, danger, note: "Sealed glass: smell reaches you only if gas escapes. Inside intensity would be " + (top.d?.[1] ?? 0) + "/5." };
+    return { title: name, headline: "NO SMELL — sealed chamber", text: "Sealed chamber — no smell escapes. Inside would be: " + list + ".", intensity: 0, danger, note: "Sealed glass: smell reaches you only if gas escapes. Inside intensity would be " + (top.d?.[1] ?? 0) + "/5." };
   }
   const vol = item.liquid?.volumeMl ?? 0;
   const piles = Object.entries(item.solidPiles || {}).filter(([, g]) => g > 0.001);
-  if (vol <= 0.005 && !piles.length) return { title: name, text: "Empty — no chemical, no smell.", intensity: 0, danger: 0, note: "" };
+  if (vol <= 0.005 && !piles.length) return { title: name, headline: "NO SMELL — beaker is empty", text: "This beaker is empty, so there is nothing to smell. Add a chemical with the dropper, then smell again.", intensity: 0, danger: 0, note: "" };
   const comp = totalLiquidComposition(item);
   const tempC = item.liquid?.temperatureC ?? 21.5;
   const rows = [];
@@ -17663,7 +17663,7 @@ function computeScent(item) {
   const tempBoost = tempC >= 90 ? 1 : tempC >= 50 ? 0.5 : tempC <= 0 ? -1 : 0;
   for (const r of rows) {
     if (!r.d) { r.eff = 0; continue; }
-    const concBoost = r.conc >= 2 ? 1 : r.conc >= 0.5 ? 0 : r.conc >= 0.05 ? -3 : r.conc > 0 ? -4 : 0; // 0.1M HCl faint not strong
+    const concBoost = r.conc >= 2 ? 1 : r.conc >= 0.5 ? 0 : r.conc >= 0.05 ? -2 : r.conc > 0 ? -4 : 0; // 0.1M HCl faint not strong
     r.eff = Math.max(0, Math.min(5, r.d[1] + (r.d[1] > 0 ? tempBoost + concBoost : 0)));
   }
   if (tempC >= 160) { const sg = rows.find(r=>/sugar/i.test(r.label)); if (sg) { sg.d=["warm caramel smell — sugar is browning",3,1,"Hot sugar/caramel can burn skin."]; sg.eff=3; } }
@@ -17674,12 +17674,12 @@ function computeScent(item) {
   let note = top?.d?.[3] || "";
   if (tempC >= 90 && (top?.eff ?? 0) > 0) note += " Hot liquid gives off more vapour, so the smell is stronger.";
   if (tempC <= 0) note += " Cold/frozen chemical gives off almost no vapour — smell is weak.";
-  return { title: name, text, intensity: top?.eff ?? 0, danger, note };
+  return { title: name, headline: (top?.eff ?? 0) > 0 ? (top.d?.[0] || "Smell") : "NO SMELL — odourless", text, intensity: top?.eff ?? 0, danger, note };
 }
 function syncNosePanel(result = null) {
   const item = noseTargetItem();
-  const r = result || (item ? { title: `${item.id} ${getApparatusDisplayName(item)}`, text: "Press WAFT to smell this vessel (waft only).", intensity: 0, danger: 0, note: "" }
-    : { title: "No vessel", text: "Add a vessel with a chemical first, then WAFT.", intensity: 0, danger: 0, note: "" });
+  const r = result || (item ? { title: `${item.id} ${getApparatusDisplayName(item)}`, headline: "Hover or click this beaker", text: "Step 2: move the nose over this beaker, or click it. The smell will show here in big words.", intensity: 0, danger: 0, note: "" }
+    : { title: "No vessel yet", headline: "Add a beaker first", text: "Add a beaker with a chemical, then hover or click it with the nose.", intensity: 0, danger: 0, note: "" });
   const line = $("#nose-result-line");
   if (line) {
     line.innerHTML = "";
@@ -17691,15 +17691,17 @@ function syncNosePanel(result = null) {
   }
   const bar = $("#nose-intensity-bar");
   if (bar) { bar.style.width = `${(r.intensity / 5) * 100}%`; bar.style.background = r.danger >= 2 ? "#ef4444" : r.intensity >= 4 ? "#f59e0b" : "#d8b978"; }
-  const hudText = $("#nose-hud-text"); if (hudText) hudText.textContent = `${r.title}: ${r.text}`;
-  const hudInt = $("#nose-hud-intensity"); if (hudInt) hudInt.textContent = scentIntensityLabel(r.intensity);
-  const hud = $("#nose-hud"); if (hud) hud.style.borderColor = r.danger >= 2 ? "#ef4444" : "rgba(216,185,120,.55)";
+  const hudText = $("#nose-hud-text"); if (hudText) hudText.textContent = [r.text, r.note].filter(Boolean).join(" ");
+  const hudVessel = $("#nose-hud-vessel"); if (hudVessel) hudVessel.textContent = r.title.toUpperCase();
+  const hudSmell = $("#nose-hud-smell"); if (hudSmell) { const h = r.headline || r.text; hudSmell.textContent = h.charAt(0).toUpperCase() + h.slice(1); hudSmell.style.color = r.intensity > 0 ? "#a7f3d0" : "#e7f5ef"; }
+  const hudInt = $("#nose-hud-intensity"); if (hudInt) hudInt.textContent = "●".repeat(Math.round(r.intensity)) + "○".repeat(5 - Math.round(r.intensity)) + "  " + scentIntensityLabel(r.intensity);
+  const hud = $("#nose-hud"); if (hud) { hud.hidden = !(isNoseToolActive || activeApparatusType === "nose"); hud.style.borderColor = r.danger >= 2 ? "#ef4444" : "rgba(216,185,120,.8)"; }
   return r;
 }
 function spawnScentParticles(item, intensity, danger) {
   const layer = $("#nose-particles"); if (!layer) return;
   layer.innerHTML = "";
-  const count = intensity <= 0 ? 0 : Math.round(6 + intensity * 4); if(!count){layer.innerHTML="";return;}
+  const count = intensity <= 0 ? 5 : Math.round(8 + intensity * 4);
   let x = window.innerWidth * 0.42, y = window.innerHeight * 0.55;
   try {
     if (item?.group && typeof camera !== "undefined" && camera) {
@@ -17710,8 +17712,8 @@ function spawnScentParticles(item, intensity, danger) {
   for (let i = 0; i < count; i++) {
     const dot = document.createElement("span");
     const size = 5 + Math.random() * 9;
-    dot.textContent = i % 5 === 0 ? "👃" : "•";
-    dot.style.cssText = `position:absolute;left:${x + (Math.random() - 0.5) * 90}px;top:${y}px;font-size:${i % 5 === 0 ? 20 : size + 8}px;color:${danger >= 2 ? "#f87171" : "#a7f3d0"};opacity:.9;transition:all 1.6s ease-out`;
+    dot.textContent = intensity <= 0 ? "○" : (i % 5 === 0 ? "👃" : "•");
+    dot.style.cssText = `position:absolute;left:${x + (Math.random() - 0.5) * 90}px;top:${y}px;font-size:${i % 5 === 0 ? 20 : size + 8}px;color:${danger >= 2 ? "#f87171" : intensity <= 0 ? "#cbd5e1" : "#a7f3d0"};opacity:.9;transition:all 1.6s ease-out`;
     layer.append(dot);
     requestAnimationFrame(() => { dot.style.transform = `translate(${(Math.random() - 0.2) * 130}px,-${110 + Math.random() * 90}px)`; dot.style.opacity = "0"; });
   }
@@ -17809,7 +17811,9 @@ function toggleNoseTool(forceState) {
     if (nose3DGroup) { nose3DGroup.visible = true; nose3DGroup.rotation.set(0.5, 0, 0); }
     savePlacedTools();
     const line = $("#nose-result-line");
-    if (line) line.textContent = "Nose is in your hand — move it over a beaker/equipment mouth. The nose will recognise the smell. Click vessel to park it there, click bench to rest it.";
+    if (line) line.textContent = "Step 2: hover or click any beaker — the big smell card shows the answer. Empty/sealed/odourless = NO SMELL with reason.";
+    const hud = $("#nose-hud"); if (hud) hud.hidden = false;
+    const target = noseTargetItem(); if (target) recognizeWithNose(target); else syncNosePanel();
   } else { parkToolResting("nose"); }
   $("#card-nose")?.classList.toggle("is-active", isNoseToolActive);
   syncOrbitInteractionLock();
@@ -18095,7 +18099,7 @@ const EQUIPMENT_INFO = {
   spatula: ["Spatula","A flat spoon for solid powder or crystals.","Moving exact grams of solid.","Choose solid and grams, press P to pick, D to drop.","Dose 0.1 g to 1000 g (1 kg). Freezing/breaking point: n/a — tool.","Never taste a chemical. Keep solid away from eyes."],
   thermometer: ["Thermometer","It tells how hot or cold something is.","Reading the exact temperature of liquid, air or flame.","Click a vessel to dip it. Read the display; it reads the thing it is inside.","Scale −10 °C to 110 °C on the stem; display reads the real medium. Freezing/breaking point: n/a for the tool itself.","Do not use it as a stirring rod in real life."],
   phmeter: ["pH Meter","It tells if a liquid is acid, neutral or base.","Exact pH reading. 7 is neutral, below 7 acid, above 7 base.","Click a vessel with liquid to dip the probe. Wait for STABLE.","Normal range pH 0–14; very concentrated liquid can read below 0 or above 14. Example: 0.1 M HCl reads 1.00, water 7.00, 0.1 M NaOH 13.00.","Never freeze the glass electrode; it can break below 0 °C."],
-  nose: ["Smell Nose","A physical nose equipment that recognises a chemical by its smell.","Learning what acids, bases, elements and gases smell like — safely, and what is added inside.","Pick the nose, move it over a beaker/equipment mouth — it recognises the smell, what is added, and real-world benefit/harm. Click vessel to park it at the rim, click bench to rest it. WAFT button also works.","Intensity 0–5. Sealed cap/valve = 0, nothing escapes. Empty = 0. A screen cannot make a real smell — the words simulate the real scent.","Never sniff a chemical directly in real life. Waft only. Toxic or unknown gas: do not smell at all. No smell does not mean safe."],
+  nose: ["Smell Nose","A physical nose equipment that recognises a chemical by its smell.","Learning what acids, bases, elements and gases smell like — safely, and what is added inside.","1 Pick the nose. 2 Hover or click any beaker. 3 Read the big smell card. Empty, sealed or odourless shows NO SMELL with the reason.","Intensity 0–5. Sealed cap/valve = 0, nothing escapes. Empty = 0. A screen cannot make a real smell — the words simulate the real scent.","Never sniff a chemical directly in real life. Waft only. Toxic or unknown gas: do not smell at all. No smell does not mean safe."],
   litmus: ["Litmus Paper","Paper that changes colour in acid or base.","Quick acid/base test, not exact pH.","Pick a strip, dip it in liquid, see the colour.","Blue turns red below about pH 4.5. Red turns blue above about pH 8.3. No change near neutral.","One strip, one test in real life."],
   funnel: ["Filter Funnel","A cone with filter paper that separates solid from liquid.","Filtration: liquid passes, solid stays on the paper.","Drag it onto a vessel mouth, choose source, press FILTER.",`100 mL funnel. ${_th("funnel")}`,"Wet paper tears easily in real life."],
   dish: ["Evaporating Dish","A shallow porcelain bowl.","Heating liquid away so crystals/solid remain.","Put liquid in, drag it on the burner, scoop the crystals after.",`100 mL and 250 mL. ${_th("dish")}`,"It gets very hot on the burner."],
@@ -19027,6 +19031,15 @@ function onPointerDown(evt) {
     if (controls) { controls.enableRotate = false; controls.enablePan = false; }
     moveHeldNoseToPointer(evt);
     return;
+  }
+  if (isNoseToolActive && !isNoseHeld && !activeDragSession) {
+    const hitN = findApparatusUnderPointer(evt);
+    if (hitN?.record && isSmellable(hitN.record)) {
+      evt.preventDefault(); evt.stopImmediatePropagation();
+      selectApparatus(hitN.record.id, { focus: false });
+      noseMountedContainerId = hitN.record.id; poseNoseOnItem(hitN.record); recognizeWithNose(hitN.record); savePlacedTools();
+      return;
+    }
   }
   if (!anyToolHeld && toolPlaced.nose && !isNoseHeld && nose3DGroup && nose3DGroup.visible && toolHit(nose3DGroup)) {
     evt.preventDefault(); evt.stopImmediatePropagation();
@@ -21363,6 +21376,7 @@ function bindEventListeners() {
   on($("#card-litmus"), "click", () => setApparatusType("litmus"));
   on($("#card-nose"), "click", () => setApparatusType("nose"));
   on($("#nose-waft-btn"), "click", () => waftSmellNose());
+  on($("#nose-hud-close"), "click", () => { const h = $("#nose-hud"); if (h) h.hidden = true; });
   on($("#atom-lens-btn"), "click", () => toggleAtomLens());
   on($("#atom-lens-close"), "click", () => toggleAtomLens(false));
   on($("#atom-lens-details-btn"), "click", () => toggleAtomLens());
