@@ -636,8 +636,10 @@ function addGasToChamber(chamber, specId, moles, { warnOnPressure = true, quiet 
 }
 
 
-// ── Stage 3 PROTOTYPE: Periodic panel -> tray -> beaker dose hook ──
-// Local experiment only. Liquid/solid dose adds exact moles (+volume for
+// ── Tray dose receiving hook (preserved) ──
+// v2.49.4: in-Lab Periodic/Chemicals panel removed per Abuzer; this hook
+// stays so a tray from the Periodic Table detail can still dose the Lab.
+// Liquid/solid dose adds exact moles (+volume for
 // liquids) to the first suitable vessel (creates a 250 mL beaker if none);
 // gas goes through the existing addGasToChamber path. Returns measured
 // state so predictions P1-P4 can be checked honestly.
@@ -16080,7 +16082,7 @@ function renderPhSmartCard(target) {
 function layoutMeterHuds() {
   const th = $("#thermometer-hud"), ph = $("#ph-hud");
   if (!ph) return;
-  const thVisible = th && !th.hidden && !document.querySelector('aside[data-testid="periodic-panel"]'); // v2.49.2 panel open: CSS owns HUD spot (top-right), inline left would fight it
+  const thVisible = th && !th.hidden;
   let left, top;
   if (thVisible) {
     // v2.38.1 — side by side at every width (mobile too): compact HUDs
@@ -17997,6 +17999,8 @@ function sampleMoleculeHtml(sum){
 }
 function layoutAtomLensOverlays(){ // v2.47.1 no Remove button (Abuzer: space waste) — left pill cycles, tap past Details = off
   const panel=$("#atom-lens-panel"),legend=$("#atom-lens-legend"),tm=document.getElementById("time-machine");
+  const _btn=$("#atom-lens-btn"),_sum=$("#atom-lens-summary");
+  if(_btn&&_sum&&window.innerWidth>760){const br=_btn.getBoundingClientRect();_sum.style.left=`${Math.ceil(br.right)+8}px`;_sum.style.top="56px";} // v2.49.4 summary never covers the ON pill text
   const vw=window.innerWidth,vh=window.innerHeight,mobile=vw<=760;
   if(tm&&!window.__lensLayoutBound){window.__lensLayoutBound=true;new MutationObserver(()=>layoutAtomLensOverlays()).observe(tm,{attributes:true,attributeFilter:["class"]});window.addEventListener("resize",()=>layoutAtomLensOverlays());}
   const tmR=tm?tm.getBoundingClientRect():null, timerOpen=tm&&!tm.classList.contains("is-collapsed");
@@ -18006,7 +18010,7 @@ function layoutAtomLensOverlays(){ // v2.47.1 no Remove button (Abuzer: space wa
   if(panel){ const legendH=legend?legend.getBoundingClientRect().height:0;
     const legendBottom=legend?parseFloat(legend.style.bottom)||14:14;
     const legendTop=vh-legendBottom-legendH;
-    let top=mobile?196:152;
+    let top=mobile?196:104;
     if(mobile&&timerOpen&&tmR) top=Math.max(top,Math.ceil(tmR.bottom)+10);
     panel.style.top=`${top}px`;
     const room=legendTop-top-12;
@@ -18020,7 +18024,7 @@ function syncAtomLens(force=false){
   atomLensDetailsOpen = mode==="details";
   if(panel) panel.hidden=mode!=="details"; // v2.47.0 one layer at a time, lab stays clear
   if(summary){summary.hidden=!atomLensOn; summary.style.display=atomLensOn?"flex":"none";}
-  const noseHud=$("#nose-hud"); if(noseHud){const open=atomLensOn&&atomLensDetailsOpen; noseHud.style.zIndex="35"; noseHud.style.left=open&&window.innerWidth>760?"420px":"14px"; noseHud.style.top=open?(window.innerWidth>760?"152px":"calc(50dvh + 164px)"):"auto"; noseHud.style.bottom=open?"auto":"64px";} // v2.44.0 nose+lens detail+timer together, none hides another
+  const noseHud=$("#nose-hud"); if(noseHud){const open=atomLensOn&&atomLensDetailsOpen; noseHud.style.zIndex="35"; noseHud.style.left=open&&window.innerWidth>760?"420px":"14px"; noseHud.style.top=open?(window.innerWidth>760?"104px":"calc(50dvh + 164px)"):"auto"; noseHud.style.bottom=open?"auto":"64px";} // v2.44.0 nose+lens detail+timer together, none hides another
   const detailsBtn=$("#atom-lens-details-btn"); if(detailsBtn){detailsBtn.textContent=mode==="details"?"Next tap: OFF":"Next layer ›"; detailsBtn.setAttribute("aria-expanded",String(atomLensDetailsOpen));}
   const electronToggle=$("#atom-lens-electrons"); if(electronToggle && electronToggle.checked!==atomLensElectrons) electronToggle.checked=atomLensElectrons; // v2.45.1 first click must stick
   layoutAtomLensOverlays();
@@ -24540,8 +24544,6 @@ function initLabStage() {
     sceneResizeObserver = new ResizeObserver(handleResize);
     sceneResizeObserver.observe(container);
     window.addEventListener("resize", () => { handleResize(); layoutMeterHuds(); }, { passive: true, signal: labAbortController?.signal }); // v2.23.0 HUDs re-layout
-    // v2.49.2 — Periodic panel open/close: scene shifts beside panel, bench reframes into the visible strip.
-    window.addEventListener("lab-periodic-panel", () => { setTimeout(() => { handleResize(); layoutMeterHuds(); autoFrameScene({ animate: !prefersReducedMotion }); }, 70); }, { signal: labAbortController?.signal });
     // v2.33.0 — rotating the phone reframes the bench for the new shape.
     window.addEventListener("orientationchange", () => {
       setTimeout(() => { handleResize(); if (window.innerWidth <= 900) autoFrameScene({ animate: !prefersReducedMotion }); }, 350);
