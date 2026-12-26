@@ -12386,13 +12386,20 @@ function autoFrameScene({ animate = true, captureBoot = false } = {}) {
   {
     // v2.49 fit span width at every aspect: edge funnel/equipment never clipped
     const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov || 38) * 0.5);
-    const fitWidth = (span * 0.44 + 0.55) / Math.max(0.05, halfTan * aspect);
-    distance = Math.min(aspect < 1.1 ? 90 : 24, Math.max(distance, fitWidth));
+    // v2.49.2 live fail: bucket cropped by dock/bottom — wider margin +
+    // height fit so foreground storage never clips an edge.
+    const fitWidth = (span * 0.54 + 0.9) / Math.max(0.05, halfTan * aspect);
+    const fitHeight = (span * 0.30 + maxH * 0.75 + 0.9) / Math.max(0.05, halfTan);
+    distance = Math.min(aspect < 1.1 ? 90 : 30, Math.max(distance, fitWidth, fitHeight));
   }
   // v2.33.0 — portrait: bottom panel covers the lower screen, so aim the
   // camera a little below the bench; equipment then sits in the open
   // upper area instead of behind the panel.
   if ((camera.aspect || 1) < 1) center.y -= 1.35; // v2.33.1 sheet is 42% — keep equipment bases above it
+  // v2.49.2 live fail: jar/beaker sat under the pH card, Timer covered the
+  // lower bench. When a meter HUD is up, frame the bench right + up of it.
+  const hudUp = ["#ph-hud", "#thermometer-hud"].some(sel => { const el = $(sel); return el && !el.hidden; });
+  if (hudUp && aspect >= 1) { center.x -= 0.79 * span * 0.16; center.z += 0.62 * span * 0.16; center.y -= 0.45; }
   const dir = new THREE.Vector3(0.82, 0.52, 1.05).normalize(); // v2.49 less empty foreground
   const endPos = center.clone().addScaledVector(dir, distance);
   if (captureBoot) bootCameraState = { pos: endPos.clone(), target: center.clone() }; // v2.21.3
@@ -16045,7 +16052,7 @@ function renderPhSmartCard(target) {
 function layoutMeterHuds() {
   const th = $("#thermometer-hud"), ph = $("#ph-hud");
   if (!ph) return;
-  const thVisible = th && !th.hidden;
+  const thVisible = th && !th.hidden && !document.querySelector('aside[data-testid="periodic-panel"]'); // v2.49.2 panel open: CSS owns HUD spot (top-right), inline left would fight it
   let left, top;
   if (thVisible) {
     // v2.38.1 — side by side at every width (mobile too): compact HUDs
@@ -16064,7 +16071,10 @@ function updatePhHud() {
   // hand (prompt state); hidden only when parked on bench, closed with
   // ✕/Escape, or another tool takes over.
   const dipped = Boolean(phMeterMountedContainerId); // v2.20.0 dipped probe stays + reads
+  const wasHidden = hud.hidden;
   hud.hidden = phHudDismissed || !(dipped || (isPhMeterToolActive && isPhMeterHeld)); // v2.32.1
+  // v2.49.2 live fail: jar/beaker under pH card — reframe bench clear of HUD.
+  if (wasHidden && !hud.hidden) setTimeout(() => autoFrameScene({ animate: !prefersReducedMotion }), 60);
   if (!dipped) {
     renderPhSmartCard(null);
     drawPhScreen(null, "#d8b978");
@@ -24502,6 +24512,8 @@ function initLabStage() {
     sceneResizeObserver = new ResizeObserver(handleResize);
     sceneResizeObserver.observe(container);
     window.addEventListener("resize", () => { handleResize(); layoutMeterHuds(); }, { passive: true, signal: labAbortController?.signal }); // v2.23.0 HUDs re-layout
+    // v2.49.2 — Periodic panel open/close: scene shifts beside panel, bench reframes into the visible strip.
+    window.addEventListener("lab-periodic-panel", () => { setTimeout(() => { handleResize(); layoutMeterHuds(); autoFrameScene({ animate: !prefersReducedMotion }); }, 70); }, { signal: labAbortController?.signal });
     // v2.33.0 — rotating the phone reframes the bench for the new shape.
     window.addEventListener("orientationchange", () => {
       setTimeout(() => { handleResize(); if (window.innerWidth <= 900) autoFrameScene({ animate: !prefersReducedMotion }); }, 350);
