@@ -1,5 +1,4 @@
 import ChemistryLabApp from "@/components/chemistry-lab-app";
-import PeriodicPanelPrototype from "@/components/periodic-panel-prototype";
 import { legacyMarkup } from "@/lib/legacy-markup";
 import dynamic from "next/dynamic";
 // v2.34.0 lazy: guide modal out of first load
@@ -24,7 +23,6 @@ export default function HomePage() {
         dangerouslySetInnerHTML={{ __html: legacyMarkup }} />
       <noscript><p style={{padding:24}}>This 3D chemistry lab needs JavaScript and WebGL enabled.</p></noscript>
       <ChemistryLabApp />
-      <PeriodicPanelPrototype />
       <LabGuideModal />
     </>
   );

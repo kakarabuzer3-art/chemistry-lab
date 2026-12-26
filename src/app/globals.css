@@ -4514,9 +4514,9 @@ select.action-dock-select,select.capacity-select{background-image:url("data:imag
  .tm-rev-row button{min-height:34px}
 }
 
-/* v2.49 screenshot round: left stack Guide/Periodic/Atom, HUDs below, no overlap */
+/* v2.49.4: Periodic/Chemicals panel removed from Lab (Abuzer) — left stack Guide/Atom, HUDs below, no overlap */
 @media (width>760px){
-  .thermometer-telemetry-chassis.thermometer-floating-hud,.ph-floating-hud{top:152px;left:12px}
+  .thermometer-telemetry-chassis.thermometer-floating-hud,.ph-floating-hud{top:104px;left:12px}
 }
 .control-panel,.control-panel *{min-width:0}
 .panel-content{overflow-x:hidden;padding-bottom:max(18px,env(safe-area-inset-bottom))}
@@ -4525,34 +4525,12 @@ select.action-dock-select,select.capacity-select{background-image:url("data:imag
 .control-panel .cat-card-title,.control-panel .cat-card-subtitle,.control-panel button,.control-panel select{overflow-wrap:anywhere;white-space:normal}
 .dock-page{padding-bottom:max(14px,env(safe-area-inset-bottom))}
 @media (width<=760px){
-  #atom-lens-btn{top:202px !important}
-  #atom-lens-summary{top:246px !important;left:12px !important}
-  #atom-lens-panel{top:292px !important;left:12px !important}
+  #atom-lens-btn{top:104px !important}
+  #atom-lens-summary{top:148px !important;left:12px !important}
+  #atom-lens-panel{top:194px !important;left:12px !important}
 }
 
-/* v2.49.1 live fails: Periodic panel open must not cover pH / Timer /
-   Guide / Atom. pH + Timer shift right of the half panel; Guide/Atom hide. */
-body:has(aside[data-testid="periodic-panel"]) .lab-guide-trigger,
-body:has(aside[data-testid="periodic-panel"]) #atom-lens-btn,
-body:has(aside[data-testid="periodic-panel"]) #atom-lens-summary{visibility:hidden}
-@media (width>760px){
-  body:has(aside[data-testid="periodic-panel"]) .ph-floating-hud,
-  body:has(aside[data-testid="periodic-panel"]) .thermometer-telemetry-chassis.thermometer-floating-hud{left:calc(min(400px,50vw) + 12px)}
-  body:has(aside[data-testid="periodic-panel"]) .time-machine{left:calc(min(400px,50vw) + 172px)}
-  body:has(aside[data-testid="periodic-panel"]) .lab-recycle-hub{left:calc(min(400px,50vw) + 12px)}
-}
 .ph-floating-hud{width:252px}
-/* v2.49.2 live fail: Periodic open hid bench behind panel. Scene itself
-   shifts right of the half panel (ResizeObserver refits canvas), HUDs go
-   top-right by the dock, expanded Timer shrinks to the scene strip. */
-body:has(aside[data-testid="periodic-panel"]) .scene{left:min(400px,50vw)}
-@media (width>760px){
-  body:has(aside[data-testid="periodic-panel"]) .ph-floating-hud,
-  body:has(aside[data-testid="periodic-panel"]) .thermometer-telemetry-chassis.thermometer-floating-hud{left:auto;right:12px;top:12px}
-  body:has(aside[data-testid="periodic-panel"]) .time-machine:not(.is-collapsed){width:min(430px,calc(100vw - min(400px,50vw) - var(--panel-width,296px) - 24px));left:calc(min(400px,50vw) + 12px);right:auto}
-  body:has(aside[data-testid="periodic-panel"]) .lab-recycle-hub{left:auto;right:12px}
-  body:has(aside[data-testid="periodic-panel"]) .time-machine.is-collapsed{left:calc(min(400px,50vw) + 172px)}
-}
 .ph-hero-value{white-space:nowrap}
 .ph-hero-meta strong{white-space:nowrap}
 
