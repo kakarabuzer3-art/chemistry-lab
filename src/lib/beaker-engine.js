@@ -6736,7 +6736,7 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   // was too large per Abuzer; generic clamp 0.11 was illegible).
   const isDish = preset?.type === "dish";
   if (isDish) {
-    badgeW = r * 1.24; // ~62% diameter
+    badgeW = r * 1.0; // v2.49 ~50% diameter, reads as display not placard
     badgeH = badgeW * (236 / 512);
   }
 
@@ -6759,7 +6759,7 @@ function attachVesselThermalBadge(group, preset, assets, id) {
   const mount = new THREE.Group();
   if (isDish) {
     // v2.26.1 placard sits on the sloped cobalt wall, tilted up to camera
-    mount.position.set(0, h * 0.44, r * 0.99); // v2.27.0 medium display on cobalt wall
+    mount.position.set(0, h * 0.40, r * 1.03); // v2.49 on porcelain front wall, outside the bowl
     mount.rotation.x = -0.12;
   } else {
     mount.position.set(0, yCollar, collarRadius + surfaceClearance);
@@ -6852,6 +6852,9 @@ function orientVesselBadgesToCamera() {
     if (item.deleted || item.type === "burner" || !item.group) continue;
     const pivot = item.group.userData?.thermalBadgeRefs?.pivot;
     if (!pivot) continue;
+    // v2.49 crowded bench: badge only on selected / heating / hot-cold vessel
+    const bt = item.liquid?.temperatureC ?? item.gasState?.temperatureC ?? 21.5;
+    pivot.visible = item.id === selectedApparatusId || !!item.mountedOnBurnerId || bt > 60 || bt < 2;
     const dx = camera.position.x - item.group.position.x;
     const dz = camera.position.z - item.group.position.z;
     pivot.rotation.y = Math.atan2(dx, dz) - item.group.rotation.y;
@@ -10215,13 +10218,14 @@ function create3DDishGroup(preset, id) {
   const r = (preset.diameterMm / 2) * SCALE_FACTOR;
   const h = preset.heightMm * SCALE_FACTOR;
   const cobalt = new THREE.MeshStandardMaterial({ color: 0x1d4e89, roughness: 0.24, metalness: 0.05, side: THREE.DoubleSide });
-  const inner = new THREE.MeshStandardMaterial({ color: 0xf3ead8, roughness: 0.30, metalness: 0.02, side: THREE.DoubleSide });
+  const porcelain = new THREE.MeshStandardMaterial({ color: 0xf3ead8, roughness: 0.28, metalness: 0.02, side: THREE.DoubleSide });
+  const inner = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.30, metalness: 0.02, side: THREE.DoubleSide });
   const outerPts = [
     new THREE.Vector2(0, 0.010), new THREE.Vector2(r * 0.42, 0.010),
     new THREE.Vector2(r * 0.46, 0.030), new THREE.Vector2(r * 0.72, h * 0.38),
     new THREE.Vector2(r * 0.95, h * 0.82), new THREE.Vector2(r, h),
   ];
-  const outer = new THREE.Mesh(new THREE.LatheGeometry(outerPts, 72), cobalt);
+  const outer = new THREE.Mesh(new THREE.LatheGeometry(outerPts, 72), porcelain);
   outer.castShadow = true; outer.receiveShadow = true; outer.renderOrder = 1.5; group.add(outer);
   const innerPts = [
     new THREE.Vector2(0, h * 0.24), new THREE.Vector2(r * 0.58, h * 0.32),
@@ -10280,7 +10284,7 @@ function drawStorageLabelCanvas(item) {
   ctx.fillStyle = "#1c1f24"; // neutral charcoal contents, no blue tint
   const lines = storageContentsLabel(item).split(" + ");
   lines.slice(0, 2).forEach((ln, i) => {
-    fitFont(ln, 58, 900, W - 170); // contents/amount BIG, inside padding
+    fitFont(ln, 64, 900, W - 120); // contents/amount BIG, inside padding
     ctx.fillText(ln, W / 2, 118 + i * 58);
   });
   const state = item.type === "cylinder"
@@ -10360,7 +10364,7 @@ function storageLabelMesh(item, r, y, h, arc = 1.56) {
   };
   // Label centre faces home-camera diagonal (+x/+z) so title/contents
   // sit centred on the visible face, not wrapping off the left edge.
-  return { canvas, tex, meshes: [mk(0.58), mk(Math.PI + 0.58)] };
+  return { canvas, tex, meshes: [mk(1.12), mk(Math.PI + 1.12)] }; // v2.49 centre on camera face, header not clipped
 }
 function create3DBottleGroup(preset, id) {
   const isVial = preset.type === "vial";
@@ -10508,9 +10512,11 @@ function storageLid(radius, height, colorHex, ribCount = 28) {
     const rib = new THREE.Mesh(new THREE.BoxGeometry(0.02, height * 0.84, 0.02), mat);
     rib.position.set(Math.cos(a) * radius, 0, Math.sin(a) * radius); lid.add(rib);
   }
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.86, radius * 0.86, 0.018, 48),
-    new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.35, metalness: 0.85 }));
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.86, radius * 0.86, 0.018, 48), mat);
   top.position.y = height / 2 + 0.008; lid.add(top);
+  const trim = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.55, 0.014, 8, 48),
+    new THREE.MeshStandardMaterial({ color: 0xd8b978, roughness: 0.35, metalness: 0.85 }));
+  trim.rotation.x = Math.PI / 2; trim.position.y = height / 2 + 0.02; lid.add(trim);
   lid.traverse(c => { c.userData.storageControl = "cap"; });
   return lid;
 }
@@ -10526,12 +10532,12 @@ function storageSelRing(r) {
 // under a neighbouring vessel in a lineup. Top edge touches wall,
 // bottom edge rests on ground close beside.
 function storageOpenLidPose(bodyR, lidR, lidH) {
-  const rot = -1.38; // lean toward vessel (top edge touches wall)
-  const phi = -0.75; // back-right side: label face stays fully visible
-  const dist = bodyR + lidR * Math.cos(-rot) + 0.03;
-  const extY = Math.hypot(lidR * Math.sin(-rot), (lidH / 2) * Math.cos(rot));
+  // v2.49 lid lies FLAT beside its vessel (front-right): instantly a lid,
+  // not a leaning beige disc / dark slab (Abuzer screenshot).
+  const phi = 0.65;
+  const dist = bodyR + lidR * 0.62;
   return { capOpenX: dist * Math.cos(phi), capOpenZ: dist * Math.sin(phi),
-    capOpenY: extY + 0.01, capOpenRot: rot, capOpenRotY: -phi };
+    capOpenY: lidH / 2 + 0.012, capOpenRot: 0, capOpenRotY: 0 };
 }
 function create3DJarGroup(preset, id) {
   const group = new THREE.Group();
@@ -10558,7 +10564,7 @@ function create3DJarGroup(preset, id) {
   const lidH = 0.22;
   const cap = storageLid(mouthR * 1.10, lidH, 0x14532d, 32); // deep green screw lid
   group.add(cap);
-  const label = storageLabelMesh({ id, type: "jar" }, r + 0.007, h * 0.42, h * 0.58, 1.95);
+  const label = storageLabelMesh({ id, type: "jar" }, r + 0.007, h * 0.42, h * 0.58, 1.35);
   label.meshes.forEach(m => group.add(m));
   group.add(storageSelRing(r));
   group.userData.storageRefs = { cap, capClosedY: h + lidH / 2 - 0.03, ...storageOpenLidPose(r, mouthR * 1.10, lidH), labelCanvas: label.canvas, labelTex: label.tex };
@@ -10591,7 +10597,7 @@ function create3DBucketGroup(preset, id) {
   const cap = storageLid(r * 1.03, lidH, 0x3a4149, 36); // graphite snap lid, gold top trim from storageLid
   group.add(cap);
   const labelR = r * 0.945;
-  const label = storageLabelMesh({ id, type: "bucket" }, labelR + 0.007, h * 0.44, h * 0.52, 1.75);
+  const label = storageLabelMesh({ id, type: "bucket" }, labelR + 0.007, h * 0.44, h * 0.52, 1.30);
   label.meshes.forEach(m => group.add(m));
   group.add(storageGraduationStrip(r * 0.99, h * 0.10, h * 0.88, 5, -1.15, true)); // v2.35.4 marks clear of big label
   group.add(storageSelRing(r));
@@ -10626,7 +10632,7 @@ function create3DCarboyGroup(preset, id) {
   const lidH = 0.20;
   const cap = storageLid(neckR * 1.30, lidH, 0x1d4ed8, 24); // blue screw cap
   group.add(cap);
-  const label = storageLabelMesh({ id, type: "carboy" }, r + 0.007, h * 0.42, h * 0.46, 1.75);
+  const label = storageLabelMesh({ id, type: "carboy" }, r + 0.007, h * 0.42, h * 0.46, 1.30);
   label.meshes.forEach(m => group.add(m));
   group.add(storageGraduationStrip(r + 0.004, h * 0.08, h * 0.74, 10));
   group.add(storageSelRing(r));
@@ -12362,24 +12368,25 @@ function autoFrameScene({ animate = true, captureBoot = false } = {}) {
     maxH = Math.max(maxH, (it.baseY || 0) + it.preset.heightMm * SCALE_FACTOR);
   }
 
-  const center = new THREE.Vector3((minX + maxX) / 2, Math.max(0.35, maxH * 0.28), (minZ + maxZ) / 2);
+  const center = new THREE.Vector3((minX + maxX) / 2, Math.max(0.35, maxH * 0.36), (minZ + maxZ) / 2);
   const span = Math.max(maxX - minX, maxZ - minZ);
-  let distance = Math.min(14, Math.max(6.5, span * 1.25 + maxH * 0.5 + 2.6)); // v2.27.0 boot leaves zoom-out headroom to maxDistance 20 (was ~18.7, clamped dead)
+  let distance = Math.min(14, Math.max(5.8, span * 1.08 + maxH * 0.5 + 2.2)); // v2.27.0 boot leaves zoom-out headroom to maxDistance 20 (was ~18.7, clamped dead)
   // v2.33.0 — portrait phones: horizontal FOV shrinks with aspect, so the
   // same distance cut the bench at both screen edges (beaker/flask half
   // off-screen, drag targets under the finger at the edge). Pull back
   // until the apparatus span fits the width with margin.
   const aspect = camera.aspect || 1;
-  if (aspect < 1.1) {
+  {
+    // v2.49 fit span width at every aspect: edge funnel/equipment never clipped
     const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov || 38) * 0.5);
-    const fitWidth = (span * 0.34 + 0.4) / Math.max(0.05, halfTan * aspect); // projected span, tuned on 414x896 probe
-    distance = Math.min(90, Math.max(distance, fitWidth)); // v2.33.1 cap 24 left far-spread benches off-screen on phones
+    const fitWidth = (span * 0.44 + 0.55) / Math.max(0.05, halfTan * aspect);
+    distance = Math.min(aspect < 1.1 ? 90 : 24, Math.max(distance, fitWidth));
   }
   // v2.33.0 — portrait: bottom panel covers the lower screen, so aim the
   // camera a little below the bench; equipment then sits in the open
   // upper area instead of behind the panel.
   if ((camera.aspect || 1) < 1) center.y -= 1.35; // v2.33.1 sheet is 42% — keep equipment bases above it
-  const dir = new THREE.Vector3(0.82, 0.62, 1.05).normalize();
+  const dir = new THREE.Vector3(0.82, 0.52, 1.05).normalize(); // v2.49 less empty foreground
   const endPos = center.clone().addScaledVector(dir, distance);
   if (captureBoot) bootCameraState = { pos: endPos.clone(), target: center.clone() }; // v2.21.3
 
@@ -14227,7 +14234,7 @@ function initLitmus3DModel() {
     stack.position.set(x, 0.07, 0); stack.castShadow = true; group.add(stack);
   }
   // Fresh strip standing in the holder, tip colour = chosen kind / result.
-  litmusStripMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.48, 0.012),
+  litmusStripMesh = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.48, 0.014),
     new THREE.MeshStandardMaterial({ color: LITMUS_COLORS[litmusStripKind], roughness: 0.9 }));
   litmusStripMesh.position.set(0, 0.3, -0.1);
   litmusStripMesh.rotation.z = 0.1;
@@ -16125,7 +16132,7 @@ function updatePhHud() {
       // whole-vessel pH approximate until the reaction step lands.
       const precip = comp.agcl > 1e-9 || comp.cuoh2 > 1e-9 || comp.ag2o > 1e-9;
       const layered = !!target.liquid.layers && target.liquid.layers.volumeMl > 0.005;
-      liquidEl.textContent = `${chemCompositionLabel(comp, target.liquid.volumeMl)} · ${formatVolume(target.liquid.volumeMl, false)}`
+      liquidEl.textContent = `Liquid in vessel: ${formatVolume(target.liquid.volumeMl, false)} · ${chemCompositionLabel(comp, target.liquid.volumeMl)}`
         + (precip ? " · precipitate formed — pH of remaining solution" : layered ? " · unmixed layers — pH is whole-vessel average" : "")
         + (phProbeAtRisk ? " · ⚠ below 0 °C — pH bulb can crack, remove probe" : "");
     } else {
@@ -22956,7 +22963,7 @@ function initScene() {
   scene.add(hemi);
 
   const keyLight = new THREE.DirectionalLight(0xf1f5f9, 2.2);
-  keyLight.position.set(-5, 11, 7);
+  keyLight.position.set(-3, 12, 4);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
   keyLight.shadow.camera.left = -14; // v2.34.0 tight around focus (light follows target) = sharper + cheaper
@@ -22964,7 +22971,7 @@ function initScene() {
   keyLight.shadow.camera.top = 14;
   keyLight.shadow.camera.bottom = -14;
   keyLight.shadow.bias = -0.0001;
-  keyLight.shadow.radius = 1.0; // v2.33.2 sharper contact shadows, less ground blur
+  keyLight.shadow.radius = 2.0; keyLight.shadow.normalBias = 0.02; // v2.33.2 sharper contact shadows, less ground blur
   keyLightRef = keyLight;
   scene.add(keyLight);
   scene.add(keyLight.target); // v2.29.0 target moves with focus
