@@ -4513,3 +4513,19 @@ select.action-dock-select,select.capacity-select{background-image:url("data:imag
  .time-machine .tm-preset{min-width:28px;min-height:32px;padding:2px}
  .tm-rev-row button{min-height:34px}
 }
+
+/* v2.49 screenshot round: left stack Guide/Periodic/Atom, HUDs below, no overlap */
+@media (width>760px){
+  .thermometer-telemetry-chassis.thermometer-floating-hud,.ph-floating-hud{top:152px;left:12px}
+}
+.control-panel,.control-panel *{min-width:0}
+.panel-content{overflow-x:hidden;padding-bottom:max(18px,env(safe-area-inset-bottom))}
+.panel-header{flex-wrap:wrap;row-gap:4px}
+.bench-status{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.control-panel .cat-card-title,.control-panel .cat-card-subtitle,.control-panel button,.control-panel select{overflow-wrap:anywhere;white-space:normal}
+.dock-page{padding-bottom:max(14px,env(safe-area-inset-bottom))}
+@media (width<=760px){
+  #atom-lens-btn{top:202px !important}
+  #atom-lens-summary{top:246px !important;left:12px !important}
+  #atom-lens-panel{top:292px !important;left:12px !important}
+}
