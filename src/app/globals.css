@@ -4542,5 +4542,16 @@ body:has(aside[data-testid="periodic-panel"]) #atom-lens-summary{visibility:hidd
   body:has(aside[data-testid="periodic-panel"]) .lab-recycle-hub{left:calc(min(400px,50vw) + 12px)}
 }
 .ph-floating-hud{width:252px}
+/* v2.49.2 live fail: Periodic open hid bench behind panel. Scene itself
+   shifts right of the half panel (ResizeObserver refits canvas), HUDs go
+   top-right by the dock, expanded Timer shrinks to the scene strip. */
+body:has(aside[data-testid="periodic-panel"]) .scene{left:min(400px,50vw)}
+@media (width>760px){
+  body:has(aside[data-testid="periodic-panel"]) .ph-floating-hud,
+  body:has(aside[data-testid="periodic-panel"]) .thermometer-telemetry-chassis.thermometer-floating-hud{left:auto;right:12px;top:12px}
+  body:has(aside[data-testid="periodic-panel"]) .time-machine:not(.is-collapsed){width:min(430px,calc(100vw - min(400px,50vw) - var(--panel-width,296px) - 24px));left:calc(min(400px,50vw) + 12px);right:auto}
+  body:has(aside[data-testid="periodic-panel"]) .lab-recycle-hub{left:auto;right:12px}
+  body:has(aside[data-testid="periodic-panel"]) .time-machine.is-collapsed{left:calc(min(400px,50vw) + 172px)}
+}
 .ph-hero-value{white-space:nowrap}
 .ph-hero-meta strong{white-space:nowrap}
